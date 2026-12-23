@@ -43,7 +43,8 @@ const STYLE = "The person is talking to you through a branching chat canvas. Rep
 /* ---------- saved maps ---------- */
 // map  { id, title, updated, folder, nodes: [node] }
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
-// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, marks, files }
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, unseen, marks, files }
+//      unseen = it finished or failed and the person has not looked at it yet
 //      files = attachments { id, name, type, size, view }, kept in data/files
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
 //      tools = the steps Claude took, asks = things it is waiting for the person to answer
@@ -70,9 +71,9 @@ for (const m of maps.values()) for (const n of m.nodes) for (const t of n.turns)
 const Files = openFiles(path.join(DATA, "files"));
 Files.sweep(maps, id => fs.existsSync(path.join(DATA, id + ".json")));
 const fileOf = m => path.join(DATA, m.id + ".json");
-function save(m) {
+function save(m, quiet) {                            // quiet = not a reason to move it up the list
   if (!maps.has(m.id)) return;
-  m.updated = Date.now();
+  if (!quiet) m.updated = Date.now();
   const tmp = fileOf(m) + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(m, null, 1)); fs.renameSync(tmp, fileOf(m));
 }
@@ -83,6 +84,12 @@ const listeners = new Map();                       // map id -> open event strea
 let usage = null;
 const write = (res, data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
 const tell = (m, data) => listeners.get(m.id)?.forEach(res => write(res, data));
+
+function see(m, turns) {
+  turns = turns.filter(t => t.unseen); if (!turns.length) return;
+  for (const t of turns) t.unseen = false;
+  save(m, true); tell(m, { type: "seen", turns: turns.map(t => t.id) });
+}
 
 /* ---------- running Claude ---------- */
 
@@ -131,7 +138,7 @@ const readLines = (stream, each) => {
 function run(m, node, turn) {
   const { base, prompt, files, any } = contextFor(m, node, turn);
   const pathsOnly = turn.toolset !== "none" && /image|pdf|document|page|too (large|long)/i.test(turn.error || "");   // tried before, and it was refused
-  Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, tools: [], asks: [],
+  Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, unseen: false, tools: [], asks: [],
     marks: (turn.marks || []).filter(h => h.part === "prompt") });          // the reply they were on is being replaced
   const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
     ...(any ? ["--add-dir", Files.dir(m.id)] : []), "--append-system-prompt", STYLE, ...TOOLS[turn.toolset || "full"]];
@@ -203,7 +210,7 @@ function run(m, node, turn) {
     if (t.sent === "waiting") { t.sent = "failed"; t.status = "stopped"; }
     else if (!t.reply && t.status === "done") t.reply = summary || "";
     for (const [id, a] of job.asks) if (a.at.turn === t) job.asks.delete(id);
-    t.asks = []; running.delete(t.id);
+    t.asks = []; t.unseen = t.status !== "stopped"; running.delete(t.id);
     try { copy(s); } catch {}
     save(m); tell(m, { type: "turn", node: s.node.id, turn: t });
     settle(8000);
@@ -306,6 +313,7 @@ function run(m, node, turn) {
       if (!turn.reply) turn.reply = result.result || (turn.compacted ? "The chat so far was summarised to free up context." : "");
     } else if (job.stopped) { turn.status = "stopped"; turn.session = result ? session : null; }   // a clean stop keeps its context
     else { turn.status = "failed"; turn.error = why || "Claude Code stopped without an answer."; }
+    turn.unseen = turn.status !== "stopped";
     save(m); tell(m, { type: "turn", node: node.id, turn });
   };
   child.on("error", e => finish(e.code === "ENOENT"
@@ -425,6 +433,7 @@ const actions = {
     need(now?.status !== "running", "Claude is still replying in this chat.", 409);
     const turn = { id: randomUUID(), prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
       mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now(), files };
+    if (now) see(m, [now]);                            // replying to it means it was read
     turn.color = now?.color || null; node.turns.push(turn);
     if (isNew) { m.nodes.push(node); }
     if (m.nodes.length === 1 && node.turns.length === 1) {
@@ -477,6 +486,10 @@ const actions = {
     const turns = m.nodes.flatMap(n => n.turns).filter(t => b.turns.includes(t.id)), color = b.color || null;
     for (const t of turns) t.color = color;
     save(m); tell(m, { type: "color", turns: turns.map(t => t.id), color }); return { ok: true };
+  },
+  // The person has looked at these turns, so they no longer count as newly completed.
+  "POST seen"(m, b) {
+    need(Array.isArray(b.turns), "Nothing was selected."); see(m, m.nodes.flatMap(n => n.turns).filter(t => b.turns.includes(t.id))); return { ok: true };
   },
   // Highlights part of a prompt or reply, recolors a highlight (`id`), or takes some away (`remove`).
   "POST highlight"(m, b) {

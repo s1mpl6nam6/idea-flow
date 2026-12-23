@@ -203,3 +203,12 @@ test("attachments: Claude gets images, PDFs and text, odd files stay harmless, a
   assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "", model: "opus" })).code, 400);
   await post(`maps/${id}/delete`, { node: "a" }); assert.ok(!fs.existsSync(path.join(data, "files", id)));
 });
+test("a finished turn is unseen until the person looks at it or replies", async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "1"), unseen = () => saved(id).nodes[0].turns.map(t => !!t.unseen);
+  assert.deepEqual(unseen(), [true]); const was = saved(id).updated;
+  await post(`maps/${id}/seen`, { turns: [one.id] }); assert.deepEqual(unseen(), [false]); assert.equal(saved(id).updated, was, "looking does not reorder the list");
+  await post(`maps/${id}/retry`, { node: "a" }); assert.deepEqual(unseen(), [false], "not while it works"); await settle(id, "a"); assert.deepEqual(unseen(), [true]);
+  await ask(id, "a", "FAIL"); assert.deepEqual(unseen(), [false, true], "replying counts as having read the last one, and failures show too");
+  await post(`maps/${id}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await post(`maps/${id}/stop`, { node: "a" }); await settle(id, "a");
+  assert.deepEqual(unseen(), [false, false, false], "stopping it yourself is not news"); assert.equal((await post(`maps/${id}/seen`, {})).code, 400);
+});
