@@ -34,6 +34,8 @@ const chatOf = (n, t) => (grouped && t && where.get(t.id)?.c.id) || n.id;
 const realId = n => chatOf(n, last(n));                     // the chat on the server that a card ends in
 
 const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan first", auto: "Auto", bypassPermissions: "Skip all checks" };
+const OLD_COLORS = { yellow: "#f2cf5b", orange: "#ff9f5a", green: "#6fd39a", blue: "#6db8ff", pink: "#ff8fc7" };   // maps used to save names
+const toHex = c => OLD_COLORS[c] || c;
 const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
 const modelName = m => catalog?.models.find(x => x.value === m)?.displayName || NAMES[m] || m;
 function settings(n) {
@@ -190,7 +192,7 @@ function splitAt(turnId) { reshape(at => at.get(turnId).i ? links.set(turnId, fa
 function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
-  $("shape").hidden = !list.length;
+  $("shape").hidden = !list.length; $("color").hidden = !live;
   $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
@@ -307,7 +309,6 @@ function makeTurn(n, t) {
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
-  el.querySelector(".you").textContent = "> " + t.prompt;
   return el;
 }
 // Redraws only the parts that changed, so open details, selections and half-typed answers survive streaming.
@@ -315,17 +316,20 @@ function fillTurn(el, n, t) {
   const f = s => el.querySelector(s), part = (name, key, draw) => { if (el.keys[name] !== key) { if (draw(f("." + name)) !== false) el.keys[name] = key; } };
   const crew = agentsOf(n, t), kids = n.kids.filter(k => !starts(k) && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
 
+  const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
+  part("you", JSON.stringify(lit("prompt")), box => { box.textContent = "> " + t.prompt; highlight(box, lit("prompt")); });
   part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "")).join() + t.status, box => {
     box.hidden = !tools.length; if (!tools.length) return;
     const open = new Set([...box.querySelectorAll("div>details[open]")].map(d => d.dataset.i)), now = tools.at(-1);
     box.querySelector("summary").textContent = t.status === "running" ? `${toolName(now.name)} ${now.about}` : plural(tools.length, "step");
     box.querySelector("div").innerHTML = tools.map((s, i) => `<details data-i="${i}"${open.has(String(i)) ? " open" : ""}><summary class="${s.error ? "bad" : ""}"><b>${esc(toolName(s.name))}</b> ${esc(s.about)}</summary>${diff(s)}${s.out ? `<pre class="out">${esc(s.out)}</pre>` : ""}</details>`).join("");
   });
-  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || ""), box => {
+  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || "") + JSON.stringify(lit("reply")), box => {
     const sel = getSelection(); if (!sel.isCollapsed && box.contains(sel.anchorNode)) return false;
     Text.render(box, t.reply);
-    for (const k of kids) if (k.turns[0].quote) Text.mark(box, k.turns[0].quote, k.id);
-    if (next?.quote) Text.mark(box, next.quote, "");       // followed up inside the same chat
+    for (const k of kids) if (k.turns[0].quote) Text.mark(box, k.turns[0].quote, { q: k.id });
+    if (next?.quote) Text.mark(box, next.quote, { q: "" });       // followed up inside the same chat
+    highlight(box, lit("reply"));
   });
   part("asks", (t.asks || []).map(a => a.id).join(), box => box.replaceChildren(...(t.asks || []).map(a => askCard(n, a))));
   part("agents", crew.map(k => k.id + doing(k) + last(k)?.status).join() || "-", box => {
@@ -448,11 +452,15 @@ function refresh(n) {
   fillBrief(n); fillForms(n);
   n.el.classList.toggle("opened", n.opened); n.el.classList.toggle("sub", !!n.sub);
   n.el.classList.toggle("busy", busy(n) && !asking(n));
-  n.el.classList.toggle("needs", !!asking(n));
+  n.el.classList.toggle("needs", !!asking(n)); showColor(n);
   n.openBtn.querySelector("span").textContent = asking(n) ? "Answer" : n.turns.length > 1 ? plural(n.turns.length, "turn") : "";
   n.openBtn.setAttribute("aria-label", `${n.opened ? "Close" : "Open"} chat, ${plural(n.turns.length, "turn")}`);
   n.openBtn.setAttribute("aria-expanded", n.opened);
   measure(n);
+}
+// Colors belong to turns, so they stay put when cards are split or joined. A card shows the color of its first one.
+function showColor(n) {
+  const c = n.turns[0]?.color; if (c) { n.el.dataset.color = c; n.el.style.setProperty("--tone", toHex(c)); } else delete n.el.dataset.color;
 }
 function measure(n) {
   if (!n.opened) { n.fw = CLOSED_W; n.fh = CLOSED_H; return; }
@@ -526,7 +534,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const PARTS = ["x", "y", "w", "h", "o"];
 let frame = 0, camTo = null, holding = null, untouched = true;
 function animate({ camera = camTo, pin = holding, instant = false } = {}) {
-  cancelAnimationFrame(frame); hideSelection();
+  cancelAnimationFrame(frame); if (!choice?.below && $("mixer").hidden) hideSelection();
   const start = performance.now(), ms = instant || calm.matches ? 0 : 480;
   const from = nodes.map(n => {
     if (n.o < 0.01 && n.to.o) { n.x = n.to.x; n.y = n.to.y - 40; n.w = n.to.w; n.h = n.to.h; }
@@ -650,7 +658,7 @@ function showSource(n, turnId) {
   const inside = turnId && n.turns[0]?.id !== turnId;       // quote of an earlier reply in the same chat
   const src = inside ? n : n.up; if (!src) return;
   if (view === "read") {
-    const m = inside ? $("column").querySelector(`[data-turn="${n.turns[n.turns.findIndex(t => t.id === turnId) - 1].id}"] mark`) : $("column").querySelector(`mark[data-q="${n.id}"]`);
+    const m = inside ? $("column").querySelector(`[data-turn="${n.turns[n.turns.findIndex(t => t.id === turnId) - 1].id}"] mark[data-q=""]`) : $("column").querySelector(`mark[data-q="${n.id}"]`);
     (m || $("column").querySelector(`[data-turn="${n.from}"]`))?.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" }); return;
   }
   setOpen(src, true); picked = n; layout(); paint(); untouched = false;
@@ -766,6 +774,8 @@ const onEvent = {
     const i = t.tools.findIndex(x => x.id === tool.id); i < 0 ? t.tools.push(tool) : t.tools[i] = tool; touch(n, t);
   },
   asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
+  color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } },
+  marks({ turn, marks }) { const n = byTurn(turn), t = n?.turns.find(t => t.id === turn); if (t) { t.marks = marks; drawTurn(n, t); paint(); } },
   mode({ node, mode }) { for (const n of nodes) if (realId(n) === node) { settings(n).mode = mode; fillForms(n); } },
   gone({ ids }) {
     if (grouped) return regroup(raw => { const g = new Set(ids); raw.splice(0, raw.length, ...raw.filter(c => !g.has(c.id))); });
@@ -896,24 +906,106 @@ $("found").onclick = async e => {
   catch (err) { notice(err instanceof TypeError ? "Cannot reach the server. Is it still running?" : err.message); }
 };
 
-/* ---------- branching from selected text ---------- */
+/* ---------- the tray: branch from or highlight selected text, and color cards ---------- */
 
+const HUES = ["Red", "Orange", "Yellow", "Lime", "Green", "Teal", "Blue", "Purple", "Pink", "Gray"];
+const PALETTE = { Light: "#ff8a8a #ff9f5a #f2cf5b #bfe36b #6fd39a #63d8d0 #6db8ff #b69cff #ff8fc7 #d5d0da", Strong: "#e5484d #ef6c1a #d6a400 #8bb82a #2fa865 #1fa39b #2f7fe0 #8257e5 #e0408f #8f8a96",
+  Dark: "#9e2a2f #99440f #856600 #55731a #1c6b41 #136660 #1d4f91 #51339a #8f245a #56515c" };
+const colorNames = new Map(Object.entries(PALETTE).flatMap(([shade, list]) => list.split(" ").map((c, i) => [c, `${shade} ${HUES[i].toLowerCase()}`])));
+const dots = list => list.map(c => `<button data-color="${c}" style="--tone:${c}" aria-label="${colorNames.get(c) || c}" title="${colorNames.get(c) || c}"></button>`).join("");
+$("palette").innerHTML = dots([...colorNames.keys()]);
+// The row of quick colors: the last ones used, newest first. It starts out with a few from the palette.
+const RECENT = 8;
+let recent = []; try { recent = JSON.parse(store.get("colors")).filter(c => /^#[0-9a-f]{6}$/.test(c)); } catch {}
+recent = [...new Set([...recent, ...PALETTE.Light.split(" ")])].slice(0, RECENT);
+function used(color) { recent = [color, ...recent.filter(c => c !== color)].slice(0, RECENT); store.set("colors", JSON.stringify(recent)); }
+
+/* mixing a color: hue 0 to 360, strength and brightness 0 to 1 */
+
+const mix = { h: 0, s: 1, v: 1 };
+const mixed = ({ h, s, v }) => "#" + [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, "0"); }).join("");
+function unmix(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  if (d) mix.h = 60 * (v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4);     // grays keep the hue there was
+  mix.s = v ? d / v : 0; mix.v = v;
+}
+function showMix(typing) {
+  const c = mixed(mix), m = $("mixer"), dot = $("shade").firstChild;
+  m.style.setProperty("--tone", c); m.style.setProperty("--pure", mixed({ h: mix.h, s: 1, v: 1 }));
+  dot.style.left = mix.s * 100 + "%"; dot.style.top = (1 - mix.v) * 100 + "%"; $("hue").value = mix.h;
+  if (!typing) $("hex").value = c;
+}
+const typedHex = () => { const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec($("hex").value.trim()); return m && "#" + (m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1]).toLowerCase(); };
+const clamp1 = x => Math.max(0, Math.min(1, x));
+function shadeAt(e) { const r = $("shade").getBoundingClientRect(); mix.s = clamp1((e.clientX - r.left) / r.width); mix.v = 1 - clamp1((e.clientY - r.top) / r.height); showMix(); }
+$("shade").onpointerdown = e => { $("shade").setPointerCapture(e.pointerId); shadeAt(e); };
+$("shade").onpointermove = e => { if ($("shade").hasPointerCapture(e.pointerId)) shadeAt(e); };
+$("shade").onkeydown = e => {
+  const [x, y] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] || []; if (x == null) return;
+  e.preventDefault(); const by = e.shiftKey ? 0.1 : 0.02; mix.s = clamp1(mix.s + x * by); mix.v = clamp1(mix.v + y * by); showMix();
+};
+$("hue").oninput = () => { mix.h = +$("hue").value; showMix(); };
+$("hex").oninput = () => { const c = typedHex(); if (c) { unmix(c); showMix(true); } };
+$("own").onsubmit = e => { e.preventDefault(); const c = typedHex(); if (c) applyColor(c); else notice("Write a color code such as #6db8ff."); };
+$("mix").onclick = () => {
+  const on = $("mixer").hidden; $("mixer").hidden = !on; $("mix").setAttribute("aria-expanded", on);
+  if (on) { choice.picked = false; unmix(toHex(choice.now) || recent[0]); showMix(); }       // typing a code would end the text selection
+  placeTray();
+};
+
+// choice = { color(c), clear, branch, now, back, picked }: what the buttons do. Those it has no use for are hidden.
+// picked = it is about selected text, and goes away with the selection
 let choice = null;
-function hideSelection() { $("from-selection").hidden = true; choice = null; }
-document.addEventListener("selectionchange", () => { if (getSelection().isCollapsed) hideSelection(); });
-document.addEventListener("pointerup", () => setTimeout(() => {
+function hideSelection() { $("tray").hidden = true; choice = null; }
+function showTray(r, what) {
+  choice = { ...what, at: r }; $("tray").hidden = false; $("mixer").hidden = true; $("mix").setAttribute("aria-expanded", false);
+  $("from-selection").hidden = !what.branch; $("swatches").hidden = $("mix").hidden = !what.color; $("uncolor").hidden = !what.clear;
+  $("swatches").innerHTML = dots(recent);
+  for (const s of $("tray").querySelectorAll(".dots button")) s.setAttribute("aria-pressed", s.dataset.color === toHex(what.now));
+  placeTray();
+}
+function placeTray() {
+  const b = $("tray"), r = choice.at, h = b.offsetHeight, above = r.top - h - 8;
+  b.style.left = Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, r.left + r.width / 2 - b.offsetWidth / 2)) + "px";
+  b.style.top = (above >= 8 && !choice.below ? above : Math.max(8, Math.min(innerHeight - h - 8, r.bottom + 8))) + "px";
+}
+function applyColor(color) { const c = choice; closeTray(); if (c) { used(color); c.color(color); } }
+function closeTray() { const back = choice?.back; getSelection().removeAllRanges(); hideSelection(); back?.focus({ preventScroll: true }); }
+$("color").onclick = e => {
+  const list = selected(), used = [...new Set(list.map(n => n.turns[0].color || null))], byKey = !e.detail;
+  const set = color => post("color", { turns: list.flatMap(n => n.turns.map(t => t.id)), color });
+  showTray($("color").getBoundingClientRect(), { below: true, now: used.length === 1 && used[0], color: set, clear: used.some(Boolean) && (() => set(null)), back: byKey ? $("color") : null });
+  if (byKey) $("swatches").firstChild.focus({ preventScroll: true });
+};
+function editHighlight(n, turn, mark) {
+  const id = mark.dataset.h, send = data => post("highlight", { turn, ...data });
+  showTray(mark.getBoundingClientRect(), { now: mark.dataset.color, color: color => send({ id, color }), clear: () => send({ remove: [id] }) });
+}
+document.addEventListener("selectionchange", () => { if (choice?.picked && getSelection().isCollapsed) hideSelection(); });
+document.addEventListener("pointerdown", e => { if (!e.target.closest("#tray")) hideSelection(); }, true);
+document.addEventListener("pointerup", e => !e.target.closest?.("#tray") && setTimeout(() => {
   const sel = getSelection(); if (!live || sel.isCollapsed || !sel.rangeCount) return;
-  const range = sel.getRangeAt(0), of = n => (n.nodeType === 1 ? n : n.parentElement)?.closest(".turn .reply");
+  const range = sel.getRangeAt(0), of = n => (n.nodeType === 1 ? n : n.parentElement)?.closest(".turn :is(.reply,.you)");
   const box = of(range.startContainer); if (!box || of(range.endContainer) !== box) return;
   const quote = Text.selected(range); if (!quote) return;
-  choice = { n: byId(box.closest(".turn").dataset.node), turn: box.closest(".turn").dataset.turn, quote };
-  const r = range.getBoundingClientRect(), b = $("from-selection"); b.hidden = false;
-  b.style.left = Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, r.left + r.width / 2 - b.offsetWidth / 2)) + "px";
-  b.style.top = (r.top > 60 ? r.top - 48 : Math.min(innerHeight - 48, r.bottom + 8)) + "px";
+  const el = box.closest(".turn"), n = byId(el.dataset.node), turn = el.dataset.turn, what = { picked: true };
+  if (box.matches(".reply")) what.branch = () => branch(n, turn, quote);
+  if (box.parentElement === el) {                            // a plan waiting for approval is not part of the saved reply
+    const part = box.matches(".you") ? "prompt" : "reply", at = Text.offset(box, range), size = s => s.replace(/\s+/g, "").length;
+    const send = data => post("highlight", { turn, ...data });
+    const under = (n.turns.find(t => t.id === turn)?.marks || []).filter(h => h.part === part && h.at < at + size(quote) && h.at + size(h.text) > at);
+    what.color = color => send({ part, text: quote, at, color });
+    if (under.length) what.clear = () => send({ remove: under.map(h => h.id) });
+  }
+  showTray(range.getBoundingClientRect(), what);
 }));
-$("from-selection").onpointerdown = e => e.preventDefault();
-$("from-selection").onclick = () => { const c = choice; getSelection().removeAllRanges(); hideSelection(); if (c) branch(c.n, c.turn, c.quote); };
-document.addEventListener("scroll", hideSelection, true);
+$("tray").onpointerdown = e => { if (!e.target.closest("#shade,#hue,#hex")) e.preventDefault(); };
+$("tray").onclick = e => {
+  const b = e.target.closest("button"), c = choice; if (!b || !c) return;
+  if (b.dataset.color) applyColor(b.dataset.color);
+  else if (b.id === "from-selection") { closeTray(); c.branch(); } else if (b.id === "uncolor") { closeTray(); c.clear(); }
+};
+document.addEventListener("scroll", () => { if ($("mixer").hidden) hideSelection(); }, true);
 
 /* ---------- replay ---------- */
 
@@ -961,7 +1053,10 @@ for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => {
 function inChat(e, n) {
   const hit = s => e.target.closest(s), turn = hit(".turn")?.dataset.turn;
   if (hit(".quote")) showSource(n, turn);
-  else if (hit("mark")) { const k = byId(hit("mark").dataset.q); if (k && getSelection().isCollapsed) goTo(k); }
+  else if (hit("mark")) {
+    if (!getSelection().isCollapsed) return true;
+    const k = byId(hit("mark[data-q]")?.dataset.q), h = hit("mark[data-h]"); if (k) goTo(k); else if (h && live) editHighlight(n, turn, h);
+  }
   else if (hit(".cut")) { picked = n; splitAt(turn); }
   else if (hit(".branch")) branch(n, turn);
   else if (hit(".goto")) goTo(byId(hit(".goto").dataset.to));
@@ -1028,6 +1123,7 @@ stage.addEventListener("focusin", e => {
 addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (document.querySelector("dialog[open]")) return;
+  if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
   if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
 });
 $("zoom-in").onclick = () => zoomBy(1.3);

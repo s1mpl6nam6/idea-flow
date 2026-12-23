@@ -33,6 +33,7 @@ const TOOLS = {
   none: ["--tools", "", "--strict-mcp-config"],
 };
 const MODES = ["default", "acceptEdits", "plan", "auto", ...(SKIP ? ["bypassPermissions"] : [])];
+const goodColor = s => typeof s === "string" && /^(#[0-9a-f]{6}|yellow|orange|green|blue|pink)$/.test(s);   // names are from older maps
 const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 if (!fs.existsSync(FOLDER)) { console.error(`No such folder: ${FOLDER}`); process.exit(1); }
 fs.mkdirSync(DATA, { recursive: true });
@@ -42,7 +43,8 @@ const STYLE = "The person is talking to you through a branching chat canvas. Rep
 /* ---------- saved maps ---------- */
 // map  { id, title, updated, folder, nodes: [node] }
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
-// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens }
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, marks }
+//      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
 //      tools = the steps Claude took, asks = things it is waiting for the person to answer
 //      file = for an agent's turns: its transcript in data/imports, which the next prompt carries on from
 //      sent = for a message to an agent at work: waiting, passed or failed
@@ -124,7 +126,8 @@ const readLines = (stream, each) => {
 
 function run(m, node, turn) {
   const { base, prompt } = contextFor(m, node, turn);
-  Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, tools: [], asks: [] });
+  Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, tools: [], asks: [],
+    marks: (turn.marks || []).filter(h => h.part === "prompt") });          // the reply they were on is being replaced
   const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
     "--append-system-prompt", STYLE, ...TOOLS[turn.toolset || "full"]];
   if (turn.agent) argv.push("--agent", turn.agent);
@@ -165,7 +168,7 @@ function run(m, node, turn) {
   const newTurn = (s, prompt, more) => {
     s.turn = { id: randomUUID(), prompt, quote: null, reply: "", model: turn.model, mode: turn.mode, agent: s.node.sub.type === "general-purpose" ? "" : s.node.sub.type,
       effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, ...more };
-    s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
+    s.turn.color = s.node.turns.at(-1)?.color || null; s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
   };
   const subStarted = e => {
     let s = job.subs.get(e.task_id);
@@ -414,7 +417,7 @@ const actions = {
     need(now?.status !== "running", "Claude is still replying in this chat.", 409);
     const turn = { id: randomUUID(), prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
       mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now() };
-    node.turns.push(turn);
+    turn.color = now?.color || null; node.turns.push(turn);
     if (isNew) { m.nodes.push(node); }
     if (m.nodes.length === 1 && node.turns.length === 1) {
       m.title = prompt.replace(/\s+/g, " ").slice(0, 60); tell(m, { type: "title", title: m.title });
@@ -459,6 +462,30 @@ const actions = {
     if (/^~(?=$|[\\/])/.test(dir)) dir = path.join(require("node:os").homedir(), dir.slice(1));
     need(path.isAbsolute(dir) && fs.existsSync(dir) && fs.statSync(dir).isDirectory(), "That folder does not exist.");
     m.folder = path.resolve(dir); save(m); return { folder: m.folder };
+  },
+  // Colors turns, and so the cards they are on. No color puts them back to normal.
+  "POST color"(m, b) {
+    need(!b.color || goodColor(b.color), "Unknown color."); need(Array.isArray(b.turns), "Nothing was selected.");
+    const turns = m.nodes.flatMap(n => n.turns).filter(t => b.turns.includes(t.id)), color = b.color || null;
+    for (const t of turns) t.color = color;
+    save(m); tell(m, { type: "color", turns: turns.map(t => t.id), color }); return { ok: true };
+  },
+  // Highlights part of a prompt or reply, recolors a highlight (`id`), or takes some away (`remove`).
+  "POST highlight"(m, b) {
+    const turn = need(m.nodes.flatMap(n => n.turns).find(t => t.id === b.turn), "That reply no longer exists.", 404);
+    let marks = turn.marks || [];
+    if (Array.isArray(b.remove)) marks = marks.filter(h => !b.remove.includes(h.id));
+    else {
+      need(goodColor(b.color), "Unknown color.");
+      if (b.id) need(marks.find(h => h.id === b.id), "That highlight no longer exists.", 404).color = b.color;
+      else {
+        need(["prompt", "reply"].includes(b.part), "Unknown part."); need(Number.isInteger(b.at) && b.at >= 0, "Bad position.");
+        const h = { id: randomUUID(), part: b.part, text: need(text(b.text, 200000), "Nothing was selected."), at: b.at, color: b.color };
+        const end = x => x.at + x.text.replace(/\s+/g, "").length;
+        marks = [...marks.filter(x => x.part !== h.part || x.at < h.at || end(x) > end(h)), h];   // replaces the ones it covers
+      }
+    }
+    turn.marks = marks; save(m); tell(m, { type: "marks", turn: turn.id, marks }); return { ok: true };
   },
   "POST stop"(m, b) { stop(m.nodes.find(n => n.id === b.node)?.turns.at(-1)?.id); return { ok: true }; },
   // Removes a chat and everything that branches from it. Removing the first chat removes the map.
