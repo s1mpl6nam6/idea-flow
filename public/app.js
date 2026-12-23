@@ -4,6 +4,7 @@ const stage = $("stage"), world = $("world"), edges = $("edges"), { esc } = Text
 
 // Card geometry, taken from the Figma card (843 x 297) at half size.
 const CLOSED_W = 420, CLOSED_H = 150, NOTCH_W = 107, NOTCH_H = 50, NOTCH_R = 28, OVERHANG = 43;
+const MINI_W = 168, MINI_H = 30;                            // an archived card
 const GAP_X = 90, GAP_Y = 150, BEND = 76;
 const TOP = 84, FOOT = 96, SIDE = 28;
 const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2 - OVERHANG));
@@ -21,6 +22,10 @@ let view = "read", focus = null;                           // focus = the chat b
 // turn id -> false (starts a card of its own) or true (a branch that carries on in the card it came from).
 let links = new Map(), raw = [], where = new Map(), grouped = false;   // grouped = this map has such choices
 let extra = [], extraFor = null;                           // cards selected along with `picked`
+// Archived cards shrink to a small button that also stands for everything under them. Only this page knows about it:
+// the first turns of those cards are kept in the browser, and nothing changes for the chats themselves.
+let archive = new Set();
+const archived = n => archive.has(n.turns[0]?.id);
 const cam = { x: 0, y: 0, k: 1 };
 const byId = id => nodes.find(n => n.id === id);
 const last = n => n.turns.at(-1);
@@ -69,10 +74,10 @@ function addNode(data, extra = {}) {
       <button class="open"><svg viewBox="0 0 16 10"><path d="M2 1.5 8 8.5 14 1.5"/></svg><span></span></button>
       <svg class="frame"><path class="sheets"/><path class="edge"/></svg>
       <div class="clip"><div class="brief"></div></div><span class="state" hidden></span>
-    </div><button class="fold"></button>`;
+    </div><button class="fold"></button><button class="mini"><i></i><b></b><span></span></button>`;
   world.append(el);
   const f = s => el.querySelector(s);
-  Object.assign(n, { path: f(".edge"), sheets: f(".sheets"), brief: f(".brief"), openBtn: f(".open"), foldBtn: f(".fold"), clip: f(".clip") });
+  Object.assign(n, { path: f(".edge"), sheets: f(".sheets"), brief: f(".brief"), openBtn: f(".open"), foldBtn: f(".fold"), mini: f(".mini"), clip: f(".clip") });
   n.edge = document.createElementNS("http://www.w3.org/2000/svg", "path");
   if (n.up) edges.append(n.edge);
   return n;
@@ -192,12 +197,13 @@ function splitAt(turnId) { reshape(at => at.get(turnId).i ? links.set(turnId, fa
 function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
-  $("shape").hidden = !list.length; $("color").hidden = !live;
+  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = !live;
   $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
 $("split").onclick = () => splitCards(selected());
 $("join").onclick = () => joinCards(selected());
+$("archive").onclick = e => { const list = selected(); putAway(list, true); if (!e.detail) list[0].mini.focus({ preventScroll: true }); };
 $("reset").onclick = () => { const list = selected(); reshape(at => { for (const id of choices(list, at)) links.delete(id); }); };
 
 // Split or joined cards are rebuilt from the chats on every change, keeping what is open, typed and focused.
@@ -529,12 +535,13 @@ new ResizeObserver(frameDock).observe($("dock"));
 function setView(v) {
   view = v; document.body.dataset.view = v; hideSelection(); $("slash").hidden = true;
   if (v === "read") { setFocus(picked || focus || nodes[0]); return; }
-  unhide(focus); picked = focus; layout(); paint(); showWaiting(); untouched = true;
-  animate({ camera: home(focus), pin: null, instant: true });
+  unhide(focus); const at = standIn(focus); picked = archived(at) ? null : at; layout(); paint(); showWaiting(); untouched = true;
+  animate({ camera: home(at), pin: null, instant: true });
 }
 $("read").onclick = () => setView("read");
 
 function refresh(n) {
+  n.el.classList.toggle("archived", archived(n));
   fillBrief(n); fillForms(n);
   n.el.classList.toggle("opened", n.opened); n.el.classList.toggle("sub", !!n.sub);
   n.el.classList.toggle("busy", busy(n) && !asking(n));
@@ -550,9 +557,19 @@ function showColor(n) {
 }
 // Under the card. A card without one is normal: nothing is running and the person has seen how it ended.
 const isNew = n => !busy(n) && !!last(n)?.unseen;
+const stateOf = n => asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["working", "Working"] : !isNew(n) ? ["", ""] : last(n).status === "failed" ? ["failed", "Failed"] : ["done", "Completed"];
 function showState(n) {
-  const [kind, label] = asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["working", "Working"] : !isNew(n) ? ["", ""] : last(n).status === "failed" ? ["failed", "Failed"] : ["done", "Completed"];
-  const el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
+  const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
+  for (let a = n; a; a = a.up) if (archived(a)) showMini(a);
+}
+// The small button of an archived card. Its dot shows the most pressing state among the cards it stands for.
+function showMini(n) {
+  const all = [n]; for (const x of all) all.push(...x.kids);
+  const states = all.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
+  const title = (starts(n) && n.sub.title) || n.turns[0].prompt.replace(/\s+/g, " "), more = under(n);
+  n.mini.dataset.state = kind; n.mini.querySelector("b").textContent = title; n.mini.querySelector("span").textContent = more ? `+${more}` : "";
+  n.mini.title = `Archived: ${title.slice(0, 200)}${label ? ` (${label})` : ""}\nClick to bring it back`;
+  n.mini.setAttribute("aria-label", `Restore ${title.slice(0, 80)}${more ? ` and ${more} below it` : ""}${label ? `, ${label}` : ""}`);
 }
 function see(list) {
   const turns = live ? list.filter(isNew).map(last) : []; if (!turns.length) return;
@@ -567,6 +584,7 @@ function look() {
 }
 document.addEventListener("visibilitychange", look);
 function measure(n) {
+  if (archived(n)) { n.fw = MINI_W; n.fh = MINI_H; return; }
   if (!n.opened) { n.fw = CLOSED_W; n.fh = CLOSED_H; return; }
   n.fw = openW();
   n.panel.style.width = n.fw + "px"; n.panel.style.height = "auto"; n.chat.style.flex = "none";
@@ -579,8 +597,9 @@ const atEnd = c => c.scrollHeight - c.scrollTop - c.clientHeight < 40;
 
 const order = n => nodes.indexOf(n) + 1;
 const inStep = n => !n.turns.length || order(n) <= step;
-const shown = n => inStep(n) && (!n.up || (!n.up.folded && shown(n.up)));
-const kidsNow = n => n.folded ? [] : n.kids.filter(inStep);
+const shown = n => inStep(n) && (!n.up || (!n.up.folded && !archived(n.up) && shown(n.up)));
+const standIn = n => { while (n.up && !shown(n)) n = n.up; return n; };   // the card itself, or the one it is tucked into
+const kidsNow = n => n.folded || archived(n) ? [] : n.kids.filter(inStep);
 const under = n => n.kids.filter(inStep).reduce((s, k) => s + 1 + under(k), 0);
 
 function layout() {
@@ -624,7 +643,7 @@ function draw() {
     n.openBtn.style.left = n.w - NOTCH_W + 11 + "px"; n.openBtn.style.top = n.h - NOTCH_H + 11 + "px";
     n.foldBtn.style.left = n.w / 2 + "px"; n.foldBtn.style.top = n.h + 20 + "px";
     if (n.up) {
-      const p = n.up, x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - 7 * Math.min(3, Math.max(0, n.turns.length - 1));
+      const p = n.up, x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) ? 0 : 7 * Math.min(3, Math.max(0, n.turns.length - 1)));
       const bend = Math.min(y1 + BEND, y2);
       n.edge.setAttribute("d", `M${x1} ${y1}V${bend}H${x2}V${y2}m-6 -6 6 6 6 -6`);
       n.edge.style.opacity = n.o;
@@ -707,7 +726,7 @@ function paint() {
     if (lit && n.up && n.edge !== edges.lastChild) edges.append(n.edge);   // lit lines go on top of shared stretches
     n.brief.querySelector(".ask")?.setAttribute("aria-pressed", n === picked);
     const c = under(n);
-    n.foldBtn.hidden = !c;
+    n.foldBtn.hidden = !c; if (archived(n)) showMini(n);
     n.foldBtn.textContent = n.folded ? `+${c}` : "−";
     n.foldBtn.setAttribute("aria-label", n.folded ? `Show ${c} hidden` : "Hide what follows");
     n.chat?.querySelectorAll("mark").forEach(m => m.classList.toggle("on", line.has(byId(m.dataset.q))));
@@ -745,16 +764,24 @@ function toggleFold(n) {
   if (picked && !shown(picked)) picked = n;
   layout(); paint(); animate({ camera: null, pin: n });
 }
+function putAway(list, on) {
+  for (const n of list) on ? archive.add(n.turns[0].id) : archive.delete(n.turns[0].id);
+  store.set("archived:" + mapId, JSON.stringify([...archive]));
+  list.forEach(refresh); picked = on ? null : list[0];
+  layout(); paint(); untouched = false; animate({ camera: null, pin: standIn(list[0]) });
+}
 function setStep(s) {
   step = Math.min(steps(), Math.max(1, s));
   const n = nodes[step - 1];
   for (let a = n?.up; a; a = a.up) a.folded = false;
   if (picked && !shown(picked)) picked = null;
-  layout(); paint(); animate({ camera: home(n), pin: null }); untouched = true;
+  layout(); paint(); animate({ camera: home(n && standIn(n)), pin: null }); untouched = true;
 }
 function unhide(n) { for (let a = n.up; a; a = a.up) a.folded = false; if (order(n) > step) step = order(n); }
 function goTo(n) {
   if (view === "read") return setFocus(n);
+  const away = []; for (let a = n; a; a = a.up) if (archived(a)) away.push(a);
+  if (away.length) putAway(away, false);                    // going to a chat brings it back
   unhide(n); setOpen(n, true); picked = n; layout(); paint(); reveal(n); toLatest(n); look();
 }
 // Open the chat a quote came from, scrolled to the passage, with both cards in view.
@@ -914,7 +941,8 @@ function load(map, smooth = false) {
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
-  if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); } }
+  if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); }
+    try { archive = new Set(JSON.parse(store.get("archived:" + map.id)) || []); } catch { archive = new Set(); } }
   mapId = map.id; picked = null; folder = map.folder || "";
   raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id));
   for (const n of cards(map.nodes)) addNode(n, { known: true });
@@ -1183,6 +1211,7 @@ stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
   if (!n) { if (picked) pick(null); return; }
+  if (hit(".mini")) { putAway([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
   if (!hit(".fold")) see([n]);
   if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
     if (!n.turns.length) return;
@@ -1207,7 +1236,7 @@ stage.addEventListener("click", e => {
 stage.addEventListener("mousedown", e => { if (e.shiftKey && !e.target.closest(".chat,.compose")) e.preventDefault(); });   // no text selection
 stage.addEventListener("dblclick", e => {
   const n = byId(e.target.closest(".node")?.dataset.id);
-  if (n && !n.opened && !e.target.closest(".open,.fold")) toggleOpen(n);
+  if (n && !n.opened && !e.target.closest(".open,.fold,.mini")) toggleOpen(n);
 });
 
 // Same as Figma: scroll pans, pinch or ctrl/cmd + scroll zooms. Over an open chat, scrolling reads the chat.

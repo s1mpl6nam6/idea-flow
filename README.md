@@ -29,6 +29,12 @@ On the map, a label under a card shows where it stands:
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
 
+### Archive
+
+Select one or more cards on the map and press "Archive". Each card and everything under it shrinks to one small button with its title and the number of cards tucked inside. Click the button to bring them back. Its dot shows if something inside is working, needs you, or finished without being looked at.
+
+Archiving only changes the map. The chats keep running and Claude's context stays the same. The browser remembers what is archived, so another browser shows every card.
+
 ## Attachments
 
 Use the paperclip, paste into the prompt box, or drop files on the page or on a card on the map. A prompt can have up to 20 files of up to 50 MB each.
