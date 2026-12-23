@@ -1,5 +1,5 @@
 const { test, before, after } = require("node:test"), assert = require("node:assert");
-const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn } = require("child_process");
+const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn, execFileSync } = require("child_process");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d");
 let server, base;
 before(async () => {
@@ -227,4 +227,70 @@ test("boxes: branches and new turns start in the box of the turn they follow, an
   await box({ gone: true }); assert.deepEqual(saved(id).boxes.map(b => b.id), ["y"]); assert.equal(where().one, null);
   await post(`maps/${id}/box`, { box: "z", add: [b.id] }); await post(`maps/${id}/delete`, { node: "b" }); assert.deepEqual(saved(id).boxes.map(b => b.id), ["y"]);
   assert.equal((await box({ add: [one.id], color: "red;" })).code, 400); assert.equal((await post(`maps/${id}/box`, { box: "../x", add: [one.id] })).code, 400);
+});
+
+/* git worktrees */
+
+const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const project = async name => {
+  const dir = path.join(fs.realpathSync(tmp), name); fs.mkdirSync(dir); git(dir, "init", "-b", "main");
+  fs.writeFileSync(path.join(dir, "a.txt"), "one\n"); git(dir, "add", "-A"); git(dir, "commit", "-m", "one");
+  const { id } = await post("maps"); assert.equal((await post(`maps/${id}/folder`, { folder: dir })).home.branch, "main"); return { id, dir };
+};
+const get = async url => (await fetch(`${base}/api/${url}`)).json();
+
+test("worktrees: a chat that moves carries on there, branches start where their reply ended, and Claude is told", async () => {
+  const { id, dir } = await project("moves"), tree = path.join(dir, ".claude/worktrees/find");
+  const one = await ask(id, "a", "one");
+  assert.deepEqual([one.got.cwd, one.place], [dir, { folder: dir, branch: "main" }]);
+  const two = await ask(id, "a", "MOVE find");
+  assert.equal(two.got.cwd, dir); assert.deepEqual(two.before, one.place); assert.deepEqual(two.place, { folder: tree, branch: "worktree-find", tree });
+  const three = await ask(id, "a", "three");
+  assert.equal(three.got.cwd, tree); assert.deepEqual(three.before, two.place); assert.equal(three.got.seen.at(-1), "three");
+  assert.match(three.got.blocks[0].text, /now works in .*find, on git branch worktree-find/); assert.equal(three.prompt, "three");
+  assert.equal(git(dir, "status", "--porcelain"), "", "git add must not pick up a worktree Claude made");
+  const four = await ask(id, "a", "four"); assert.equal(four.got.cwd, tree); assert.equal(four.got.blocks, undefined, "told once, not every time");
+  const early = await ask(id, "b", "early", { parent: "a", from: one.id }); assert.equal(early.got.cwd, dir); assert.equal(early.got.blocks, undefined);
+  const late = await ask(id, "c", "late", { parent: "a", from: two.id }); assert.equal(late.got.cwd, tree);
+  const back = await ask(id, "b", "MOVE other LEAVE"); assert.deepEqual(back.place, one.place);
+  const switched = await ask(id, "b", "SWITCH topic"); assert.deepEqual(switched.place, { folder: dir, branch: "topic" }); assert.equal(switched.before.branch, "main");
+});
+test("worktrees: making one, copying changes, and refusing to work in the wrong place", async () => {
+  const { id, dir } = await project("trees"), one = await ask(id, "a", "one", { branch: "main" });
+  fs.writeFileSync(path.join(dir, "a.txt"), "changed\n"); fs.mkdirSync(path.join(dir, "new")); fs.writeFileSync(path.join(dir, "new/b.txt"), "b"); fs.writeFileSync(path.join(dir, "bin"), Buffer.from([0, 1, 2, 255])); git(dir, "add", "bin");
+  assert.equal((await get(`maps/${id}/places?from=${encodeURIComponent(dir)}`)).changes, 3);
+  const clean = await post(`maps/${id}/worktree`, { from: dir, branch: "ui/clean" }); assert.equal(clean.code, 200, clean.error);
+  assert.deepEqual([clean.branch, fs.readFileSync(path.join(clean.folder, "a.txt"), "utf8"), fs.existsSync(path.join(clean.folder, "new"))], ["ui/clean", "one\n", false]);
+  const full = await post(`maps/${id}/worktree`, { from: dir, branch: "full", copy: true }); assert.equal(full.code, 200, full.error);
+  assert.deepEqual([fs.readFileSync(path.join(full.folder, "a.txt"), "utf8"), fs.readFileSync(path.join(full.folder, "new/b.txt"), "utf8"), [...fs.readFileSync(path.join(full.folder, "bin"))]], ["changed\n", "b", [0, 1, 2, 255]]);
+  assert.equal(fs.readFileSync(path.join(dir, "a.txt"), "utf8"), "changed\n");
+  assert.doesNotMatch(git(dir, "status", "--porcelain", "-uall"), /claude/, "git add must not pick up worktrees");
+  for (const branch of ["full", "--force", "a..b", ""]) assert.ok((await post(`maps/${id}/worktree`, { from: dir, branch })).code >= 400, branch);
+  for (const from of ["/", tmp, undefined]) assert.equal((await post(`maps/${id}/worktree`, { from, branch: "x" })).code, 400);
+  assert.deepEqual((await get(`maps/${id}/places`)).places.map(p => p.branch).sort(), ["full", "main", "ui/clean"]);
+
+  const b = await ask(id, "b", "there", { parent: "a", from: one.id, folder: full.folder, branch: "full" });
+  assert.equal(b.got.cwd, full.folder); assert.equal(b.before.branch, "main"); assert.match(b.got.blocks[0].text, /branch full/);
+  assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "x", model: "haiku", folder: "/" })).code, 400);
+  git(dir, "stash", "-u"); git(dir, "switch", "-c", "elsewhere");
+  const moved = await post(`maps/${id}/prompt`, { node: "a", prompt: "x", model: "haiku", branch: "main" });
+  assert.deepEqual([moved.code, moved.was, moved.now.branch], [409, "main", "elsewhere"]); assert.equal(saved(id).nodes[0].turns.length, 1);
+  const old = await post(`maps/${id}/worktree`, { from: dir, branch: "main", existing: true }); assert.equal(old.branch, "main", old.error);
+  const on = await ask(id, "a", "x", { branch: "elsewhere" }); assert.match(on.got.blocks[0].text, /git branch elsewhere/);
+  git(dir, "worktree", "remove", "--force", full.folder);
+  const gone = await post(`maps/${id}/prompt`, { node: "b", prompt: "x", model: "haiku" }); assert.equal(gone.code, 409); assert.equal(gone.gone, true);
+  assert.equal((await post(`maps/${id}/retry`, { node: "b" })).code, 409);
+});
+test("worktrees: agents work where the chat that started them does, or in one of their own", async () => {
+  const { id, dir } = await project("agents");
+  await ask(id, "a", "MOVE base"); const { id: other, dir: dir2 } = await project("agents2");
+  const agentOf = async map => { for (let i = 0; i < 100; i++) { const n = saved(map).nodes.find(n => n.sub); if (n) return n; await new Promise(r => setTimeout(r, 50)); } throw Error("no agent"); };
+  await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "haiku" });
+  assert.equal((await agentOf(id)).turns[0].place.branch, "worktree-base"); await post(`maps/${id}/stop`, { node: "a" }); await settle(id, "a");
+  await post(`maps/${other}/prompt`, { node: "a", prompt: "AGENT ISOLATED", model: "haiku" });
+  const agent = await agentOf(other); assert.equal(agent.turns[0].place.branch, "main");
+  await post(`maps/${other}/prompt`, { node: agent.id, prompt: "hello", model: "haiku" }); await settle(other, "a");
+  const last = saved(other).nodes.find(n => n.sub).turns.at(-1);
+  assert.equal(last.status, "done"); assert.equal(last.place.tree, path.join(dir2, ".claude/worktrees/agent-task1"));
+  assert.equal(saved(other).nodes[0].turns[0].place.branch, "main");
 });

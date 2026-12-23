@@ -7,7 +7,7 @@
   --line:#86b0b2; --edge:#5f8f93; --rule:#2b5359; --grid:#12333a; --grid-major:#194249;
   --text:#e4efed; --quiet:#a3bfc0; --dark:#08191d;
   /* amber means selected or waiting for you, and nothing else */
-  --lit:#ffc861; --link:#83d9e0; --good:#86d9a3; --bad:#ff9f93;
+  --lit:#ffc861; --link:#83d9e0; --good:#86d9a3; --bad:#ff9f93; --tree:#b9adea;
   --r:2px; --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
@@ -358,3 +358,36 @@ a mark[data-h]{color:#fff}
 .leaves .look{opacity:.35!important}
 #shape{flex-wrap:wrap;justify-content:flex-end}
 @media(prefers-reduced-motion:reduce){.lid i{animation:none!important}}
+
+/* worktree areas: rounded, hatched ground under cards, so they are not taken for boxes */
+#areas{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+#areas>path{fill:url(#hatch);stroke:var(--tree);stroke-width:calc(1.5px*var(--inv));stroke-dasharray:calc(14px*var(--inv)) calc(5px*var(--inv)) calc(2px*var(--inv)) calc(5px*var(--inv));stroke-linecap:round}
+#hatch path{stroke:var(--tree);stroke-width:1.2;opacity:.28}
+.far #areas>path{fill:color-mix(in srgb,var(--tree) 9%,transparent)}
+#tags{position:absolute;left:0;top:0;width:0;height:0}
+#tags div{--size:min(var(--inv),var(--grow));position:absolute;max-width:calc(var(--room)/var(--size));padding:0 8px 4px 14px;transform:translateY(-100%) scale(var(--size));transform-origin:0 100%;color:var(--tree);font:600 13px/18px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.moved{margin-bottom:4px;color:var(--tree);font:600 12px/18px var(--mono);overflow-wrap:anywhere}
+.compose .place{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;color:var(--quiet)}
+.place b{min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 13px/19px var(--mono);color:var(--text)}
+.place.tree{border-color:var(--tree)}.place.tree b{color:var(--tree)}
+.place i{flex:none;color:var(--lit);font:600 12px/19px var(--mono)}
+@media(max-width:700px){.place span{display:none}}
+#places{width:min(560px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#places::backdrop{background:#04141ab8}
+#places>div{display:flex;justify-content:space-between;align-items:center}
+#places h2{margin:0;font-size:20px}
+#places p{margin:12px 0 0;color:var(--quiet);font-size:14px;overflow-wrap:anywhere}
+#places .bad{color:var(--bad);font-size:15px}
+#places ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+#place-list button{display:block;width:100%;padding:9px 12px;border:1px solid var(--rule);border-radius:var(--r);text-align:start}
+#place-list button:hover{background:var(--hover)}
+#place-list [aria-current]{border-color:var(--lit)}
+#place-list b,#place-list span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#place-list b{font:600 14px/20px var(--mono)}
+#place-list span{color:var(--quiet);font-size:14px}
+#places form{display:grid;gap:8px;margin-top:18px}
+#places form>label:first-child{font-weight:600}
+#places form div{display:flex;gap:8px}
+#tree-name{flex:1;min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:inherit;font:15px var(--mono)}
+#tree-dirty{display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer}
+#tree-copy{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:var(--lit)}

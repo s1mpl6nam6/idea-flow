@@ -42,6 +42,22 @@ A box is a named frame around cards on the map.
 
 A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them.
 
+## Worktrees
+
+A git worktree is a second copy of the project folder with its own git branch, so chats can work on different branches at the same time. This needs a map whose folder is in a git project.
+
+- **On the map,** cards that work in the same worktree lie on a rounded, hatched area with the name of its branch. Areas draw and update themselves. The main folder has none.
+- **Works in,** next to "Options", says where the next prompt will run. Click it to choose another worktree or make a new one. Making one can copy changes you have not committed. Files git ignores, such as `node_modules` or `.env`, do not come along.
+- **Every prompt has its own place.** The next prompt starts where the one before it ended, and a branch from an older reply starts where that reply ended.
+- **Claude can move by itself,** for example when you ask it to work in a new worktree. The chat then goes on in a new card, and the prompt shows the move, such as `main → search`. Claude is asked to enter a worktree and leave the branch of a shared folder alone.
+- **Agents** work where the chat that started them does, unless Claude gave them a worktree of their own.
+- **Before a prompt is sent,** you are asked what to do if its folder is gone or is on another branch than the prompt box says.
+- **+1** on "Works in" means another chat is working in the same place right now, and the two may change the same files.
+
+New worktrees go in `.claude/worktrees/` in the project, where Claude Code puts its own. That folder is added to `.git/info/exclude`, a list of ignored files that stays on your computer. Idea flow never deletes a worktree. Use `git worktree remove <folder>` for that.
+
+A move with a plain `cd` to another worktree is not noticed. Chats you import start in the folder they began in.
+
 ### Archive
 
 Select one or more cards on the map and press "Archive". Each card and everything under it shrinks to one small button with its title and the number of cards tucked inside. Click the button to bring them back. Its dot shows if something inside is working, needs you, or finished without being looked at.
@@ -87,7 +103,7 @@ Once it has finished, your next message carries on with the agent directly, with
 
 A chat counts as busy until its agents are done. Agents in imported chats show up as cards too.
 
-All branches work in the same folder, so two branches editing the same file will overwrite each other.
+Chats that work in the same folder can overwrite each other's changes to a file. Give them [worktrees](#worktrees) to keep them apart.
 
 ## Importing Claude Code chats
 
@@ -103,7 +119,7 @@ Measured with Sonnet, Claude Code 2.1.357, no CLAUDE.md or MCP servers. Your own
 | Read files and search the web | 7,100 |
 | Everything (default) | 21,000, the same as Claude Code itself |
 
-Idea flow itself adds 66 tokens, a short note about how replies are displayed. Each prompt also takes about a second to start. A branch reuses the prompt cache of the chat it came from. Switching model does not, so the new model reads the whole history afresh once.
+Idea flow itself adds 66 tokens, a short note about how replies are displayed, and in a git project about 35 more about worktrees. Each prompt also takes about a second to start. A branch reuses the prompt cache of the chat it came from. Switching model does not, so the new model reads the whole history afresh once.
 
 ## How separate contexts work
 
@@ -115,6 +131,7 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 
 - `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
 - `files.js`: keeps attached files and turns them into what Claude is given
+- `worktrees.js`: finds, makes and tells apart git worktrees
 - `sessions.js`: finds and reads saved Claude Code chats
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes

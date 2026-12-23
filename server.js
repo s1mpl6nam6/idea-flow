@@ -8,7 +8,7 @@
 // resumes the session of the turn it follows with --fork-session, which copies that history into a new
 // session. So each turn is a snapshot that any number of branches can start from, and branches never
 // see each other.
-const Sessions = require("./sessions.js"), openFiles = require("./files.js");
+const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js");
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 const { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
 
@@ -39,12 +39,16 @@ if (!fs.existsSync(FOLDER)) { console.error(`No such folder: ${FOLDER}`); proces
 fs.mkdirSync(DATA, { recursive: true });
 
 const STYLE = "The person is talking to you through a branching chat canvas. Replies are shown as Markdown, with LaTeX between $ or $$ signs. Answer in full in your reply text.";
+const SHARED = " Other chats may be working in this folder too, so to work on another git branch, enter a new worktree and leave the branch checked out here as it is.";
 
 /* ---------- saved maps ---------- */
 // map  { id, title, updated, folder, nodes: [node], boxes: [box] }
 // box  { id, title, color, ink, small }           a named frame around cards: color = outline, ink = title, small = minimized
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
-// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, box, unseen, marks, files }
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, box, unseen, marks, files, began, before, place }
+//      place = where it works { folder, branch, tree }, kept up to date while it runs, so also where the next prompt starts
+//              tree = the top folder of its git worktree, left out when that is the one the map itself is in
+//      before = the place it came from, began = the folder it was started in
 //      box = the id of the box it is in. The next turn, branches and agents that follow from it start in the same one
 //      unseen = it finished or failed and the person has not looked at it yet
 //      files = attachments { id, name, type, size, view }, kept in data/files
@@ -129,7 +133,15 @@ function childEnv() {
   return env;
 }
 
+// The folder a map was started in. The one the server was started with stands in for a folder that is gone.
 const folderOf = m => m.folder && fs.existsSync(m.folder) ? m.folder : FOLDER;
+
+const placeOf = (m, folder) => {
+  const { root, branch } = Trees.where(folder);
+  return { folder, branch, tree: root === Trees.where(folderOf(m)).root ? undefined : root };
+};
+const samePlace = (a, b) => a.folder === b.folder && a.branch === b.branch && a.tree === b.tree;
+const homeOf = m => ({ ...placeOf(m, folderOf(m)), git: !!Trees.where(folderOf(m)).repo });
 
 const PROTOCOL = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"];
 const readLines = (stream, each) => {
@@ -139,11 +151,16 @@ const readLines = (stream, each) => {
 
 function run(m, node, turn) {
   const { base, prompt, files, any } = contextFor(m, node, turn);
+  turn.began ||= folderOf(m); turn.place = placeOf(m, turn.began); turn.before ||= turn.place;
+  // The history says it was somewhere else, and Claude goes by that unless it is told.
+  const old = base && { folder: base.began || folderOf(m), branch: base.place ? base.place.branch : turn.place.branch };
+  const moved = old && (old.folder !== turn.began || old.branch !== turn.place.branch)
+    && `[From Idea flow, not typed by the person: this chat now works in ${turn.began}${turn.place.branch ? `, on git branch ${turn.place.branch}` : ""}. Use this folder and not ${old.folder === turn.began ? "the branch from before" : old.folder}. Files may differ from what you saw earlier.]`;
   const pathsOnly = turn.toolset !== "none" && /image|pdf|document|page|too (large|long)/i.test(turn.error || "");   // tried before, and it was refused
   Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, unseen: false, tools: [], asks: [],
     marks: (turn.marks || []).filter(h => h.part === "prompt") });          // the reply they were on is being replaced
   const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
-    ...(any ? ["--add-dir", Files.dir(m.id)] : []), "--append-system-prompt", STYLE, ...TOOLS[turn.toolset || "full"]];
+    ...(any ? ["--add-dir", Files.dir(m.id)] : []), "--append-system-prompt", STYLE + (Trees.where(turn.began).repo && (turn.toolset || "full") === "full" ? SHARED : ""), ...TOOLS[turn.toolset || "full"]];
   if (turn.agent) argv.push("--agent", turn.agent);
   if (turn.effort) argv.push("--effort", turn.effort);
   if (SKIP) argv.push("--allow-dangerously-skip-permissions");
@@ -161,7 +178,7 @@ function run(m, node, turn) {
     } catch { base.cut = null; return run(m, node, turn); }
   }
   if (base) argv.push("--resume", cutFile || base.session || path.join(IMPORTS, base.file), "--fork-session");
-  const child = spawn(CLAUDE, [...argv, ...extra], { cwd: folderOf(m), env: childEnv(), windowsHide: true });
+  const child = spawn(CLAUDE, [...argv, ...extra], { cwd: turn.began, env: childEnv(), windowsHide: true });
   const send = o => { if (child.stdin.writable) child.stdin.write(JSON.stringify(o) + "\n"); };
   const job = { child, send, stopped: false, asks: new Map(), subs: new Map(), idle: false };   // subs = agents by task id
   running.set(turn.id, job);
@@ -170,6 +187,13 @@ function run(m, node, turn) {
   let problem = "", session = null, result = null, over = false;
   const add = text => { turn.reply += text; tell(m, { type: "delta", node: node.id, turn: turn.id, text }); };
   const main = { node, turn }, tellTool = (tool, at = main) => tell(m, { type: "tool", node: at.node.id, turn: at.turn.id, tool });
+  // Claude can change where it works in the middle of a prompt, by entering a worktree or switching branches.
+  const follow = (at, folder = at.turn.place.folder) => {
+    const now = placeOf(m, fs.existsSync(folder) ? folder : at.turn.began); if (samePlace(now, at.turn.place)) return;
+    if (now.tree && now.tree !== at.turn.place.tree) Trees.hide(now.folder).catch(e => console.error("Could not hide worktrees from git: " + e.message));
+    at.turn.place = now; save(m, true); tell(m, { type: "place", node: at.node.id, turn: at.turn.id, place: now });
+  };
+  const movedTo = (st, e) => { const key = st && !st.error && { EnterWorktree: "worktreePath", ExitWorktree: "restoredCwd" }[st.name]; return (key && e.tool_use_result?.[key]) || undefined; };
   job.showAsks = ({ node, turn }) => { turn.asks = [...job.asks.values()].filter(a => a.at.turn === turn).map(a => a.shown); tell(m, { type: "asks", node: node.id, turn: turn.id, asks: turn.asks }); };
   const size = u => (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
 
@@ -182,6 +206,8 @@ function run(m, node, turn) {
   const newTurn = (s, prompt, more) => {
     s.turn = { id: randomUUID(), prompt, quote: null, reply: "", model: turn.model, mode: turn.mode, agent: s.node.sub.type === "general-purpose" ? "" : s.node.sub.type,
       effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, ...more };
+    const from = s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from) || turn;
+    s.turn.place = s.turn.before = { ...from.place }; s.turn.began = from.place.folder;
     s.turn.color = s.node.turns.at(-1)?.color || null; s.turn.box = (s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from))?.box || null; s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
   };
   const subStarted = e => {
@@ -200,8 +226,15 @@ function run(m, node, turn) {
     else newTurn(s, e.prompt || e.description || "Carry on");
     tell(m, { type: "turn", node: s.node.id, turn: s.turn });
   };
+  const transcript = s => session && Sessions.agents(session, s.node.sub.task)[0]?.lines;
+  // An agent can be given a worktree of its own from the start, which only its transcript tells.
+  const locate = s => {
+    const folder = JSON.parse(transcript(s)?.findLast(l => JSON.parse(l).cwd) || "{}").cwd;
+    const at = folder && Trees.where(folder); if (at?.repo && at.repo === Trees.where(folderOf(m)).repo && at.root !== Trees.where(s.turn.place.folder).root) follow(s, folder);
+    s.located = true;
+  };
   const copy = s => {
-    const lines = session && Sessions.agents(session, s.node.sub.task)[0]?.lines; if (!lines?.length || s.turn.session) return;
+    const lines = transcript(s); if (!lines?.length || s.turn.session) return;
     s.turn.file = `sub-${s.turn.id}.jsonl`; fs.writeFileSync(path.join(IMPORTS, s.turn.file), lines.join("\n") + "\n");
   };
   const subEnded = (s, status, summary) => {
@@ -213,6 +246,9 @@ function run(m, node, turn) {
     else if (!t.reply && t.status === "done") t.reply = summary || "";
     for (const [id, a] of job.asks) if (a.at.turn === t) job.asks.delete(id);
     t.asks = []; t.unseen = t.status !== "stopped"; running.delete(t.id);
+    try { locate(s); } catch {}
+    if (!fs.existsSync(s.turn.place.folder)) s.turn.place = placeOf(m, fs.existsSync(s.turn.began) ? s.turn.began : folderOf(m));   // its own worktree was cleaned up
+    follow(s);
     try { copy(s); } catch {}
     save(m); tell(m, { type: "turn", node: s.node.id, turn: t });
     settle(8000);
@@ -240,9 +276,10 @@ function run(m, node, turn) {
       if (e.type === "assistant" && b.type === "text" && b.text.trim()) {
         const text = (t.reply ? "\n\n" : "") + b.text.trim(); t.reply += text; tell(m, { type: "delta", node: s.node.id, turn: t.id, text });
       }
-      if (b.type === "tool_use") { const st = Sessions.step(b, folderOf(m)); t.tools.push(st); tellTool(st, s); }
+      if (b.type === "tool_use") { const st = Sessions.step(b, t.place.folder); t.tools.push(st); tellTool(st, s); }
       const st = b.type === "tool_result" && s.node.turns.flatMap(t => t.tools).find(x => x.id === b.tool_use_id);
       if (st) { Sessions.outcome(st, b); tellTool(st, { node: s.node, turn: s.node.turns.find(t => t.tools.includes(st)) }); }
+      if (b.type === "tool_result") { if (!s.located) try { locate(s); } catch {} follow(s, movedTo(st, e)); }
     }
   };
 
@@ -252,7 +289,7 @@ function run(m, node, turn) {
       if (w) { usage = { hours: w.five_hour?.utilization, week: w.seven_day?.utilization }; tell(m, { type: "usage", usage }); }
     }
     if (e.type === "control_request" && e.request?.subtype === "can_use_tool") {
-      const q = e.request, st = Sessions.step({ name: q.tool_name, input: q.input }, folderOf(m));
+      const q = e.request, st = Sessions.step({ name: q.tool_name, input: q.input }, (job.subs.get(q.agent_id) || main).turn.place.folder);
       // Offers such as "always allow this command", exactly as Claude Code words them.
       const offers = (q.permission_suggestions || []).filter(o => o.type === "addRules" || (o.type === "setMode" && o.mode === "acceptEdits"));
       const shown = { ...st, id: e.request_id, about: q.description || st.about, why: q.decision_reason || "",
@@ -281,12 +318,13 @@ function run(m, node, turn) {
     if (e.type === "assistant") {
       const u = e.message.usage;
       if (u) turn.tokens = size(u);
-      for (const b of e.message.content) if (b.type === "tool_use") { const st = Sessions.step(b, folderOf(m)); turn.tools.push(st); tellTool(st); if (b.name === "SendMessage") st.to = b.input?.to; }
+      for (const b of e.message.content) if (b.type === "tool_use") { const st = Sessions.step(b, turn.place.folder); turn.tools.push(st); tellTool(st); if (b.name === "SendMessage") st.to = b.input?.to; }
     }
     if (e.type === "user" && Array.isArray(e.message?.content)) for (const b of e.message.content) {
       const st = b.type === "tool_result" && turn.tools.find(t => t.id === b.tool_use_id);
       if (!st) continue;
       Sessions.outcome(st, b); tellTool(st);
+      follow(main, movedTo(st, e));
       const s = st.to && !st.error && job.subs.get(st.to);
       if (s && s.turn.sent === "waiting") { s.turn.sent = "passed"; tell(m, { type: "turn", node: s.node.id, turn: s.turn }); }
     }
@@ -296,13 +334,14 @@ function run(m, node, turn) {
   child.stderr.setEncoding("utf8"); child.stderr.on("data", d => problem = (problem + d).slice(-4000));
   child.stdin.on("error", () => {});
   send({ type: "control_request", request_id: "start", request: { subtype: "initialize" } });
-  send({ type: "user", message: { role: "user", content: files.length ? [...Files.blocks(m.id, files, pathsOnly), { type: "text", text: prompt }] : prompt } });
+  const more = [...(files.length ? Files.blocks(m.id, files, pathsOnly) : []), ...(moved ? [{ type: "text", text: moved }] : [])];
+  send({ type: "user", message: { role: "user", content: more.length ? [...more, { type: "text", text: prompt }] : prompt } });
 
   const finish = failure => {
     if (over) return; over = true; clearTimeout(closing);
     for (const s of job.subs.values()) { if (s.turn.status === "running") subEnded(s, "stopped"); else if (s.turn === s.node.turns.at(-1)) try { copy(s); } catch {} }
     clearTimeout(closing);
-    running.delete(turn.id); turn.asks = [];
+    running.delete(turn.id); turn.asks = []; follow(main);
     if (cutFile) fs.rmSync(cutFile, { force: true });
     const why = failure || problem.trim() || result?.errors?.join("\n") || (result?.is_error ? result.result : "") || "";
     if (!job.stopped && base && !turn.reply && /No conversation found/i.test(why)) {
@@ -373,11 +412,18 @@ function catalog(folder, fresh) {
 
 /* ---------- requests ---------- */
 
-class Refused extends Error { constructor(code, text) { super(text); this.code = code; } }
+class Refused extends Error { constructor(code, text, more) { super(text); this.code = code; this.more = more; } }   // more = what the page needs to offer a way out
 const need = (value, text, code = 400) => { if (!value) throw new Refused(code, text); return value; };
 const goodName = s => typeof s === "string" && /^[\w][\w.:@\/ \[\]-]{0,120}$/.test(s);   // cannot be mistaken for a flag
 const goodId = s => typeof s === "string" && /^[\w-]{1,60}$/.test(s);
 const text = (s, max) => typeof s === "string" ? s.trim().slice(0, max) : "";
+
+// A folder this map may work in: its own, or another copy of the same project.
+function goodFolder(m, folder) {
+  const home = folderOf(m); if (folder === home) return folder;
+  const at = typeof folder === "string" && path.isAbsolute(folder) && fs.existsSync(folder) && Trees.where(folder);
+  need(at?.repo && at.repo === Trees.where(home).repo, "That folder is not part of this project."); return folder;
+}
 
 function tellBoxes(m) {
   const turns = m.nodes.flatMap(n => n.turns).filter(t => t.box);
@@ -439,7 +485,13 @@ const actions = {
       running.get(now.id).message(node, prompt, files); return { ok: true };
     }
     need(now?.status !== "running", "Claude is still replying in this chat.", 409);
-    const turn = { id: randomUUID(), prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
+    // It starts where the turn before it ended, unless another place was chosen.
+    const prev = now || m.nodes.flatMap(n => n.turns).find(t => t.id === node.from), before = prev?.place || homeOf(m);
+    const began = b.folder ? goodFolder(m, b.folder) : before.folder, place = placeOf(m, began);
+    if (!fs.existsSync(began)) throw new Refused(409, `${began} no longer exists. Choose where to carry on.`, { gone: true });
+    // `branch` is what the page showed the person. Someone may have switched that folder to another one since.
+    if (typeof b.branch === "string" && b.branch !== (place.branch || "")) throw new Refused(409, `This folder is now on ${place.branch || "no branch"}, not ${b.branch || "no branch"}.`, { was: b.branch, now: place });
+    const turn = { id: randomUUID(), began, before: { folder: before.folder, branch: before.branch, tree: before.tree }, place, prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
       mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now(), files };
     if (now) see(m, [now]);                            // replying to it means it was read
     turn.color = now?.color || null; turn.box = (now || m.nodes.flatMap(n => n.turns).find(t => t.id === node.from))?.box || null; node.turns.push(turn);
@@ -456,6 +508,7 @@ const actions = {
     const node = need(m.nodes.find(n => n.id === b.node), "That chat no longer exists.", 404), turn = node.turns.at(-1);
     need(turn.status !== "running", "Claude is still replying in this chat.", 409);
     need(!m.nodes.some(n => n.from === turn.id && !n.sub), "Other chats already branch from this reply.", 409);
+    need(!turn.began || fs.existsSync(turn.began), `${turn.began} no longer exists. Send the prompt again from another place.`, 409);
     run(m, node, turn); return { ok: true };
   },
   // The person's answer to something Claude is waiting on. Offers are looked up here, never taken from the page.
@@ -486,7 +539,14 @@ const actions = {
     let dir = need(text(b.folder, 2000), "Write a folder path.");
     if (/^~(?=$|[\\/])/.test(dir)) dir = path.join(require("node:os").homedir(), dir.slice(1));
     need(path.isAbsolute(dir) && fs.existsSync(dir) && fs.statSync(dir).isDirectory(), "That folder does not exist.");
-    m.folder = path.resolve(dir); save(m); return { folder: m.folder };
+    m.folder = path.resolve(dir); save(m); return { folder: m.folder, home: homeOf(m) };
+  },
+  // Makes a git worktree for a prompt to work in: a new branch from where the chat is now, or an existing one.
+  async "POST worktree"(m, b) {
+    const branch = need(text(b.branch, 200), "Write a name for the branch."), from = goodFolder(m, b.from);
+    need(!branch.startsWith("-"), "Git does not allow that as a branch name.");
+    try { return placeOf(m, await Trees.add({ from, branch, existing: !!b.existing, copy: !!b.copy })); }
+    catch (e) { throw new Refused(409, "Could not make the worktree: " + e.message); }
   },
   // Colors turns, and so the cards they are on. No color puts them back to normal.
   "POST color"(m, b) {
@@ -585,7 +645,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && action === "events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       if (!listeners.has(id)) listeners.set(id, new Set());
-      listeners.get(id).add(res); write(res, { type: "map", map: m, usage });
+      listeners.get(id).add(res); write(res, { type: "map", map: m, home: homeOf(m), usage });
       const beat = setInterval(() => res.write(": hi\n\n"), 25000);
       return req.on("close", () => { clearInterval(beat); listeners.get(id).delete(res); });
     }
@@ -602,11 +662,17 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(small ? Files.viewOf(id, part) : f.file).pipe(res);
     }
     if (req.method === "GET" && action === "catalog") return json(200, await catalog(folderOf(m), url.searchParams.has("fresh")));
+    // The places this map can work in, and how many changes in the chat's current one are not committed.
+    if (req.method === "GET" && action === "places") {
+      const home = homeOf(m), from = url.searchParams.get("from"), list = await Trees.list(home.folder);
+      const at = list.find(p => p.root === Trees.where(from || "").root);
+      return json(200, { home, changes: at ? await Trees.changes(at.root) : 0, places: list.length ? list.map(p => placeOf(m, p.folder)) : [home] });
+    }
     const act = need(req.method === "POST" && Object.hasOwn(actions, "POST " + action) && !["maps", "import"].includes(action) && actions["POST " + action], "Not found.", 404);
-    json(200, act(m, await body(req)));
+    json(200, await act(m, await body(req)));
   } catch (e) {
     if (!(e instanceof Refused)) console.error(e);
-    if (!res.headersSent) json(e.code >= 400 ? e.code : 500, { error: e instanceof Refused || e.code === 413 || e.code === 400 ? e.message : "Something went wrong in the server." });
+    if (!res.headersSent) json(e.code >= 400 ? e.code : 500, { error: e instanceof Refused || e.code === 413 || e.code === 400 ? e.message : "Something went wrong in the server.", ...e.more });
   }
 });
 server.on("error", e => { console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is busy. Try --port ${PORT + 1}` : e.message); process.exit(1); });
