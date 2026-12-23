@@ -12,14 +12,14 @@ else if (from) {
 const keep = () => fs.writeFileSync(path.join(dir, id), JSON.stringify(seen));
 const finish = answer => {
   keep();
-  const text = JSON.stringify({ seen, answer, model: get("--model"), mode: get("--permission-mode"), agent: get("--agent"), effort: get("--effort"),
+  const text = JSON.stringify({ blocks, dir: get("--add-dir"), seen, answer, model: get("--model"), mode: get("--permission-mode"), agent: get("--agent"), effort: get("--effort"),
     snapshot: get("--system-prompt-snapshot"), tools: get("--tools"), key: !!process.env.ANTHROPIC_API_KEY, forked: a.includes("--fork-session") });
   out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
   out({ type: "result", is_error: false, result: text });
 };
 const ask = (tool_name, input, permission_suggestions = []) => out({ type: "control_request", request_id: "ask1", request: { subtype: "can_use_tool", tool_name, input, permission_suggestions } });
 const RULE = { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "ls" }], behavior: "allow", destination: "localSettings" };
-let agent = false;
+let agent = false, blocks;
 const say = text => out({ type: "assistant", parent_tool_use_id: "tool1", agent_id: "task1", message: { model: "claude-haiku-9", content: [{ type: "text", text }] } });
 const endAgent = (status = "completed") => {
   const d = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "p", id, "subagents"); fs.mkdirSync(d, { recursive: true });
@@ -40,7 +40,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", l => {
       : { mcpServers: [{ name: "demo", status: "connected", tools: [1, 2], config: { env: { TOKEN: "secret" } } }] };
     return out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
   }
-  const prompt = m.message.content;
+  if (Array.isArray(m.message.content)) blocks = m.message.content;
+  const prompt = blocks ? blocks.at(-1).text : m.message.content;
   if (agent && prompt.includes("<message>")) {                 // the chat is asked to pass something on to its agent
     out({ type: "assistant", message: { content: [{ type: "tool_use", id: "send1", name: "SendMessage", input: { to: "task1", message: "x" } }] } });
     out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "send1", content: "queued" }] } });

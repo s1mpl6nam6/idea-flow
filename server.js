@@ -8,7 +8,7 @@
 // resumes the session of the turn it follows with --fork-session, which copies that history into a new
 // session. So each turn is a snapshot that any number of branches can start from, and branches never
 // see each other.
-const Sessions = require("./sessions.js");
+const Sessions = require("./sessions.js"), openFiles = require("./files.js");
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 const { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
 
@@ -43,7 +43,8 @@ const STYLE = "The person is talking to you through a branching chat canvas. Rep
 /* ---------- saved maps ---------- */
 // map  { id, title, updated, folder, nodes: [node] }
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
-// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, marks }
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, marks, files }
+//      files = attachments { id, name, type, size, view }, kept in data/files
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
 //      tools = the steps Claude took, asks = things it is waiting for the person to answer
 //      file = for an agent's turns: its transcript in data/imports, which the next prompt carries on from
@@ -66,6 +67,8 @@ const importOf = m => path.join(IMPORTS, m.id + ".jsonl");
 // Sessions made by this app, so the import list can leave them out.
 const own = new Set(fs.existsSync(OWN) ? fs.readFileSync(OWN, "utf8").split("\n") : []);
 for (const m of maps.values()) for (const n of m.nodes) for (const t of n.turns) if (t.session) own.add(t.session);
+const Files = openFiles(path.join(DATA, "files"));
+Files.sweep(maps, id => fs.existsSync(path.join(DATA, id + ".json")));
 const fileOf = m => path.join(DATA, m.id + ".json");
 function save(m) {
   if (!maps.has(m.id)) return;
@@ -98,6 +101,7 @@ function history(m, node, turn) {
   return out;
 }
 const asked = t => (t.quote ? t.quote.split("\n").map(l => "> " + l).join("\n") + "\n\n" : "") + t.prompt;
+const named = t => t.files?.length ? `[Attached: ${t.files.map(f => f.name).join(", ")}]\n` : "";
 
 // Resume from the nearest turn that has a session (or an imported transcript to cut). Turns after it (stopped or failed ones, or ones whose
 // session file Claude Code has cleaned up) are passed along as text, so the context is never lost.
@@ -105,8 +109,8 @@ function contextFor(m, node, turn) {
   const past = history(m, node, turn);
   const at = past.findLastIndex(t => t.session || t.cut || t.file);
   const loose = past.slice(at + 1).filter(t => t.reply || t.status === "done");
-  const text = loose.map(t => `<user>\n${asked(t)}\n</user>\n<assistant>\n${t.reply}\n</assistant>`).join("\n");
-  return { base: past[at], prompt: (text ? `<earlier_conversation>\n${text}\n</earlier_conversation>\n\n` : "") + asked(turn) };
+  const text = loose.map(t => `<user>\n${named(t)}${asked(t)}\n</user>\n<assistant>\n${t.reply}\n</assistant>`).join("\n");
+  return { base: past[at], files: [...loose, turn].flatMap(t => t.files || []), any: [...past, turn].some(t => t.files?.length), prompt: (text ? `<earlier_conversation>\n${text}\n</earlier_conversation>\n\n` : "") + asked(turn) };
 }
 
 function childEnv() {
@@ -125,11 +129,12 @@ const readLines = (stream, each) => {
 };
 
 function run(m, node, turn) {
-  const { base, prompt } = contextFor(m, node, turn);
+  const { base, prompt, files, any } = contextFor(m, node, turn);
+  const pathsOnly = turn.toolset !== "none" && /image|pdf|document|page|too (large|long)/i.test(turn.error || "");   // tried before, and it was refused
   Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, tools: [], asks: [],
     marks: (turn.marks || []).filter(h => h.part === "prompt") });          // the reply they were on is being replaced
   const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
-    "--append-system-prompt", STYLE, ...TOOLS[turn.toolset || "full"]];
+    ...(any ? ["--add-dir", Files.dir(m.id)] : []), "--append-system-prompt", STYLE, ...TOOLS[turn.toolset || "full"]];
   if (turn.agent) argv.push("--agent", turn.agent);
   if (turn.effort) argv.push("--effort", turn.effort);
   if (SKIP) argv.push("--allow-dangerously-skip-permissions");
@@ -204,14 +209,14 @@ function run(m, node, turn) {
     settle(8000);
   };
   // Claude Code has no direct line to an agent at work, so the chat that started it is asked to pass the message on.
-  job.message = (node, prompt) => {
+  job.message = (node, prompt, files) => {
     const [task, s] = [...job.subs].find(([, s]) => s.node === node), was = s.turn;
     was.status = "done"; running.delete(was.id); tell(m, { type: "turn", node: node.id, turn: was });
-    newTurn(s, prompt, { sent: "waiting", model: was.model }); tell(m, { type: "turn", node: node.id, turn: s.turn });
+    newTurn(s, prompt, { sent: "waiting", model: was.model, files }); tell(m, { type: "turn", node: node.id, turn: s.turn });
     // An agent that Claude is waiting for has to move to the background first, or Claude cannot read this until it ends.
     if (node.sub.tool) send({ type: "control_request", request_id: "back" + s.turn.id, request: { subtype: "background_tasks", tool_use_id: node.sub.tool } });
     job.idle = false; clearTimeout(closing);
-    send({ type: "user", message: { role: "user", content: `I have a message for the agent "${node.sub.title}" (agent id ${task}). Pass it on word for word with SendMessage, then carry on as before.\n\n<message>\n${prompt}\n</message>` } });
+    send({ type: "user", message: { role: "user", content: `I have a message for the agent "${node.sub.title}" (agent id ${task}). Pass it on word for word with SendMessage, then carry on as before.\n\n<message>\n${prompt}${files.length ? "\n\nAttached files:\n" + files.map(f => "- " + Files.find(m.id, f.id)?.file).join("\n") : ""}\n</message>` } });
   };
   job.stopAgent = node => { for (const [task, s] of job.subs) if (s.node === node) send({ type: "control_request", request_id: "end" + s.turn.id, request: { subtype: "stop_task", task_id: task } }); };
   const fromAgent = e => {
@@ -282,7 +287,7 @@ function run(m, node, turn) {
   child.stderr.setEncoding("utf8"); child.stderr.on("data", d => problem = (problem + d).slice(-4000));
   child.stdin.on("error", () => {});
   send({ type: "control_request", request_id: "start", request: { subtype: "initialize" } });
-  send({ type: "user", message: { role: "user", content: prompt } });
+  send({ type: "user", message: { role: "user", content: files.length ? [...Files.blocks(m.id, files, pathsOnly), { type: "text", text: prompt }] : prompt } });
 
   const finish = failure => {
     if (over) return; over = true; clearTimeout(closing);
@@ -394,7 +399,10 @@ const actions = {
   },
   // Adds a turn to `node`. If that node does not exist yet it is created under `parent`, after turn `from`.
   "POST prompt"(m, b) {
-    const prompt = need(text(b.prompt, 200000), "Write a prompt first.");
+    const ids = [...new Set(Array.isArray(b.files) ? b.files : [])]; need(ids.length <= 20, "You can attach up to 20 files at once.");
+    const files = ids.map(id => Files.info(need(goodId(id) && Files.find(m.id, id), "An attached file is missing. Add it again.")));
+    const what = files.every(f => f.view || f.type.startsWith("image/")) ? "image" : "file";
+    const prompt = need(text(b.prompt, 200000) || (files.length && `See the attached ${what}${files.length > 1 ? "s" : ""}.`), "Write a prompt first.");
     need(goodId(b.node), "Bad node id.");
     need(goodName(b.model), "Unknown model."); need(!b.agent || goodName(b.agent), "Unknown agent.");
     need(MODES.includes(b.mode || "default"), "That permission mode is not available."); need(EFFORTS.includes(b.effort || ""), "Unknown effort.");
@@ -412,11 +420,11 @@ const actions = {
     const now = node.turns.at(-1);
     if (node.sub && now?.status === "running" && running.get(now.id)?.subs.size && [...running.get(now.id).subs.values()].some(s => s.node === node)) {
       need(now.sent !== "waiting", "Your last message is still on its way.", 409);
-      running.get(now.id).message(node, prompt); return { ok: true };
+      running.get(now.id).message(node, prompt, files); return { ok: true };
     }
     need(now?.status !== "running", "Claude is still replying in this chat.", 409);
     const turn = { id: randomUUID(), prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
-      mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now() };
+      mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now(), files };
     turn.color = now?.color || null; node.turns.push(turn);
     if (isNew) { m.nodes.push(node); }
     if (m.nodes.length === 1 && node.turns.length === 1) {
@@ -493,9 +501,12 @@ const actions = {
     const gone = new Set([need(m.nodes.find(n => n.id === b.node), "That chat no longer exists.", 404).id]);
     for (let size = 0; size !== gone.size;) { size = gone.size; for (const n of m.nodes) if (gone.has(n.parent)) gone.add(n.id); }
     for (const n of m.nodes) if (gone.has(n.id)) stop(n.turns.at(-1).id);
-    for (const n of m.nodes) if (gone.has(n.id)) for (const t of n.turns) if (t.file) fs.rmSync(path.join(IMPORTS, t.file), { force: true });
+    for (const n of m.nodes) if (gone.has(n.id)) for (const t of n.turns) {
+      if (t.file) fs.rmSync(path.join(IMPORTS, t.file), { force: true });
+      for (const f of t.files || []) Files.remove(m.id, f.id);
+    }
     m.nodes = m.nodes.filter(n => !gone.has(n.id));
-    if (m.nodes.length) save(m); else { maps.delete(m.id); fs.rmSync(fileOf(m), { force: true }); fs.rmSync(importOf(m), { force: true }); }
+    if (m.nodes.length) save(m); else { maps.delete(m.id); fs.rmSync(fileOf(m), { force: true }); fs.rmSync(importOf(m), { force: true }); Files.removeAll(m.id); }
     tell(m, { type: "gone", ids: [...gone] }); return { ok: true };
   },
 };
@@ -517,7 +528,7 @@ const server = http.createServer(async (req, res) => {
     need(hosts().includes(req.headers.host), "Not allowed.", 403);
     if (req.headers.origin) need(hosts().some(h => req.headers.origin === "http://" + h), "Not allowed.", 403);
 
-    const url = new URL(req.url, "http://localhost"), [, api, kind, id, action] = url.pathname.split("/");
+    const url = new URL(req.url, "http://localhost"), [, api, kind, id, action, part] = url.pathname.split("/");
     if (api !== "api") {
       const file = path.join(PUBLIC, path.normalize(decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname)));
       need(file.startsWith(PUBLIC + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile(), "Not found.", 404);
@@ -543,12 +554,24 @@ const server = http.createServer(async (req, res) => {
       const beat = setInterval(() => res.write(": hi\n\n"), 25000);
       return req.on("close", () => { clearInterval(beat); listeners.get(id).delete(res); });
     }
+    if (action === "files" && req.method === "POST") {
+      need(req.headers["content-type"] === "application/octet-stream", "Expected a file.", 415);
+      if (!part) return json(200, await Files.add(id, url.searchParams.get("name"), req));
+      need(goodId(part) && Files.find(id, part), "That file is gone.", 404); return json(200, await Files.addView(id, part, req));
+    }
+    if (action === "files" && req.method === "GET") {
+      const f = need(goodId(part) && Files.find(id, part), "That file is gone.", 404), small = f.view && url.searchParams.has("view");
+      // Only images and PDFs open in the browser. Anything else, such as a web page, is downloaded and never run here.
+      res.writeHead(200, { "content-type": small ? "image/jpeg" : f.type || "application/octet-stream", "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400",
+        "content-disposition": `${f.type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16))}` });
+      return fs.createReadStream(small ? Files.viewOf(id, part) : f.file).pipe(res);
+    }
     if (req.method === "GET" && action === "catalog") return json(200, await catalog(folderOf(m), url.searchParams.has("fresh")));
     const act = need(req.method === "POST" && Object.hasOwn(actions, "POST " + action) && !["maps", "import"].includes(action) && actions["POST " + action], "Not found.", 404);
     json(200, act(m, await body(req)));
   } catch (e) {
     if (!(e instanceof Refused)) console.error(e);
-    if (!res.headersSent) json(e.code >= 400 ? e.code : 500, { error: e instanceof Refused ? e.message : "Something went wrong in the server." });
+    if (!res.headersSent) json(e.code >= 400 ? e.code : 500, { error: e instanceof Refused || e.code === 413 || e.code === 400 ? e.message : "Something went wrong in the server." });
   }
 });
 server.on("error", e => { console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is busy. Try --port ${PORT + 1}` : e.message); process.exit(1); });

@@ -180,3 +180,26 @@ test("cards can be colored and text highlighted, recolored and cleared", async (
     assert.equal((await mark({ part: "reply", text: "x", at: 0, color: "blue", ...bad })).code, 400);
   assert.equal((await post(`maps/${id}/color`, { turns: [one.id], color: "nope" })).code, 400);
 });
+test("attachments: Claude gets images, PDFs and text, odd files stay harmless, and deleting cleans up", async () => {
+  const { id } = await post("maps");
+  const up = async (name, body, part = "", headers = {}) => { const r = await fetch(`${base}/api/maps/${id}/files${part}?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream", ...headers }, body }); return { code: r.status, ...(await r.json()) }; };
+  const png = Buffer.from("\x89PNG\r\n\x1a\n1234", "latin1"), jpg = Buffer.from("\xff\xd8\xff123456789", "latin1");
+  const image = await up("wrong.txt", png), pdf = await up("a.pdf", "%PDF-1.4 hello"), note = await up("../../né.md", "# hi"), bin = await up("x.zip", Buffer.from([80, 75, 0, 255])), page = await up("p.html", "<script>1</script>");
+  assert.deepEqual([image.type, pdf.type, note.type, note.name], ["image/png", "application/pdf", "", "né.md"]);
+  assert.equal((await up("v", jpg, "/" + image.id)).view, true); assert.equal((await up("v", "no", "/" + pdf.id)).code, 400);
+  assert.equal((await up("x", "x", "", { origin: "https://evil.example" })).code, 403); assert.equal((await up("x", "x", "", { "content-type": "text/plain" })).code, 415);
+  const one = await ask(id, "a", "", { files: [image.id, pdf.id, note.id, bin.id] }), b = one.got.blocks;
+  assert.equal(one.prompt, "See the attached files."); assert.deepEqual(one.files.map(f => f.name), ["wrong.txt", "a.pdf", "né.md", "x.zip"]);
+  assert.deepEqual(b.map(x => x.type), ["image", "document", "text", "text", "text"]);
+  assert.deepEqual([b[0].source.media_type, b[0].source.data], ["image/jpeg", jpg.toString("base64")], "the smaller copy is what Claude sees");
+  assert.match(b[2].text, /# hi/); assert.match(b[3].text, /x\.zip \(open it/); assert.equal(b[4].text, one.prompt); assert.equal(one.got.dir, path.join(data, "files", id));
+  const get = async (f, q = "") => { const r = await fetch(`${base}/api/maps/${id}/files/${f.id}${q}`); return [r.headers.get("content-type"), r.headers.get("content-disposition").split(";")[0], Buffer.from(await r.arrayBuffer())]; };
+  assert.deepEqual(await get(image), ["image/png", "inline", png]); assert.deepEqual((await get(image, "?view"))[2], jpg);
+  assert.deepEqual((await get(page)).slice(0, 2), ["application/octet-stream", "attachment"]);
+  assert.equal((await ask(id, "a", "next")).got.blocks, undefined, "files are sent once, the session remembers them");
+  for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.equal((await ask(id, "b", "again", { parent: "a", from: one.id })).got.blocks[0].type, "image", "and sent again if the session is lost");
+  for (const bad of [["../" + image.id], ["nope"], [7]]) assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "x", model: "opus", files: bad })).code, 400);
+  assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "", model: "opus" })).code, 400);
+  await post(`maps/${id}/delete`, { node: "a" }); assert.ok(!fs.existsSync(path.join(data, "files", id)));
+});

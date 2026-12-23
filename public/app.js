@@ -221,8 +221,8 @@ const options = (list, value) => (list.some(([v]) => v === value) ? list : [...l
 function composer(n) {
   const f = document.createElement("form");
   f.className = "compose"; f.dataset.node = n.id;
-  f.innerHTML = `<textarea rows="2" aria-label="Your prompt"></textarea>
-    <div><button type="button" class="more opts">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
+  f.innerHTML = `<ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
+    <div><button type="button" class="more attach" aria-label="Attach files or images" title="Attach files or images"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.2 7.9 12.8a3.4 3.4 0 0 1-4.8-4.8l5.9-5.9a2.3 2.3 0 0 1 3.2 3.2l-5.8 5.8a1.1 1.1 0 0 1-1.6-1.6l5.2-5.2"/></svg></button><input type="file" multiple hidden><button type="button" class="more opts">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
   f.querySelector(".halt").onclick = () => post("stop", { node: realId(n) });
   const box = f.querySelector("textarea");
   box.value = n.text || "";
@@ -233,6 +233,17 @@ function composer(n) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy(n) || n.sub) submit(n); }
   };
   f.querySelector(".opts").onclick = () => showOptions(n);
+  const pickFiles = f.querySelector("[type=file]");
+  f.querySelector(".attach").onclick = () => pickFiles.click();
+  pickFiles.onchange = () => { attach(n, pickFiles.files); pickFiles.value = ""; };
+  box.onpaste = e => {
+    const list = [...e.clipboardData.files];
+    // Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
+    if (!list.length || (list.length === 1 && list[0].name === "image.png" && e.clipboardData.getData("text/plain").trim())) return;
+    e.preventDefault(); attach(n, list);
+  };
+  f.querySelector(".chips").onclick = e => { const b = e.target.closest("button"); if (b) { n.files = n.files.filter(x => x.key !== b.dataset.key); showChips(n); } };
+  fillChips(f, n);
   f.onsubmit = e => { e.preventDefault(); busy(n) && !n.sub ? post("stop", { node: realId(n) }) : submit(n); };
   return f;
 }
@@ -256,6 +267,77 @@ function fillForms(n) {
   if (n.panel) n.panel.querySelector(".bar span").textContent = about(n);
   if (n === focus && $("info")) $("info").textContent = [about(n), folder, usageText].filter(Boolean).join(" · ");
 }
+
+/* attachments */
+
+// n.files = what is attached to the prompt being written: { key, name, size, done } and, once saved, what the server says about it
+const bytes = b => b < 1000 ? `${b} B` : b < 1e6 ? `${Math.round(b / 1000)} kB` : `${(b / 1e6).toFixed(1)} MB`;
+const isImage = f => !!f.view || !!f.type?.startsWith("image/");
+const fileUrl = (f, view) => `/api/maps/${mapId}/files/${f.id}${view ? "?view" : ""}`;
+const picture = f => `<img src="${esc(fileUrl(f, true))}" alt="${esc(f.name)}" draggable="false">`;
+function fillChips(form, n) {
+  const box = form.querySelector(".chips"), list = n.files || []; box.hidden = !list.length;
+  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}<b>${esc(f.name)}</b><span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${f.key}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
+}
+function showChips(n) {
+  for (const f of forms(n)) fillChips(f, n);
+  if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
+}
+async function upload(url, data) {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data }), out = await res.json();
+  if (!res.ok) throw new Error(out.error); return out;
+}
+// Claude takes images up to a certain size and only of common types, so others get a copy it can see.
+async function smaller(file) {
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml") return null;
+  let img; try { img = await createImageBitmap(file); } catch { return null; }
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height)), known = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
+  if (known && k === 1 && file.size < 3.5e6) return null;
+  const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+}
+function attach(n, list) {
+  if (!live || !list.length) return;
+  n.files ||= [];
+  const room = 20 - n.files.length; if (list.length > room) notice("You can attach up to 20 files at once.");
+  const base = `/api/maps/${mapId}/files`;
+  for (const file of [...list].slice(0, room)) {
+    const f = { key: newId(), name: file.name, size: file.size }; n.files.push(f);
+    // The card may be rebuilt while this runs, so look up who has the file now.
+    const holders = () => nodes.filter(x => x.files?.includes(f));
+    f.done = (async () => {
+      try {
+        if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
+        let saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file);
+        const view = await smaller(file); if (view) saved = await upload(`${base}/${saved.id}`, view);
+        Object.assign(f, saved); holders().forEach(showChips); return true;
+      } catch (e) {
+        notice(`Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`);
+        for (const x of holders()) { x.files = x.files.filter(y => y !== f); showChips(x); }
+        return false;
+      }
+    })();
+  }
+  showChips(n);
+}
+// Files can be dropped on a card, or anywhere on the full page.
+const hasFiles = e => live && [...e.dataTransfer?.types || []].includes("Files");
+const dropOn = e => view === "read" ? focus : byId(e.target.closest?.(".node")?.dataset.id);
+let dropMark = null;
+function markDrop(el) { if (el === dropMark) return; dropMark?.classList.remove("dropping"); dropMark = el; el?.classList.add("dropping"); }
+addEventListener("dragover", e => {
+  if (!hasFiles(e)) return; e.preventDefault();
+  const n = document.querySelector("dialog[open]") ? null : dropOn(e); e.dataTransfer.dropEffect = n ? "copy" : "none";
+  markDrop(n ? (view === "read" ? $("dock") : n.el) : null);
+});
+addEventListener("dragleave", e => { if (!e.relatedTarget) markDrop(null); });
+addEventListener("drop", e => {
+  if (!hasFiles(e)) return; e.preventDefault(); markDrop(null);
+  const n = document.querySelector("dialog[open]") ? null : dropOn(e); if (!n) return;
+  const list = [...e.dataTransfer.files]; if (view === "map" && !n.opened) toggleOpen(n);
+  attach(n, list);
+});
 
 /* slash commands */
 
@@ -307,7 +389,7 @@ const toolName = s => s.replace(/^mcp__(.+?)__(.+)$/, "$1: $2");
 function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
-  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div><details class="steps" hidden><summary></summary><div></div></details>
+  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div><div class="files"></div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
@@ -318,6 +400,9 @@ function fillTurn(el, n, t) {
 
   const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
   part("you", JSON.stringify(lit("prompt")), box => { box.textContent = "> " + t.prompt; highlight(box, lit("prompt")); });
+  part("files", (t.files || []).map(x => x.id).join() || "-", box => {
+    box.innerHTML = (t.files || []).map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+  });
   part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "")).join() + t.status, box => {
     box.hidden = !tools.length; if (!tools.length) return;
     const open = new Set([...box.querySelectorAll("div>details[open]")].map(d => d.dataset.i)), now = tools.at(-1);
@@ -688,20 +773,24 @@ const post = (action, data) => api(`maps/${mapId}/${action}`, data).then(() => t
 });
 
 async function submit(n) {
-  const prompt = (n.text || "").trim(); if (!prompt || n.sending) return;
+  const prompt = (n.text || "").trim(), files = n.files || []; if ((!prompt && !files.length) || n.sending) return;
   n.sending = true;
+  const added = await Promise.all(files.map(f => f.done));
+  if (!nodes.includes(n)) { n.sending = false; n = byTurn(last(n)?.id) || byId(n.id); if (!n) return; n.sending = true; }
+  if (added.includes(false)) { n.sending = false; return; }      // the person was told, and may want to try again first
   // A card for an earlier turn of a split chat cannot carry the chat on, so replying there starts a branch.
   const where = n.more ? { node: newId(), parent: realId(n), from: last(n).id, quote: null }
     : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote };
-  const ok = await post("prompt", { ...where, prompt, ...settings(n) });
+  const ok = await post("prompt", { ...where, prompt, files: files.map(f => f.id), ...settings(n) });
   n.sending = false;
   if (!nodes.includes(n)) n = byTurn(last(n)?.id) || byId(n.id) || n;   // split cards are rebuilt while the prompt is sent
+  if (ok && files.length) { n.files = (n.files || []).filter(f => !files.includes(f)); showChips(n); }
   if (ok && (n.text || "").trim() === prompt) { n.text = ""; for (const f of forms(n)) f.querySelector("textarea").value = ""; }
 }
 
 function branch(n, turnId, quote = null) {
   if (n.turns.find(t => t.id === turnId)?.status === "running") return notice("Wait for that reply to finish first.");
-  const old = nodes.find(d => !d.turns.length && d.up === n && !d.text);
+  const old = nodes.find(d => !d.turns.length && d.up === n && !d.text && !d.files?.length);
   if (old) dropNode(old);
   const d = addNode({ id: newId(), parent: n.id, from: turnId, quote, turns: [] });
   n.folded = false;
@@ -800,7 +889,7 @@ function showUsage(u) {
 // `smooth` starts cards where they were and moves them to their new places.
 function load(map, smooth = false) {
   const same = mapId === map.id && nodes.length, drafts = [];
-  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, set: n.set, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o } })) : [];
+  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o } })) : [];
   if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
@@ -816,7 +905,7 @@ function load(map, smooth = false) {
   for (const n of nodes) n.text = "";
   for (const k of kept) {
     const n = find(k), spot = byId(k.id) || n;
-    if (n) { n.text ||= k.text || ""; n.set ||= k.set; n.folded ||= k.folded; n.reopen ||= k.opened; }
+    if (n) { n.text ||= k.text || ""; if (k.files?.length) n.files = [...n.files || [], ...k.files]; n.set ||= k.set; n.folded ||= k.folded; n.reopen ||= k.opened; }
     if (smooth && spot && !spot.placed) { spot.placed = true; Object.assign(spot, k.at); }
   }
   for (const n of nodes) { const o = n.reopen; delete n.reopen; delete n.placed; if (o) setOpen(n, true); else refresh(n); }
