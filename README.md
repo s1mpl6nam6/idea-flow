@@ -20,6 +20,17 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 
 This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
+## Colors and highlights
+
+- **Cards:** on the map, click a card, or shift-click several, and press "Color". New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
+- **Text:** select part of a prompt or a reply and pick a color. Click a highlight to change its color or remove it. Where a highlight overlaps a passage you branched from, clicking opens the branch, so select the text to change the highlight there.
+
+The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered in your browser.
+
+Both are saved with the map. Claude does not see them. Running a reply again with "Try again" removes the highlights on the old reply.
+
+## Command line
+
 `--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code, set `CLAUDE_BIN` to its full path.
 
 ## Everything from Claude Code

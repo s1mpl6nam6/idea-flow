@@ -160,3 +160,23 @@ test("one agent can be stopped by itself", async () => {
   await post(`maps/${id}/stop`, { node: "a" });
   assert.notEqual((await settle(id, "a")).status, "failed");
 });
+test("cards can be colored and text highlighted, recolored and cleared", async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "one two one");
+  const node = () => saved(id).nodes[0], marks = () => node().turns[0].marks.map(h => [h.part, h.text, h.at, h.color]);
+  assert.equal((await post(`maps/${id}/color`, { turns: [one.id], color: "blue" })).code, 200);
+  assert.equal((await ask(id, "a", "more")).color, "blue", "the next turn keeps the color");
+  await post(`maps/${id}/color`, { turns: [one.id], color: null }); assert.deepEqual(node().turns.map(t => t.color), [null, "blue"]);
+  const mark = more => post(`maps/${id}/highlight`, { turn: one.id, ...more });
+  await mark({ part: "prompt", text: "one", at: 7, color: "pink" }); await mark({ part: "reply", text: "seen", at: 2, color: "green" });
+  assert.deepEqual(marks(), [["prompt", "one", 7, "pink"], ["reply", "seen", 2, "green"]]);
+  await mark({ part: "prompt", text: "two one", at: 4, color: "yellow" });
+  assert.deepEqual(marks(), [["reply", "seen", 2, "green"], ["prompt", "two one", 4, "yellow"]], "a highlight replaces those it covers");
+  const [first] = node().turns[0].marks;
+  await mark({ id: first.id, color: "blue" }); assert.equal(marks()[0][3], "blue");
+  await mark({ remove: [first.id] }); assert.equal(marks().length, 1);
+  assert.deepEqual((await ask(id, "a", "next")).got.seen, ["one two one", "more", "next"], "Claude does not see highlights");
+  await mark({ part: "reply", text: "x", at: 0, color: "#12ab9f" }); assert.equal(marks().at(-1)[3], "#12ab9f");
+  for (const bad of [{ color: "url(x)" }, { color: "#12ab9f;x" }, { color: "#FFF" }, { part: "tools" }, { at: -1 }, { text: " " }])
+    assert.equal((await mark({ part: "reply", text: "x", at: 0, color: "blue", ...bad })).code, 400);
+  assert.equal((await post(`maps/${id}/color`, { turns: [one.id], color: "nope" })).code, 400);
+});

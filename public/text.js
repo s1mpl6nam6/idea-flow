@@ -40,12 +40,14 @@ const Text = (() => {
     return out;
   }
 
-  // Wraps the first occurrence of `quote` in <mark data-q=id>. Spacing is ignored, since it changes in rendering.
-  function mark(root, quote, id) {
+  // Wraps `quote` in <mark>, with `data` as its data attributes. Spacing is ignored, since it changes in rendering.
+  // If the quote occurs more than once, the one closest to `near` characters in (not counting spaces) is taken.
+  function mark(root, quote, data, near = 0) {
     const want = quote.replace(/\s+/g, ""); if (!want) return;
     const list = pieces(root); let flat = ""; const at = [];
     list.forEach((p, i) => { for (let c = 0; c < p.s.length; c++) if (!/\s/.test(p.s[c])) { flat += p.s[c]; at.push([i, c]); } });
-    const from = flat.indexOf(want); if (from < 0) return;
+    let from = flat.indexOf(want); if (from < 0) return;
+    for (let i = from; i >= 0; i = flat.indexOf(want, i + 1)) if (Math.abs(i - near) < Math.abs(from - near)) from = i;
     const [i0, c0] = at[from], [i1, c1] = at[from + want.length - 1];
     for (let i = i0; i <= i1; i++) {
       const p = list[i]; let n = p.el;
@@ -55,7 +57,7 @@ const Text = (() => {
         if (i === i1) n.splitText(c1 + 1);
         if (i === i0 && c0) n = n.splitText(c0);
       }
-      const m = document.createElement("mark"); m.dataset.q = id; n.replaceWith(m); m.append(n);
+      const m = document.createElement("mark"); Object.assign(m.dataset, data); n.replaceWith(m); m.append(n);
     }
   }
 
@@ -68,6 +70,13 @@ const Text = (() => {
     for (const f of copy.querySelectorAll("[data-tex]")) f.replaceWith(`$${f.dataset.tex}$`);
     for (const e of copy.querySelectorAll("p,li,pre,h1,h2,h3,h4,tr,blockquote")) e.append("\n");
     return copy.textContent.replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+  }
+
+  // How many characters come before a selection, not counting spaces.
+  function offset(root, range) {
+    const r = document.createRange(), s = range.startContainer, f = (s.nodeType === 1 ? s : s.parentElement).closest("[data-tex]");
+    r.setStart(root, 0); if (f) r.setEndBefore(f); else r.setEnd(s, range.startOffset);
+    return selected(r).replace(/\s+/g, "").length;
   }
 
   // One flowing line of a reply, as a list of small HTML chunks that a preview can cut anywhere.
@@ -86,5 +95,5 @@ const Text = (() => {
   }
   const line = raw => chunks(raw).join("").trim();
 
-  return { esc, render, mark, selected, chunks, line };
+  return { esc, render, mark, selected, offset, chunks, line };
 })();

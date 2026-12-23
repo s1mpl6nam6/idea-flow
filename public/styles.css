@@ -186,7 +186,35 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 #new,#import{flex:none;height:44px;padding:0 14px;border:1.5px solid var(--button-edge);border-radius:12px;background:var(--button)}
 #new:hover,#import:hover{background:#453d4d}
 #usage{position:fixed;left:20px;bottom:20px;margin:0;line-height:54px;color:var(--quiet)}
-#from-selection{position:fixed;height:40px;padding:0 16px;border-radius:12px;background:var(--glow);color:#fff;font-weight:600;box-shadow:0 4px 18px #0009}
+#tray{position:fixed;z-index:4;padding:4px;border:1.5px solid #6d5a86;border-radius:14px;background:#221034;box-shadow:0 4px 18px #0009;max-width:calc(100vw - 16px)}
+#tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px}
+#from-selection{height:36px;padding:0 14px;border-radius:10px;background:var(--glow);color:#fff;font-weight:600;white-space:nowrap}
+#uncolor,#mix{height:36px;padding:0 12px;border-radius:10px}
+#uncolor:hover,#mix:hover,#mix[aria-expanded=true]{background:#3a2254}
+.dots{display:flex}
+.dots button{display:grid;place-items:center;width:32px;height:36px;border-radius:10px}
+.dots button::before{content:"";width:22px;height:22px;border-radius:50%;background:var(--tone)}
+.dots button:hover{background:#3a2254}
+.dots [aria-pressed=true]::before{outline:2px solid #fff;outline-offset:2px}
+#mixer{width:min(340px,calc(100vw - 28px));margin:4px auto 0;padding:8px 6px 6px;border-top:1px solid #43305a}
+#palette{display:grid;grid-template-columns:repeat(10,1fr)}
+#palette button{width:auto;height:32px}
+#shade{position:relative;height:130px;margin:10px 4px 0;border-radius:10px;cursor:crosshair;touch-action:none;background:linear-gradient(transparent,#000),linear-gradient(90deg,#fff,var(--pure))}
+#shade i{position:absolute;width:18px;height:18px;margin:-9px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #0008;pointer-events:none}
+#hue{appearance:none;-webkit-appearance:none;display:block;width:calc(100% - 8px);height:14px;margin:14px 4px;border-radius:7px;cursor:pointer;background:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+#hue::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;border:3px solid #fff;background:var(--pure);box-shadow:0 0 0 1px #0008}
+#hue::-moz-range-thumb{width:16px;height:16px;border-radius:50%;border:3px solid #fff;background:var(--pure)}
+#own{display:flex;align-items:center;gap:8px;margin:0 4px}
+#own i{flex:none;width:36px;height:36px;border-radius:10px;background:var(--tone)}
+#hex{flex:1;min-width:0;height:36px;padding:0 10px;border:1.5px solid #6d5a86;border-radius:10px;background:var(--card);color:inherit;font:15px ui-monospace,Menlo,Consolas,monospace}
+
+/* colors: tone = the color picked. The rest are made from it, so that text stays readable on any color:
+   rim = outline, tint = card, ink = behind highlighted text */
+.node[data-color],mark[data-h]{--rim:oklch(from var(--tone) max(l,.5) c h);--tint:oklch(from var(--tone) calc(.08 + l*.17) calc(c*.45) h);--ink:oklch(from var(--tone) clamp(.3,.18 + l*.36,.5) calc(c*.85) h)}
+.node[data-color] .frame path{fill:var(--tint);stroke:var(--rim)}
+mark[data-h],mark[data-h]:hover{background:var(--ink);border:0;border-radius:3px}
+mark[data-h]:hover{filter:brightness(1.2)}
+a mark[data-h]{color:#fff}
 #picker{width:min(640px,calc(100% - 32px));max-height:min(700px,calc(100% - 48px));padding:20px;border:2.5px solid var(--line);background:var(--card);color:var(--text)}
 #picker[open]{display:flex;flex-direction:column;gap:14px}
 #picker::backdrop{background:#120a1ab3}
@@ -201,7 +229,6 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 #found span,#found p{color:var(--quiet);font-size:14px}
 #notice{position:fixed;left:50%;top:80px;translate:-50% 0;max-width:min(560px,calc(100% - 40px));padding:12px 18px;border:2px solid var(--bad);border-radius:14px;background:#2d1220}
 #notice{z-index:9}
-#from-selection{z-index:4}
 #zoom,#timeline,#shape{position:fixed;display:flex;align-items:center;background:var(--button);border:2px solid var(--button-edge);border-radius:18px}
 #zoom{right:20px;top:20px}
 #shape{right:20px;top:76px;max-width:calc(100% - 40px);font-size:15px}

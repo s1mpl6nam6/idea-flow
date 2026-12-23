@@ -35,6 +35,7 @@
 
 <div id="shape" role="group" aria-label="Selected cards" hidden>
   <span id="shape-info" role="status"></span>
+  <button id="color" title="Color the selected cards">Color</button>
   <button id="split" title="Give every turn in the selection its own card">Split into turns</button>
   <button id="join" title="Show the selected line of cards as a single chat">Join into one</button>
   <button id="reset" title="Go back to one card per chat here">Reset</button>
@@ -47,7 +48,15 @@
 </div>
 
 <p id="usage" hidden></p>
-<button id="from-selection" hidden>Branch from this</button>
+<div id="tray" role="group" aria-label="Color" hidden>
+  <div id="tools"><button id="from-selection">Branch from this</button><span id="swatches" class="dots" role="group" aria-label="Recent colors"></span><button id="mix" aria-expanded="false" aria-controls="mixer">More</button><button id="uncolor">Remove</button></div>
+  <div id="mixer" hidden>
+    <div id="palette" class="dots" role="group" aria-label="Palette"></div>
+    <div id="shade" tabindex="0" role="application" aria-label="Shade. Arrow keys change strength and brightness."><i></i></div>
+    <input id="hue" type="range" min="0" max="360" aria-label="Hue">
+    <form id="own"><i></i><input id="hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Color code"><button class="send">Use</button></form>
+  </div>
+</div>
 <dialog id="picker" aria-labelledby="picker-title">
   <div><h2 id="picker-title">Import a Claude Code chat</h2><button id="picker-close" class="link">Close</button></div>
   <input id="find" type="search" placeholder="Search by title or folder" aria-label="Search chats">
