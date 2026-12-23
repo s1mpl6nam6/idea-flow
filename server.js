@@ -1,0 +1,536 @@
+#!/usr/bin/env node
+// Local server: serves the canvas and runs every prompt through the Claude Code CLI that is already
+// signed in on this computer. No npm packages needed.
+//
+//   node server.js [folder] [--port 4141] [--allow-skip-permissions] [-- extra claude flags]
+//
+// How separate contexts work: every reply is saved by Claude Code as its own session. The next prompt
+// resumes the session of the turn it follows with --fork-session, which copies that history into a new
+// session. So each turn is a snapshot that any number of branches can start from, and branches never
+// see each other.
+const Sessions = require("./sessions.js");
+const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
+const { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
+
+const args = process.argv.slice(2), split = args.indexOf("--");
+const extra = split < 0 ? [] : args.splice(split).slice(1);
+const option = (name, fallback) => {
+  const i = args.indexOf("--" + name);
+  return i < 0 ? fallback : args.splice(i, 2)[1];
+};
+const flag = name => { const i = args.indexOf("--" + name); if (i >= 0) args.splice(i, 1); return i >= 0; };
+const PORT = +option("port", 4141), SKIP = flag("allow-skip-permissions");
+if (option("tools")) console.log("--tools is now set per chat, under Options.");
+const FOLDER = path.resolve(args[0] || process.cwd());
+const DATA = process.env.IDEA_FLOW_DATA || path.join(__dirname, "data");
+const PUBLIC = path.join(__dirname, "public");
+const CLAUDE = process.env.CLAUDE_BIN || "claude";
+
+const WEB = "WebSearch,WebFetch", READ = "Read,Glob,Grep," + WEB;
+const TOOLS = {
+  full: [],                                        // everything Claude Code is set up with here, MCP servers included
+  read: ["--tools", READ, "--allowedTools", WEB, "--strict-mcp-config"],
+  none: ["--tools", "", "--strict-mcp-config"],
+};
+const MODES = ["default", "acceptEdits", "plan", "auto", ...(SKIP ? ["bypassPermissions"] : [])];
+const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
+if (!fs.existsSync(FOLDER)) { console.error(`No such folder: ${FOLDER}`); process.exit(1); }
+fs.mkdirSync(DATA, { recursive: true });
+
+const STYLE = "The person is talking to you through a branching chat canvas. Replies are shown as Markdown, with LaTeX between $ or $$ signs. Answer in full in your reply text.";
+
+/* ---------- saved maps ---------- */
+// map  { id, title, updated, folder, nodes: [node] }
+// node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens }
+//      tools = the steps Claude took, asks = things it is waiting for the person to answer
+//      file = for an agent's turns: its transcript in data/imports, which the next prompt carries on from
+//      sent = for a message to an agent at work: waiting, passed or failed
+// A node with `sub` { task, tool, type, title } is an agent that Claude started in the parent's turn. It has only
+// its own context: nothing from the parent chat except the instructions it was given.
+//      cut = for imported turns: how many lines of data/imports/<map id>.jsonl lead up to its end
+
+const maps = new Map();
+for (const f of fs.readdirSync(DATA).filter(f => f.endsWith(".json"))) {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(DATA, f), "utf8"));
+    for (const n of m.nodes) for (const t of n.turns) if (t.status === "running") { t.status = "stopped"; t.session = null; t.asks = []; }
+    maps.set(m.id, m);
+  } catch (e) { console.error(`Skipped ${f}: ${e.message}`); }
+}
+const IMPORTS = path.join(DATA, "imports"), OWN = path.join(DATA, "sessions.txt");
+fs.mkdirSync(IMPORTS, { recursive: true });
+const importOf = m => path.join(IMPORTS, m.id + ".jsonl");
+// Sessions made by this app, so the import list can leave them out.
+const own = new Set(fs.existsSync(OWN) ? fs.readFileSync(OWN, "utf8").split("\n") : []);
+for (const m of maps.values()) for (const n of m.nodes) for (const t of n.turns) if (t.session) own.add(t.session);
+const fileOf = m => path.join(DATA, m.id + ".json");
+function save(m) {
+  if (!maps.has(m.id)) return;
+  m.updated = Date.now();
+  const tmp = fileOf(m) + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(m, null, 1)); fs.renameSync(tmp, fileOf(m));
+}
+
+/* ---------- live updates ---------- */
+
+const listeners = new Map();                       // map id -> open event streams
+let usage = null;
+const write = (res, data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+const tell = (m, data) => listeners.get(m.id)?.forEach(res => write(res, data));
+
+/* ---------- running Claude ---------- */
+
+const running = new Map();                         // turn id -> { child, send, asks }, shared with the agents it started
+
+// Every turn leading up to (not including) `turn`, oldest first, across parent branches.
+function history(m, node, turn) {
+  const out = [];
+  for (let n = node, stop = n.turns.indexOf(turn); n;) {
+    out.unshift(...n.turns.slice(0, stop));
+    const up = !n.sub && m.nodes.find(x => x.id === n.parent);
+    if (!up) break;
+    stop = up.turns.findIndex(t => t.id === n.from) + 1;
+    n = up;
+  }
+  return out;
+}
+const asked = t => (t.quote ? t.quote.split("\n").map(l => "> " + l).join("\n") + "\n\n" : "") + t.prompt;
+
+// Resume from the nearest turn that has a session (or an imported transcript to cut). Turns after it (stopped or failed ones, or ones whose
+// session file Claude Code has cleaned up) are passed along as text, so the context is never lost.
+function contextFor(m, node, turn) {
+  const past = history(m, node, turn);
+  const at = past.findLastIndex(t => t.session || t.cut || t.file);
+  const loose = past.slice(at + 1).filter(t => t.reply || t.status === "done");
+  const text = loose.map(t => `<user>\n${asked(t)}\n</user>\n<assistant>\n${t.reply}\n</assistant>`).join("\n");
+  return { base: past[at], prompt: (text ? `<earlier_conversation>\n${text}\n</earlier_conversation>\n\n` : "") + asked(turn) };
+}
+
+function childEnv() {
+  const env = { ...process.env };
+  // With these set, Claude Code would bill an API account in place of the signed-in plan.
+  delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN;
+  return env;
+}
+
+const folderOf = m => m.folder && fs.existsSync(m.folder) ? m.folder : FOLDER;
+
+const PROTOCOL = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"];
+const readLines = (stream, each) => {
+  let buffer = ""; stream.setEncoding("utf8");
+  stream.on("data", d => { buffer += d; const lines = buffer.split("\n"); buffer = lines.pop(); for (const l of lines) if (l.trim()) each(l); });
+};
+
+function run(m, node, turn) {
+  const { base, prompt } = contextFor(m, node, turn);
+  Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, tools: [], asks: [] });
+  const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
+    "--append-system-prompt", STYLE, ...TOOLS[turn.toolset || "full"]];
+  if (turn.agent) argv.push("--agent", turn.agent);
+  if (turn.effort) argv.push("--effort", turn.effort);
+  if (SKIP) argv.push("--allow-dangerously-skip-permissions");
+  // Claude Code reuses the instructions a chat began with, so a change of agent needs them written afresh from there on.
+  turn.rewrite = !!base && (!!base.rewrite || (base.agent || "") !== (turn.agent || ""));
+  if (turn.rewrite) argv.push("--system-prompt-snapshot", "off");
+  let cutFile = null;
+  if (base && !base.session && base.file) {
+    if (!fs.existsSync(path.join(IMPORTS, base.file))) { base.file = null; return run(m, node, turn); }
+  } else if (base && !base.session) {
+    // Give Claude the imported chat exactly as it stood at the end of that turn, tool results included.
+    try {
+      const lines = fs.readFileSync(importOf(m), "utf8").split("\n").slice(0, base.cut);
+      cutFile = path.join(IMPORTS, `cut-${turn.id}.jsonl`); fs.writeFileSync(cutFile, lines.join("\n") + "\n");
+    } catch { base.cut = null; return run(m, node, turn); }
+  }
+  if (base) argv.push("--resume", cutFile || base.session || path.join(IMPORTS, base.file), "--fork-session");
+  const child = spawn(CLAUDE, [...argv, ...extra], { cwd: folderOf(m), env: childEnv(), windowsHide: true });
+  const send = o => { if (child.stdin.writable) child.stdin.write(JSON.stringify(o) + "\n"); };
+  const job = { child, send, stopped: false, asks: new Map(), subs: new Map(), idle: false };   // subs = agents by task id
+  running.set(turn.id, job);
+  save(m); tell(m, { type: "turn", node: node.id, turn });
+
+  let problem = "", session = null, result = null, over = false;
+  const add = text => { turn.reply += text; tell(m, { type: "delta", node: node.id, turn: turn.id, text }); };
+  const main = { node, turn }, tellTool = (tool, at = main) => tell(m, { type: "tool", node: at.node.id, turn: at.turn.id, tool });
+  job.showAsks = ({ node, turn }) => { turn.asks = [...job.asks.values()].filter(a => a.at.turn === turn).map(a => a.shown); tell(m, { type: "asks", node: node.id, turn: turn.id, asks: turn.asks }); };
+  const size = u => (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
+
+  /* agents that Claude starts: each is shown as a chat of its own */
+  const working = () => [...job.subs.values()].filter(s => s.turn.status === "running");
+  // The chat is over when Claude has answered and no agent is still at work. After an agent ends Claude gets another go,
+  // so wait a little for that before closing.
+  let closing = 0;
+  const settle = wait => { clearTimeout(closing); if (job.idle && (!working().length || job.stopped)) closing = setTimeout(() => { if (job.idle) child.stdin.end(); }, wait); };
+  const newTurn = (s, prompt, more) => {
+    s.turn = { id: randomUUID(), prompt, quote: null, reply: "", model: turn.model, mode: turn.mode, agent: s.node.sub.type === "general-purpose" ? "" : s.node.sub.type,
+      effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, ...more };
+    s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
+  };
+  const subStarted = e => {
+    let s = job.subs.get(e.task_id);
+    const above = job.subs.get(e.parent_task_id) || main;
+    if (!s) {
+      // The same agent, woken again later in this chat. If the person took it somewhere else since, it gets a new card.
+      const known = m.nodes.find(n => n.sub?.task === e.task_id && n.parent === above.node.id && !n.turns.some(t => t.session) && n.turns.at(-1).status !== "running");
+      s = { node: known || { id: "n" + randomUUID(), parent: above.node.id, from: above.turn.id, turns: [], sub: { task: e.task_id, tool: e.tool_use_id, type: e.subagent_type || "", title: e.description || "" } } };
+      if (!known) { m.nodes.push(s.node); tell(m, { type: "node", node: s.node }); }
+      job.subs.set(e.task_id, s);
+      s.turn = s.node.turns.at(-1);
+    }
+    if (s.turn?.status === "running") return;
+    if (s.turn?.sent && !s.turn.reply && !s.turn.tools.length) { s.turn.status = "running"; s.turn.sent = "passed"; s.turn.error = null; running.set(s.turn.id, job); }
+    else newTurn(s, e.prompt || e.description || "Carry on");
+    tell(m, { type: "turn", node: s.node.id, turn: s.turn });
+  };
+  const copy = s => {
+    const lines = session && Sessions.agents(session, s.node.sub.task)[0]?.lines; if (!lines?.length || s.turn.session) return;
+    s.turn.file = `sub-${s.turn.id}.jsonl`; fs.writeFileSync(path.join(IMPORTS, s.turn.file), lines.join("\n") + "\n");
+  };
+  const subEnded = (s, status, summary) => {
+    if (s.turn.status !== "running") return;
+    const t = s.turn;
+    t.status = status === "completed" ? "done" : status === "failed" ? "failed" : "stopped";
+    if (t.status === "failed") t.error = summary || "The agent stopped because of an error.";
+    if (t.sent === "waiting") { t.sent = "failed"; t.status = "stopped"; }
+    else if (!t.reply && t.status === "done") t.reply = summary || "";
+    for (const [id, a] of job.asks) if (a.at.turn === t) job.asks.delete(id);
+    t.asks = []; running.delete(t.id);
+    try { copy(s); } catch {}
+    save(m); tell(m, { type: "turn", node: s.node.id, turn: t });
+    settle(8000);
+  };
+  // Claude Code has no direct line to an agent at work, so the chat that started it is asked to pass the message on.
+  job.message = (node, prompt) => {
+    const [task, s] = [...job.subs].find(([, s]) => s.node === node), was = s.turn;
+    was.status = "done"; running.delete(was.id); tell(m, { type: "turn", node: node.id, turn: was });
+    newTurn(s, prompt, { sent: "waiting", model: was.model }); tell(m, { type: "turn", node: node.id, turn: s.turn });
+    // An agent that Claude is waiting for has to move to the background first, or Claude cannot read this until it ends.
+    if (node.sub.tool) send({ type: "control_request", request_id: "back" + s.turn.id, request: { subtype: "background_tasks", tool_use_id: node.sub.tool } });
+    job.idle = false; clearTimeout(closing);
+    send({ type: "user", message: { role: "user", content: `I have a message for the agent "${node.sub.title}" (agent id ${task}). Pass it on word for word with SendMessage, then carry on as before.\n\n<message>\n${prompt}\n</message>` } });
+  };
+  job.stopAgent = node => { for (const [task, s] of job.subs) if (s.node === node) send({ type: "control_request", request_id: "end" + s.turn.id, request: { subtype: "stop_task", task_id: task } }); };
+  const fromAgent = e => {
+    const s = job.subs.get(e.agent_id) || [...job.subs.values()].find(s => s.node.sub.tool === e.parent_tool_use_id);
+    const content = e.message?.content; if (!s || !Array.isArray(content)) return;
+    const t = s.turn;
+    if (e.type === "assistant") {
+      if (e.message.usage) t.tokens = size(e.message.usage);
+      t.model = Sessions.alias(e.message.model) || t.model;
+    }
+    for (const b of content) {
+      if (e.type === "assistant" && b.type === "text" && b.text.trim()) {
+        const text = (t.reply ? "\n\n" : "") + b.text.trim(); t.reply += text; tell(m, { type: "delta", node: s.node.id, turn: t.id, text });
+      }
+      if (b.type === "tool_use") { const st = Sessions.step(b, folderOf(m)); t.tools.push(st); tellTool(st, s); }
+      const st = b.type === "tool_result" && s.node.turns.flatMap(t => t.tools).find(x => x.id === b.tool_use_id);
+      if (st) { Sessions.outcome(st, b); tellTool(st, { node: s.node, turn: s.node.turns.find(t => t.tools.includes(st)) }); }
+    }
+  };
+
+  const onEvent = e => {
+    if (e.type === "rate_limit_event") {
+      const w = e.rate_limit_info?.unifiedWindows;
+      if (w) { usage = { hours: w.five_hour?.utilization, week: w.seven_day?.utilization }; tell(m, { type: "usage", usage }); }
+    }
+    if (e.type === "control_request" && e.request?.subtype === "can_use_tool") {
+      const q = e.request, st = Sessions.step({ name: q.tool_name, input: q.input }, folderOf(m));
+      // Offers such as "always allow this command", exactly as Claude Code words them.
+      const offers = (q.permission_suggestions || []).filter(o => o.type === "addRules" || (o.type === "setMode" && o.mode === "acceptEdits"));
+      const shown = { ...st, id: e.request_id, about: q.description || st.about, why: q.decision_reason || "",
+        offers: offers.map(o => o.type === "setMode" ? { mode: o.mode } : { rules: o.rules.map(x => x.ruleContent ? `${x.toolName}(${x.ruleContent})` : x.toolName), where: o.destination }) };
+      if (q.tool_name === "AskUserQuestion") shown.questions = q.input.questions;
+      if (q.tool_name === "ExitPlanMode") shown.plan = q.input.plan || "";
+      const at = job.subs.get(q.agent_id) || main;
+      job.asks.set(e.request_id, { shown, offers, input: q.input, at: { node: at.node, turn: at.turn } }); return job.showAsks(at);
+    }
+    if (e.type === "control_request") return send({ type: "control_response", response: { subtype: "error", request_id: e.request_id, error: "Not supported here" } });
+    if (e.type === "control_cancel_request") { const a = job.asks.get(e.request_id); job.asks.delete(e.request_id); return a && job.showAsks(a.at); }
+    if (e.type === "system" && e.subtype === "task_started" && e.task_type === "local_agent" && !e.ambient && !e.skip_transcript) return subStarted(e);
+    if (e.type === "system" && e.subtype === "task_notification" && job.subs.has(e.task_id)) return subEnded(job.subs.get(e.task_id), e.status, e.summary);
+    if (e.parent_tool_use_id) return fromAgent(e);
+    if (e.type === "assistant" || e.type === "stream_event") { job.idle = false; clearTimeout(closing); }
+    if (e.type === "system" && e.subtype === "init") {
+      session = e.session_id;
+      if (!own.has(session)) { own.add(session); fs.appendFile(OWN, session + "\n", () => {}); }
+    }
+    if (e.type === "system" && e.subtype === "compact_boundary") turn.compacted = true;
+    if (e.type === "stream_event") {
+      const ev = e.event;
+      if (ev.type === "content_block_start" && ev.content_block.type === "text" && turn.reply) add("\n\n");
+      if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") add(ev.delta.text);
+    }
+    if (e.type === "assistant") {
+      const u = e.message.usage;
+      if (u) turn.tokens = size(u);
+      for (const b of e.message.content) if (b.type === "tool_use") { const st = Sessions.step(b, folderOf(m)); turn.tools.push(st); tellTool(st); if (b.name === "SendMessage") st.to = b.input?.to; }
+    }
+    if (e.type === "user" && Array.isArray(e.message?.content)) for (const b of e.message.content) {
+      const st = b.type === "tool_result" && turn.tools.find(t => t.id === b.tool_use_id);
+      if (!st) continue;
+      Sessions.outcome(st, b); tellTool(st);
+      const s = st.to && !st.error && job.subs.get(st.to);
+      if (s && s.turn.sent === "waiting") { s.turn.sent = "passed"; tell(m, { type: "turn", node: s.node.id, turn: s.turn }); }
+    }
+    if (e.type === "result") { result = e; job.idle = true; settle(0); }
+  };
+  readLines(child.stdout, l => { let e; try { e = JSON.parse(l); } catch { problem += l + "\n"; return; } onEvent(e); });
+  child.stderr.setEncoding("utf8"); child.stderr.on("data", d => problem = (problem + d).slice(-4000));
+  child.stdin.on("error", () => {});
+  send({ type: "control_request", request_id: "start", request: { subtype: "initialize" } });
+  send({ type: "user", message: { role: "user", content: prompt } });
+
+  const finish = failure => {
+    if (over) return; over = true; clearTimeout(closing);
+    for (const s of job.subs.values()) { if (s.turn.status === "running") subEnded(s, "stopped"); else if (s.turn === s.node.turns.at(-1)) try { copy(s); } catch {} }
+    clearTimeout(closing);
+    running.delete(turn.id); turn.asks = [];
+    if (cutFile) fs.rmSync(cutFile, { force: true });
+    const why = failure || problem.trim() || result?.errors?.join("\n") || (result?.is_error ? result.result : "") || "";
+    if (!job.stopped && base && !turn.reply && /No conversation found/i.test(why)) {
+      for (const n of m.nodes) for (const t of n.turns) if (t.session === base.session) t.session = null;
+      return run(m, node, turn);                     // session file is gone: go again from the saved text
+    }
+    if (!job.stopped && cutFile && !turn.reply && !result) { base.cut = null; return run(m, node, turn); }
+    if (result && !result.is_error) {
+      turn.status = "done"; turn.session = session;
+      if (!turn.reply) turn.reply = result.result || (turn.compacted ? "The chat so far was summarised to free up context." : "");
+    } else if (job.stopped) { turn.status = "stopped"; turn.session = result ? session : null; }   // a clean stop keeps its context
+    else { turn.status = "failed"; turn.error = why || "Claude Code stopped without an answer."; }
+    save(m); tell(m, { type: "turn", node: node.id, turn });
+  };
+  child.on("error", e => finish(e.code === "ENOENT"
+    ? `Could not find "${CLAUDE}". Install Claude Code and run "claude" once to sign in, or set CLAUDE_BIN to its full path.` : e.message));
+  child.on("close", () => finish());
+}
+
+// Asks Claude to stop, as Esc does in the terminal, and only kills it if that does not work.
+function stop(turnId) {
+  const job = running.get(turnId); if (!job) return;
+  const agent = [...job.subs.values()].find(s => s.turn.id === turnId);
+  if (agent) return job.stopAgent(agent.node);
+  if (job.stopped) return job.child.kill();
+  job.stopped = true; for (const s of job.subs.values()) if (s.turn.status === "running") job.stopAgent(s.node);
+  if (job.idle) job.child.stdin.end();               // it has answered and was only waiting for its agents
+  else job.send({ type: "control_request", request_id: "stop", request: { subtype: "interrupt" } });
+  setTimeout(() => job.child.kill(), 5000).unref();
+}
+
+/* ---------- what is available in a folder ---------- */
+
+// Starts Claude Code without a prompt (which uses no tokens) and asks for its agents, commands, models and MCP servers.
+const catalogs = new Map();
+function catalog(folder, fresh) {
+  const known = catalogs.get(folder);
+  if (known && !fresh && Date.now() - known.at < 300000) return known.wait;
+  const wait = new Promise((resolve, reject) => {
+    const child = spawn(CLAUDE, [...PROTOCOL, ...extra], { cwd: folder, env: childEnv(), windowsHide: true });
+    const send = o => { if (child.stdin.writable) child.stdin.write(JSON.stringify(o) + "\n"); };
+    let info = null, servers = [], asked = 0, problem = "";
+    const done = () => { child.kill(); info ? resolve({ ...info, servers }) : reject(new Refused(502, problem.trim() || "Claude Code did not answer.")); };
+    const limit = setTimeout(done, 20000);
+    child.stdin.on("error", () => {});
+    child.stderr.on("data", d => problem = (problem + d).slice(-2000));
+    readLines(child.stdout, l => {
+      let e; try { e = JSON.parse(l); } catch { return; }
+      if (e.type !== "control_response") return;
+      const r = e.response.response || {};
+      if (e.response.request_id === "start") {
+        const pick = (list, ...keys) => (list || []).map(x => Object.fromEntries(keys.map(k => [k, x[k]])));
+        info = { folder, models: pick(r.models, "value", "displayName", "description", "supportedEffortLevels"),
+          agents: pick(r.agents, "name", "description"), commands: pick(r.commands, "name", "description", "argumentHint") };
+      } else servers = (r.mcpServers || []).map(x => ({ name: x.name, status: x.status, tools: x.tools?.length || 0, error: x.error }));
+      if (info && asked && !servers.some(x => x.status === "pending")) return done();
+      setTimeout(() => send({ type: "control_request", request_id: "mcp" + asked++, request: { subtype: "mcp_status" } }), asked ? 600 : 0);
+    });
+    child.on("error", e => { problem = e.code === "ENOENT" ? `Could not find "${CLAUDE}".` : e.message; clearTimeout(limit); done(); });
+    child.on("close", () => { clearTimeout(limit); done(); });
+    send({ type: "control_request", request_id: "start", request: { subtype: "initialize" } });
+  });
+  catalogs.set(folder, { at: Date.now(), wait });
+  wait.catch(() => catalogs.delete(folder));
+  return wait;
+}
+
+/* ---------- requests ---------- */
+
+class Refused extends Error { constructor(code, text) { super(text); this.code = code; } }
+const need = (value, text, code = 400) => { if (!value) throw new Refused(code, text); return value; };
+const goodName = s => typeof s === "string" && /^[\w][\w.:@\/ \[\]-]{0,120}$/.test(s);   // cannot be mistaken for a flag
+const goodId = s => typeof s === "string" && /^[\w-]{1,60}$/.test(s);
+const text = (s, max) => typeof s === "string" ? s.trim().slice(0, max) : "";
+
+const actions = {
+  "POST maps"() {
+    const m = { id: randomUUID(), title: "New chat", updated: Date.now(), folder: FOLDER, nodes: [] };
+    maps.set(m.id, m); save(m); return m;
+  },
+  // Copies a saved Claude Code chat into a new map, as one card.
+  "POST import"(b) {
+    need(goodId(b.session), "Bad chat id.");
+    const chat = need(Sessions.read(b.session), "That chat no longer exists.", 404);
+    need(chat.turns.length, "There is nothing to show in that chat.");
+    const m = { id: randomUUID(), title: text(b.title, 60) || chat.turns[0].prompt.replace(/\s+/g, " ").slice(0, 60), updated: Date.now(), folder: chat.folder,
+      nodes: [{ id: "n" + randomUUID(), parent: null, from: null, turns: chat.turns.map(t => ({ id: randomUUID(), ...t })) }] };
+    fs.writeFileSync(importOf(m), chat.lines.join("\n") + "\n");
+    // Agents it started become cards of their own, under the turn or the agent that started them.
+    let left = chat.agents.filter(a => a.turns.length && a.tool);
+    for (let more = true; more;) {
+      more = false;
+      for (const a of left) for (const n of [...m.nodes]) {
+        const t = n.turns.find(t => t.tools.some(x => x.id === a.tool)); if (!t) continue;
+        const node = { id: "n" + randomUUID(), parent: n.id, from: t.id, sub: { task: a.task, tool: a.tool, type: a.type, title: a.title },
+          turns: a.turns.map(({ cut, ...x }) => ({ id: randomUUID(), ...x, rewrite: true, agent: a.type === "general-purpose" ? "" : a.type })) };
+        const end = node.turns.at(-1); end.file = `sub-${end.id}.jsonl`;
+        fs.writeFileSync(path.join(IMPORTS, end.file), a.lines.join("\n") + "\n");
+        m.nodes.push(node); left = left.filter(x => x !== a); more = true; break;
+      }
+    }
+    maps.set(m.id, m); save(m); return { id: m.id };
+  },
+  // Adds a turn to `node`. If that node does not exist yet it is created under `parent`, after turn `from`.
+  "POST prompt"(m, b) {
+    const prompt = need(text(b.prompt, 200000), "Write a prompt first.");
+    need(goodId(b.node), "Bad node id.");
+    need(goodName(b.model), "Unknown model."); need(!b.agent || goodName(b.agent), "Unknown agent.");
+    need(MODES.includes(b.mode || "default"), "That permission mode is not available."); need(EFFORTS.includes(b.effort || ""), "Unknown effort.");
+    need(Object.hasOwn(TOOLS, b.toolset || "full"), "Unknown tool set.");
+    let node = m.nodes.find(n => n.id === b.node);
+    const isNew = !node;
+    if (isNew) {
+      if (b.parent) {
+        const up = need(m.nodes.find(n => n.id === b.parent), "That chat no longer exists.", 404);
+        const t = need(up.turns.find(t => t.id === b.from), "That reply no longer exists.", 404);
+        need(t.status !== "running", "Wait for that reply to finish first.", 409);
+      }
+      node = { id: b.node, parent: b.parent || null, from: b.parent ? b.from : null, turns: [] };
+    }
+    const now = node.turns.at(-1);
+    if (node.sub && now?.status === "running" && running.get(now.id)?.subs.size && [...running.get(now.id).subs.values()].some(s => s.node === node)) {
+      need(now.sent !== "waiting", "Your last message is still on its way.", 409);
+      running.get(now.id).message(node, prompt); return { ok: true };
+    }
+    need(now?.status !== "running", "Claude is still replying in this chat.", 409);
+    const turn = { id: randomUUID(), prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
+      mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now() };
+    node.turns.push(turn);
+    if (isNew) { m.nodes.push(node); }
+    if (m.nodes.length === 1 && node.turns.length === 1) {
+      m.title = prompt.replace(/\s+/g, " ").slice(0, 60); tell(m, { type: "title", title: m.title });
+    }
+    if (isNew) tell(m, { type: "node", node });
+    run(m, node, turn);
+    return { ok: true };
+  },
+  // Runs the last prompt of a chat again, for example after an error.
+  "POST retry"(m, b) {
+    const node = need(m.nodes.find(n => n.id === b.node), "That chat no longer exists.", 404), turn = node.turns.at(-1);
+    need(turn.status !== "running", "Claude is still replying in this chat.", 409);
+    need(!m.nodes.some(n => n.from === turn.id && !n.sub), "Other chats already branch from this reply.", 409);
+    run(m, node, turn); return { ok: true };
+  },
+  // The person's answer to something Claude is waiting on. Offers are looked up here, never taken from the page.
+  "POST answer"(m, b) {
+    const node = need(m.nodes.find(n => n.id === b.node), "That chat no longer exists.", 404), turn = node.turns.at(-1);
+    const job = running.get(turn.id), ask = job?.asks.get(b.ask);
+    need(ask?.at.node === node, "Claude is no longer waiting for that.", 409);
+    let out;
+    if (b.allow) {
+      out = { behavior: "allow", updatedInput: ask.input };
+      if (ask.shown.questions) {
+        const answers = {};
+        for (const q of ask.shown.questions) answers[q.question] = need(text(b.answers?.[q.question], 5000), "Answer every question first.");
+        out.updatedInput = { ...ask.input, answers };
+      }
+      const offer = Number.isInteger(b.offer) ? ask.offers[b.offer] : null;
+      if (offer) out.updatedPermissions = [offer];
+      if (ask.shown.plan != null) out.updatedPermissions = [{ type: "setMode", mode: b.edits ? "acceptEdits" : "default", destination: "session" }];
+      const mode = out.updatedPermissions?.find(p => p.type === "setMode")?.mode;
+      if (mode) { turn.mode = mode; tell(m, { type: "mode", node: node.id, turn: turn.id, mode }); }
+    } else out = { behavior: "deny", message: text(b.message, 5000) || "The person said no to this." };
+    job.send({ type: "control_response", response: { subtype: "success", request_id: b.ask, response: out } });
+    job.asks.delete(b.ask); job.showAsks(ask.at); return { ok: true };
+  },
+  // Chooses where a chat works. Only before it has started.
+  "POST folder"(m, b) {
+    need(!m.nodes.length, "The folder can only be changed before the first prompt.", 409);
+    let dir = need(text(b.folder, 2000), "Write a folder path.");
+    if (/^~(?=$|[\\/])/.test(dir)) dir = path.join(require("node:os").homedir(), dir.slice(1));
+    need(path.isAbsolute(dir) && fs.existsSync(dir) && fs.statSync(dir).isDirectory(), "That folder does not exist.");
+    m.folder = path.resolve(dir); save(m); return { folder: m.folder };
+  },
+  "POST stop"(m, b) { stop(m.nodes.find(n => n.id === b.node)?.turns.at(-1)?.id); return { ok: true }; },
+  // Removes a chat and everything that branches from it. Removing the first chat removes the map.
+  "POST delete"(m, b) {
+    const gone = new Set([need(m.nodes.find(n => n.id === b.node), "That chat no longer exists.", 404).id]);
+    for (let size = 0; size !== gone.size;) { size = gone.size; for (const n of m.nodes) if (gone.has(n.parent)) gone.add(n.id); }
+    for (const n of m.nodes) if (gone.has(n.id)) stop(n.turns.at(-1).id);
+    for (const n of m.nodes) if (gone.has(n.id)) for (const t of n.turns) if (t.file) fs.rmSync(path.join(IMPORTS, t.file), { force: true });
+    m.nodes = m.nodes.filter(n => !gone.has(n.id));
+    if (m.nodes.length) save(m); else { maps.delete(m.id); fs.rmSync(fileOf(m), { force: true }); fs.rmSync(importOf(m), { force: true }); }
+    tell(m, { type: "gone", ids: [...gone] }); return { ok: true };
+  },
+};
+
+async function body(req) {
+  need(/^application\/json/.test(req.headers["content-type"] || ""), "Expected JSON.", 415);
+  const parts = []; let size = 0;
+  for await (const c of req) { size += c.length; need(size < 2e6, "Too long.", 413); parts.push(c); }
+  try { return JSON.parse(Buffer.concat(parts).toString() || "{}"); } catch { throw new Refused(400, "Bad JSON."); }
+}
+
+const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2" };
+const hosts = () => { const p = server.address().port; return [`localhost:${p}`, `127.0.0.1:${p}`]; };
+
+const server = http.createServer(async (req, res) => {
+  const json = (code, data) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
+  try {
+    // Only pages served from here may talk to this server, so other websites cannot use your plan.
+    need(hosts().includes(req.headers.host), "Not allowed.", 403);
+    if (req.headers.origin) need(hosts().some(h => req.headers.origin === "http://" + h), "Not allowed.", 403);
+
+    const url = new URL(req.url, "http://localhost"), [, api, kind, id, action] = url.pathname.split("/");
+    if (api !== "api") {
+      const file = path.join(PUBLIC, path.normalize(decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname)));
+      need(file.startsWith(PUBLIC + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile(), "Not found.", 404);
+      res.writeHead(200, {
+        "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-cache", "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (kind === "sessions" && req.method === "GET") return json(200, { sessions: Sessions.list(own) });
+    if (kind === "import" && req.method === "POST") return json(200, actions["POST import"](await body(req)));
+    need(kind === "maps", "Not found.", 404);
+    if (!id) {
+      if (req.method === "POST") { await body(req); return json(200, actions["POST maps"]()); }
+      return json(200, { folder: FOLDER, modes: MODES, usage,
+        maps: [...maps.values()].sort((a, b) => b.updated - a.updated).map(({ id, title }) => ({ id, title })) });
+    }
+    const m = need(maps.get(id), "That map no longer exists.", 404);
+    if (req.method === "GET" && action === "events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      if (!listeners.has(id)) listeners.set(id, new Set());
+      listeners.get(id).add(res); write(res, { type: "map", map: m, usage });
+      const beat = setInterval(() => res.write(": hi\n\n"), 25000);
+      return req.on("close", () => { clearInterval(beat); listeners.get(id).delete(res); });
+    }
+    if (req.method === "GET" && action === "catalog") return json(200, await catalog(folderOf(m), url.searchParams.has("fresh")));
+    const act = need(req.method === "POST" && Object.hasOwn(actions, "POST " + action) && !["maps", "import"].includes(action) && actions["POST " + action], "Not found.", 404);
+    json(200, act(m, await body(req)));
+  } catch (e) {
+    if (!(e instanceof Refused)) console.error(e);
+    if (!res.headersSent) json(e.code >= 400 ? e.code : 500, { error: e instanceof Refused ? e.message : "Something went wrong in the server." });
+  }
+});
+server.on("error", e => { console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is busy. Try --port ${PORT + 1}` : e.message); process.exit(1); });
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Idea flow is at http://localhost:${server.address().port}`);
+  console.log(`Folder: ${FOLDER}`);
+});
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => {
+  for (const j of running.values()) j.child.kill();
+  for (const m of maps.values()) if (m.nodes.some(n => n.turns.at(-1)?.status === "running")) save(m);
+  process.exit(0);
+});

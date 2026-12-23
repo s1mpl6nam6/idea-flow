@@ -1,0 +1,68 @@
+# Idea flow
+
+Branching chats with Claude. It runs on your computer and sends prompts through the Claude Code CLI you are signed in to, so it uses your Claude plan and not an API key.
+
+## Start
+
+You need Node 20 or newer and [Claude Code](https://code.claude.com/docs). Run `claude` once and sign in with your plan. Then, from this folder:
+
+    node server.js ~/some/project
+
+Open http://localhost:4141. The folder is what Claude can look at. Leave it out to use the current one.
+
+It opens on one conversation, read from top to bottom. Where the talk split, links under the reply take you down the other branches. "Map" shows everything as cards.
+
+`--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code, set `CLAUDE_BIN` to its full path.
+
+## Everything from Claude Code
+
+Each chat runs the real Claude Code in the folder you chose, so your settings, CLAUDE.md, agents, skills, slash commands, hooks, plugins and MCP servers all load as they do in the terminal. Type `/` for commands. "Options" sets the model, permissions, agent, effort, tools and folder for a chat, and lists the MCP servers it can reach.
+
+- When Claude needs permission, has a question or has a plan to approve, it asks inside the chat.
+- To add an MCP server, use `claude mcp add` in a terminal and press Refresh. To sign in to one, run `claude` and then `/mcp`.
+- Only open folders you trust. MCP servers a project defines start by themselves.
+- Pasting images does not work yet.
+
+## Agents Claude starts
+
+Every agent gets its own dashed card, joined to the chat that started it. You can open it while it works and see its instructions, steps, replies and permission requests. "Stop agent" stops that one only.
+
+You can message an agent while it works. Claude Code has no direct line to a running agent, so the chat that started it is asked to pass your words on. That costs that chat one short turn, the agent reads the message after its current step, and it sees it as coming from its coordinator and not from you.
+
+Once it has finished, your next message carries on with the agent directly, with its full context. The chat that started it does not hear about that.
+
+A chat counts as busy until its agents are done. Agents in imported chats show up as cards too.
+
+All branches work in the same folder, so two branches editing the same file will overwrite each other.
+
+## Importing Claude Code chats
+
+"Import" lists the chats Claude Code has saved on this computer. The one you pick is copied into a new map as a single card, and the original is never changed. Branching from an earlier message gives Claude the real transcript up to that point, including files it had read. Messages you had rewound are left out. Imported chats keep working in the folder they came from.
+
+## Overhead
+
+Measured with Sonnet, Claude Code 2.1.357, no CLAUDE.md or MCP servers. Your own CLAUDE.md files and MCP servers add to these. Each agent Claude starts has a context of its own and uses your plan as well.
+
+| Tools, under Options | Tokens before your first message |
+| --- | --- |
+| None | 3,400 |
+| Read files and search the web | 7,100 |
+| Everything (default) | 21,000, the same as Claude Code itself |
+
+Idea flow itself adds 66 tokens, a short note about how replies are displayed. Each prompt also takes about a second to start. A branch reuses the prompt cache of the chat it came from. Switching model does not, so the new model reads the whole history afresh once.
+
+## How separate contexts work
+
+Claude Code saves each reply as a session. The next prompt runs `claude -p --resume <session> --fork-session`, which copies the history up to that reply into a new session. Every reply is therefore a snapshot that any number of branches can start from, with any model. A branch knows what came before it and nothing from its siblings.
+
+Claude Code deletes old sessions after a while. When one is missing, the server sends the saved text of the conversation in its place, so old maps keep working.
+
+## Files
+
+- `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
+- `sessions.js`: finds and reads saved Claude Code chats
+- `public/app.js`: the reading page, cards, layout, camera, replay
+- `public/text.js`: Markdown, formulas, quotes
+- `public/sample.js`: what you see when `public/index.html` is opened without the server
+- `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, Instrument Sans
+- `npm test`: server tests, using a stand-in for Claude

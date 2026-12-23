@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// Stands in for the Claude CLI in tests. Its "reply" is the full list of prompts in its context, plus its flags.
+const fs = require("fs"), path = require("path"), { randomUUID } = require("crypto");
+const dir = process.env.FAKE_SESSIONS, a = process.argv, get = f => a.includes(f) ? a[a.indexOf(f) + 1] : null;
+const from = get("--resume"), out = o => console.log(JSON.stringify(o)), id = randomUUID();
+let seen = [];
+if (from?.endsWith(".jsonl")) seen = fs.readFileSync(from, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.type === "user").map(e => e.message.content);
+else if (from) {
+  if (!fs.existsSync(path.join(dir, from))) { console.error("No conversation found with session ID: " + from); process.exit(1); }
+  seen = JSON.parse(fs.readFileSync(path.join(dir, from)));
+}
+const keep = () => fs.writeFileSync(path.join(dir, id), JSON.stringify(seen));
+const finish = answer => {
+  keep();
+  const text = JSON.stringify({ seen, answer, model: get("--model"), mode: get("--permission-mode"), agent: get("--agent"), effort: get("--effort"),
+    snapshot: get("--system-prompt-snapshot"), tools: get("--tools"), key: !!process.env.ANTHROPIC_API_KEY, forked: a.includes("--fork-session") });
+  out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  out({ type: "result", is_error: false, result: text });
+};
+const ask = (tool_name, input, permission_suggestions = []) => out({ type: "control_request", request_id: "ask1", request: { subtype: "can_use_tool", tool_name, input, permission_suggestions } });
+const RULE = { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "ls" }], behavior: "allow", destination: "localSettings" };
+let agent = false;
+const say = text => out({ type: "assistant", parent_tool_use_id: "tool1", agent_id: "task1", message: { model: "claude-haiku-9", content: [{ type: "text", text }] } });
+const endAgent = (status = "completed") => {
+  const d = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "p", id, "subagents"); fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, "agent-task1.jsonl"), JSON.stringify({ type: "user", isSidechain: true, agentId: "task1", message: { content: "AGENT CONTEXT" } }) + "\n");
+  fs.writeFileSync(path.join(d, "agent-task1.meta.json"), JSON.stringify({ toolUseId: "tool1", agentType: "Explore", description: "Look around" }));
+  out({ type: "system", subtype: "task_notification", task_id: "task1", status, summary: "s" });
+  if (status === "completed") { agent = false; finish("agent done"); }
+};
+require("readline").createInterface({ input: process.stdin }).on("line", l => {
+  const m = JSON.parse(l);
+  if (m.type === "control_response") return finish(m.response.response);
+  if (m.type === "control_request") {
+    if (m.request.subtype === "background_tasks") return;
+    if (m.request.subtype === "stop_task") return endAgent("stopped");
+    if (m.request.subtype === "interrupt") { keep(); out({ type: "result", is_error: true, subtype: "error_during_execution" }); return; }
+    const response = m.request.subtype === "initialize"
+      ? { models: [{ value: "opus", displayName: "Opus" }], agents: [{ name: "reviewer", description: "r" }], commands: [{ name: "ping", description: "p" }], account: { email: "secret@example.com" } }
+      : { mcpServers: [{ name: "demo", status: "connected", tools: [1, 2], config: { env: { TOKEN: "secret" } } }] };
+    return out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
+  }
+  const prompt = m.message.content;
+  if (agent && prompt.includes("<message>")) {                 // the chat is asked to pass something on to its agent
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "send1", name: "SendMessage", input: { to: "task1", message: "x" } }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "send1", content: "queued" }] } });
+    out({ type: "result", is_error: false, result: "passed on" });
+    say("got: " + /<message>\n([\s\S]*)\n<\/message>/.exec(prompt)[1]); return endAgent();
+  }
+  seen.push(prompt);
+  out({ type: "system", subtype: "init", session_id: id });
+  if (prompt.includes("SLOW")) return;
+  if (prompt.includes("AGENT")) {
+    agent = true;
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool1", name: "Agent", input: { description: "Look around" } }] } });
+    out({ type: "system", subtype: "task_started", task_id: "task1", tool_use_id: "tool1", task_type: "local_agent", subagent_type: "Explore", description: "Look around", prompt: "look" });
+    say("on it");
+    out({ type: "result", is_error: false, result: "started" });
+    return;
+  }
+  if (prompt.includes("FAIL")) { out({ type: "result", is_error: true, result: "Plan limit reached" }); process.exit(1); }
+  if (prompt.includes("BASH")) return ask("Bash", { command: "ls" }, [{ type: "addDirectories", directories: ["/"] }, RULE]);
+  if (prompt.includes("QUESTION")) return ask("AskUserQuestion", { questions: [{ question: "Red?", options: [{ label: "Yes" }, { label: "No" }] }] });
+  if (prompt.includes("PLAN")) return ask("ExitPlanMode", { plan: "do it" });
+  finish();
+}).on("close", () => process.exit(0));

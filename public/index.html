@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Idea flow</title>
+<meta name="claude:search" content="Branching chats with Claude. It opens on one conversation read from top to bottom, and a Map button shows every branch as dark purple cards on a canvas. Branch a new chat off any reply or quoted passage, each with its own context, then pan, zoom, fold and replay how the ideas grew. This page shows a sample; the real thing runs on your own computer. Also called a conversation tree or chat mind map.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="vendor/katex.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="reader">
+  <div id="flow" tabindex="0" aria-label="Conversation"><div id="column"></div></div>
+  <div id="dock"></div>
+</main>
+
+<section id="stage" aria-label="Conversation map">
+  <div id="world"><svg id="edges" aria-hidden="true"></svg></div>
+</section>
+
+<header id="top">
+  <h1 id="title"></h1>
+  <select id="maps" aria-label="Conversation" hidden></select>
+  <button id="new" hidden>New chat</button>
+  <button id="import" hidden>Import</button>
+  <button id="waiting" hidden></button>
+</header>
+
+<div id="zoom" role="group" aria-label="Map view">
+  <button id="read">Back to chat</button>
+  <button id="zoom-out" aria-label="Zoom out">−</button>
+  <button id="fit">Fit</button>
+  <button id="zoom-in" aria-label="Zoom in">+</button>
+</div>
+
+<div id="timeline" role="group" aria-label="Replay" hidden>
+  <button id="play" aria-label="Play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg></button>
+  <input id="step" type="range" min="1" step="1" aria-label="Chats shown">
+  <output id="count" for="step"></output>
+</div>
+
+<p id="usage" hidden></p>
+<button id="from-selection" hidden>Branch from this</button>
+<dialog id="picker" aria-labelledby="picker-title">
+  <div><h2 id="picker-title">Import a Claude Code chat</h2><button id="picker-close" class="link">Close</button></div>
+  <input id="find" type="search" placeholder="Search by title or folder" aria-label="Search chats">
+  <ul id="found"></ul>
+</dialog>
+<dialog id="options" aria-labelledby="options-title">
+  <div><h2 id="options-title">Options</h2><button id="options-close" class="link">Close</button></div>
+  <form>
+    <label for="o-model">Model</label><select id="o-model"></select>
+    <label for="o-mode">Permissions</label><select id="o-mode"></select>
+    <label for="o-agent">Agent</label><select id="o-agent"></select>
+    <label for="o-effort">Effort</label><select id="o-effort"></select>
+    <label for="o-toolset">Tools</label><select id="o-toolset">
+      <option value="full">Everything set up in Claude Code</option>
+      <option value="read">Read files and search the web</option>
+      <option value="none">None, just talk</option></select>
+    <label for="o-folder">Folder</label><div><input id="o-folder" spellcheck="false" autocomplete="off"><button id="o-set">Set</button></div>
+  </form>
+  <div><h3>MCP servers</h3><button id="o-fresh" class="link">Refresh</button></div>
+  <ul id="servers"></ul>
+  <p>Servers, agents, skills and commands come from your Claude Code settings. Add them there, for example with <code>claude mcp add</code>, then refresh.</p>
+</dialog>
+<ul id="slash" role="listbox" aria-label="Commands" hidden></ul>
+<div id="notice" role="alert" hidden></div>
+
+<script src="vendor/katex.min.js"></script>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="sample.js"></script>
+<script src="text.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "idea-flow",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Branching chats with Claude on a canvas, run through the Claude Code CLI",
+  "scripts": { "start": "node server.js", "test": "node --test test/server.test.js" },
+  "engines": { "node": ">=20" }
+}

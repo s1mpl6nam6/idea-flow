@@ -1,0 +1,162 @@
+const { test, before, after } = require("node:test"), assert = require("node:assert");
+const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn } = require("child_process");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d");
+let server, base;
+before(async () => {
+  fs.mkdirSync(sessions);
+  server = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env,
+    CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
+  base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
+});
+after(() => { server.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
+
+const post = async (url, body = {}, headers = {}) => {
+  const r = await fetch(`${base}/api/${url}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return { code: r.status, ...(await r.json()) };
+};
+const saved = id => JSON.parse(fs.readFileSync(path.join(data, id + ".json")));
+const settle = async (map, node) => {
+  for (let i = 0; i < 100; i++) { const t = saved(map).nodes.find(n => n.id === node)?.turns.at(-1); if (t && t.status !== "running") return t; await new Promise(r => setTimeout(r, 50)); }
+  throw Error("never finished");
+};
+const ask = async (map, node, prompt, more = {}) => {
+  const r = await post(`maps/${map}/prompt`, { node, prompt, model: "haiku", ...more }); assert.equal(r.code, 200, r.error);
+  const t = await settle(map, node); return { ...t, got: t.status === "done" ? JSON.parse(t.reply) : null };
+};
+
+test("branches start from the chosen reply and never see each other", async () => {
+  const { id } = await post("maps");
+  const one = await ask(id, "a", "one");
+  await ask(id, "a", "two");
+  const b = await ask(id, "b", "left", { parent: "a", from: one.id, quote: "some\nquote", model: "opus" });
+  const c = await ask(id, "c", "right", { parent: "a", from: one.id });
+  const a = await ask(id, "a", "three");
+  assert.deepEqual(b.got.seen, ["one", "> some\n> quote\n\nleft"]);
+  assert.deepEqual(c.got.seen, ["one", "right"]);
+  assert.deepEqual(a.got.seen, ["one", "two", "three"]);
+  assert.equal(b.got.model, "opus"); assert.ok(b.got.forked);
+  assert.equal(a.got.key, false, "API key must not reach Claude, or it bills the API");
+});
+test("a lost session is rebuilt from the saved text", async () => {
+  const { id } = await post("maps");
+  const one = await ask(id, "a", "first"); await ask(id, "a", "second");
+  for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  const b = await ask(id, "b", "after", { parent: "a", from: one.id });
+  assert.equal(b.got.seen.length, 1);
+  assert.match(b.got.seen[0], /<earlier_conversation>[\s\S]*first[\s\S]*after$/); assert.doesNotMatch(b.got.seen[0], /second/);
+  const again = await ask(id, "b", "more"); assert.equal(again.got.seen.length, 2);
+});
+test("stop, failure, busy and retry", async () => {
+  const { id } = await post("maps");
+  await post(`maps/${id}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" });
+  assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "x", model: "haiku" })).code, 409);
+  await post(`maps/${id}/stop`, { node: "a" });
+  assert.equal((await settle(id, "a")).status, "stopped");
+  assert.deepEqual((await ask(id, "a", "next")).got.seen, ["SLOW", "next"], "stopping keeps the context");
+  const f = await ask(id, "a", "FAIL"); assert.equal(f.status, "failed"); assert.equal(f.error, "Plan limit reached");
+  assert.equal((await post(`maps/${id}/retry`, { node: "a" })).code, 200);
+  assert.equal((await settle(id, "a")).status, "failed");
+});
+test("delete removes a chat and its branches, and the first chat removes the map", async () => {
+  const { id } = await post("maps");
+  const a = await ask(id, "a", "1"), b = await ask(id, "b", "2", { parent: "a", from: a.id });
+  await ask(id, "c", "3", { parent: "b", from: b.id });
+  await post(`maps/${id}/delete`, { node: "b" }); assert.deepEqual(saved(id).nodes.map(n => n.id), ["a"]);
+  await post(`maps/${id}/delete`, { node: "a" }); assert.ok(!fs.existsSync(path.join(data, id + ".json")));
+});
+test("other websites and odd requests are turned away", async () => {
+  assert.equal((await post("maps", {}, { origin: "https://evil.example" })).code, 403);
+  assert.equal((await post("maps", {}, { "content-type": "text/plain" })).code, 415);
+  const { id } = await post("maps");
+  assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "x", model: "--evil" })).code, 400);
+  const raw = (p, host) => new Promise(r => http.get(base + "/", { path: p, headers: { host } }, x => { x.resume(); r(x.statusCode); }));
+  assert.equal(await raw("/", "evil.example"), 403);
+  assert.equal(await raw("/..%2fserver.js", new URL(base).host), 404);
+});
+
+test("import: lists saved chats, skips rewound turns, and branches from any turn with the real transcript", async () => {
+  const dir = path.join(tmp, "projects", "-x"); fs.mkdirSync(dir, { recursive: true });
+  const user = (uuid, parentUuid, content, more) => ({ type: "user", uuid, parentUuid, cwd: tmp, message: { content }, ...more });
+  const claude = (uuid, parentUuid, text) => ({ type: "assistant", uuid, parentUuid, message: { model: "claude-opus-x", content: [{ type: "text", text }] } });
+  const file = path.join(dir, "old-chat.jsonl"), body = [
+    user("m", null, "hidden", { isMeta: true }), user("1", "m", "first<system-reminder>no</system-reminder>"), claude("2", "1", "A"),
+    user("x", "2", "rewound"), claude("y", "x", "B"),
+    user("3", "2", "second"), claude("4", "3", "C"), { type: "user", isSidechain: true, uuid: "s", parentUuid: null, message: { content: "helper" } },
+  ].map(e => JSON.stringify(e)).join("\n") + "\n";
+  fs.writeFileSync(file, body);
+  const { sessions } = await (await fetch(base + "/api/sessions")).json();
+  assert.deepEqual(sessions.map(s => [s.id, s.title, s.folder]), [["old-chat", "first", tmp]]);
+  const { id } = await post("import", { session: "old-chat" }), [node] = saved(id).nodes;
+  assert.deepEqual(node.turns.map(t => [t.prompt, t.reply, t.model]), [["first", "A", "opus"], ["second", "C", "opus"]]);
+  const b = await ask(id, "b", "aside", { parent: node.id, from: node.turns[0].id });
+  assert.deepEqual(b.got.seen, ["hidden", "first<system-reminder>no</system-reminder>", "aside"]);
+  const on = await ask(id, node.id, "third"); assert.ok(on.got.seen.includes("second") && on.got.forked);
+  assert.equal(fs.readFileSync(file, "utf8"), body, "the original must not change");
+  assert.deepEqual(fs.readdirSync(path.join(data, "imports")).filter(f => f.startsWith("cut-")), []);
+  assert.equal((await post("import", { session: "../../etc" })).code, 400);
+});
+
+const waiting = async (map, node) => {
+  for (let i = 0; i < 100; i++) { const r = await fetch(`${base}/api/maps/${map}/events`), rd = r.body.getReader(), d = JSON.parse(new TextDecoder().decode((await rd.read()).value).slice(6)); rd.cancel();
+    const a = d.map.nodes.find(n => n.id === node)?.turns.at(-1).asks; if (a?.length) return a[0]; await new Promise(r => setTimeout(r, 30)); }
+  throw Error("never asked");
+};
+test("approvals, questions and plans reach Claude as answered", async () => {
+  const { id } = await post("maps"), go = async (prompt, reply) => {
+    await post(`maps/${id}/prompt`, { node: "a", prompt, model: "opus" }); const a = await waiting(id, "a");
+    const r = await post(`maps/${id}/answer`, { node: "a", ask: a.id, ...reply }); return { a, r, t: r.code === 200 ? await settle(id, "a") : null };
+  };
+  let x = await go("BASH", { allow: true, offer: 0 });
+  assert.deepEqual(x.a.offers, [{ rules: ["Bash(ls)"], where: "localSettings" }]);
+  let got = JSON.parse(x.t.reply).answer; assert.equal(got.behavior, "allow"); assert.equal(got.updatedPermissions[0].type, "addRules"); assert.deepEqual(x.t.asks, []);
+  x = await go("BASH", { allow: false, message: "use rg" }); assert.deepEqual(JSON.parse(x.t.reply).answer, { behavior: "deny", message: "use rg" });
+  x = await go("QUESTION", { allow: true }); assert.equal(x.r.code, 400);
+  await post(`maps/${id}/answer`, { node: "a", ask: x.a.id, allow: true, answers: { "Red?": "No" } });
+  assert.deepEqual(JSON.parse((await settle(id, "a")).reply).answer.updatedInput.answers, { "Red?": "No" });
+  x = await go("PLAN", { allow: true, edits: true }); assert.equal(JSON.parse(x.t.reply).answer.updatedPermissions[0].mode, "acceptEdits"); assert.equal(x.t.mode, "acceptEdits");
+});
+test("agent, effort, mode and tools are passed on, and an agent change sticks", async () => {
+  const { id } = await post("maps");
+  const a = await ask(id, "a", "1", { mode: "plan", effort: "high", toolset: "none" });
+  assert.deepEqual([a.got.mode, a.got.effort, a.got.tools, a.got.snapshot], ["plan", "high", "", null]);
+  assert.deepEqual((({ agent, snapshot }) => [agent, snapshot])((await ask(id, "a", "2", { agent: "reviewer" })).got), ["reviewer", "off"]);
+  assert.equal((await ask(id, "a", "3", { agent: "reviewer" })).got.snapshot, "off");
+  for (const bad of [{ mode: "bypassPermissions" }, { agent: "--evil" }, { effort: "x" }, { toolset: "constructor" }])
+    assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "x", model: "opus", ...bad })).code, 400);
+});
+test("catalogue lists what is set up, without secrets, and the folder can be chosen before starting", async () => {
+  const { id } = await post("maps"), r = await (await fetch(`${base}/api/maps/${id}/catalog`)).text(), c = JSON.parse(r);
+  assert.deepEqual([c.agents[0].name, c.commands[0].name, c.servers[0]], ["reviewer", "ping", { name: "demo", status: "connected", tools: 2 }]); assert.doesNotMatch(r, /secret/);
+  assert.equal((await post(`maps/${id}/folder`, { folder: data })).folder, data);
+  assert.equal((await post(`maps/${id}/folder`, { folder: "/no/such" })).code, 400);
+  await ask(id, "a", "1"); assert.equal((await post(`maps/${id}/folder`, { folder: tmp })).code, 409);
+});
+
+test("agents get their own card, take messages while they work, and carry on alone afterwards", async () => {
+  const { id } = await post("maps");
+  await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "opus" });
+  let sub;
+  for (let i = 0; i < 60 && !(sub = saved(id).nodes.find(n => n.sub)); i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(sub.parent, "a"); assert.equal(sub.sub.type, "Explore"); assert.equal(sub.turns[0].prompt, "look");
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(saved(id).nodes[0].turns[0].status, "running", "the chat stays open while its agent works");
+  assert.equal((await post(`maps/${id}/prompt`, { node: sub.id, prompt: "hello agent", model: "haiku" })).code, 200);
+  const t = await settle(id, sub.id); await settle(id, "a");
+  assert.equal(t.sent, "passed"); assert.equal(t.reply, "got: hello agent"); assert.equal(t.model, "haiku");
+  assert.equal(saved(id).nodes.find(n => n.sub).turns[0].reply, "on it");
+  const next = await ask(id, sub.id, "and now?", { agent: "Explore" });
+  assert.deepEqual(next.got.seen, ["AGENT CONTEXT", "and now?"], "it has its own context and none of the parent's");
+  assert.equal(next.got.agent, "Explore");
+  const main = await ask(id, "a", "back"); assert.deepEqual(main.got.seen, ["AGENT", "back"]);
+});
+test("one agent can be stopped by itself", async () => {
+  const { id } = await post("maps");
+  await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "opus" });
+  let sub;
+  for (let i = 0; i < 60 && !(sub = saved(id).nodes.find(n => n.sub)); i++) await new Promise(r => setTimeout(r, 50));
+  await post(`maps/${id}/stop`, { node: sub.id });
+  assert.equal((await settle(id, sub.id)).status, "stopped");
+  assert.equal(saved(id).nodes[0].turns[0].status, "running");
+  await post(`maps/${id}/stop`, { node: "a" });
+  assert.notEqual((await settle(id, "a")).status, "failed");
+});

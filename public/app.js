@@ -1,0 +1,920 @@
+{
+const $ = id => document.getElementById(id);
+const stage = $("stage"), world = $("world"), edges = $("edges"), { esc } = Text;
+
+// Card geometry, taken from the Figma card (843 x 297) at half size.
+const CLOSED_W = 420, CLOSED_H = 150, NOTCH_W = 107, NOTCH_H = 50, NOTCH_R = 28, OVERHANG = 43;
+const GAP_X = 90, GAP_Y = 150, BEND = 76;
+const TOP = 84, FOOT = 96, SIDE = 28;
+const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2 - OVERHANG));
+const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - OVERHANG));
+
+const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
+const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const newId = () => "n" + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+// A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
+let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, modes = ["default"], usageText = "";
+let view = "read", focus = null;                           // focus = the chat being read from top to bottom
+const cam = { x: 0, y: 0, k: 1 };
+const byId = id => nodes.find(n => n.id === id);
+const last = n => n.turns.at(-1);
+const busy = n => last(n)?.status === "running";
+const agentsOf = (n, t) => n.kids.filter(k => k.sub && k.from === t.id);
+const asking = n => busy(n) && last(n).asks?.length ? last(n).asks : null;
+const byTurn = id => nodes.find(n => n.turns.some(t => t.id === id));
+
+const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan first", auto: "Auto", bypassPermissions: "Skip all checks" };
+const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
+const modelName = m => catalog?.models.find(x => x.value === m)?.displayName || NAMES[m] || m;
+function settings(n) {
+  if (n.set) return n.set;
+  let kept = {}; try { kept = JSON.parse(store.get("settings")) || {}; } catch {}
+  const from = last(n) || (n.up && settings(n.up)) || kept;
+  return n.set = { model: from.model || "default", mode: from.mode || "default", agent: from.agent || "", effort: from.effort || "", toolset: from.toolset || "full" };
+}
+function change(n, key, value) {
+  settings(n)[key] = value;
+  if (key !== "agent") store.set("settings", JSON.stringify({ ...settings(n), agent: "" }));
+  fillForms(n);
+}
+
+/* ---------- cards ---------- */
+
+const outline = (w, h) => {
+  const x = w - NOTCH_W, y = h - NOTCH_H;
+  return `M0 0H${w}V${y}H${x + NOTCH_R}A${NOTCH_R} ${NOTCH_R} 0 0 0 ${x} ${y + NOTCH_R}V${h}H0Z`;
+};
+const quoteLine = q => `<button class="quote" title="Show where this came from">&gt; “${Text.line(q)}”</button>`;
+
+function addNode(data, extra = {}) {
+  const n = { ...data, up: byId(data.parent) || null, kids: [], opened: false, folded: false,
+    x: 0, y: 0, w: CLOSED_W, h: CLOSED_H, o: 0, to: null, ...extra };
+  n.up?.kids.push(n);
+  nodes.push(n);
+  const el = n.el = document.createElement("div");
+  el.className = "node"; el.dataset.id = n.id;
+  el.innerHTML = `<div class="look">
+      <button class="open"><svg viewBox="0 0 16 10"><path d="M2 1.5 8 8.5 14 1.5"/></svg><span></span></button>
+      <svg class="frame"><path class="sheets"/><path class="edge"/></svg>
+      <div class="clip"><div class="brief"></div></div>
+    </div><button class="fold"></button>`;
+  world.append(el);
+  const f = s => el.querySelector(s);
+  Object.assign(n, { path: f(".edge"), sheets: f(".sheets"), brief: f(".brief"), openBtn: f(".open"), foldBtn: f(".fold"), clip: f(".clip") });
+  n.edge = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  if (n.up) edges.append(n.edge);
+  return n;
+}
+function dropNode(n) {
+  n.el.remove(); n.edge.remove();
+  if (n.up) n.up.kids = n.up.kids.filter(k => k !== n);
+  nodes = nodes.filter(x => x !== n);
+  if (picked === n) picked = null;
+}
+
+const agentName = n => !n.sub.type || n.sub.type === "general-purpose" ? "Agent" : `${n.sub.type} agent`;
+const doing = n => { const t = last(n), s = t?.tools?.at(-1); return !busy(n) ? { done: "Done", failed: "Failed", stopped: "Stopped" }[t?.status] || "" : asking(n) ? "Waiting for you" : s && s.out == null ? `${toolName(s.name)} ${s.about}` : "Working"; };
+// Closed: the first prompt, then as much of the latest reply as fits.
+function fillBrief(n) {
+  const first = n.turns[0], t = last(n);
+  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc((n.sub?.title || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
+  const box = n.brief.querySelector(".answer");
+  n.el.classList.toggle("failed", t?.status === "failed");
+  if (!t) return;
+  const wants = asking(n)?.[0];
+  const parts = wants ? [esc(wants.questions ? "Claude has a question for you" : wants.plan != null ? "Claude has a plan for you to check" : `Claude needs your OK: ${wants.name} ${wants.about}`)] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
+  const top = box.offsetTop, clear = Math.max(0, CLOSED_H - NOTCH_H - 10 - top);
+  const notch = `<i class="notch" style="height:${CLOSED_H - top}px;shape-outside:inset(${clear}px 0 0 0)"></i>`;
+  const more = t.status === "running" && !wants;
+  const show = c => {
+    const s = parts.slice(0, c).join("").trim();
+    box.innerHTML = `${notch}<p>&lt; ${c < parts.length || more ? s.replace(/[.,:;]+$/, "") + "…" : s} <span class="end">&lt;</span></p>`;
+    const end = box.querySelector(".end");
+    return end.offsetTop + end.offsetHeight <= CLOSED_H - 14;
+  };
+  let lo = 1, hi = Math.min(parts.length, 140);
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; show(mid) ? lo = mid : hi = mid - 1; }
+  show(lo);
+}
+
+/* prompt box, used in open cards and under the full-page chat */
+
+const forms = n => document.querySelectorAll(`.compose[data-node="${n.id}"]`);
+const options = (list, value) => (list.some(([v]) => v === value) ? list : [...list, [value, value]])
+  .map(([v, t]) => `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(t)}</option>`).join("");
+
+function composer(n) {
+  const f = document.createElement("form");
+  f.className = "compose"; f.dataset.node = n.id;
+  f.innerHTML = `<textarea rows="2" aria-label="Your prompt"></textarea>
+    <div><select data-set="model" aria-label="Model"></select><select data-set="mode" aria-label="Permissions"></select>
+    <button type="button" class="more">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
+  f.querySelector(".halt").onclick = () => post("stop", { node: n.id });
+  const box = f.querySelector("textarea");
+  box.value = n.text || "";
+  box.oninput = () => { n.text = box.value; for (const o of forms(n)) if (o !== f) o.querySelector("textarea").value = n.text; suggest(box); };
+  box.onblur = () => setTimeout(() => $("slash").hidden = true, 150);
+  box.onkeydown = e => {
+    if (e.isComposing || pickSuggestion(e, box)) return;
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy(n) || n.sub) submit(n); }
+  };
+  for (const s of f.querySelectorAll("select")) s.onchange = () => change(n, s.dataset.set, s.value);
+  f.querySelector(".more").onclick = () => showOptions(n);
+  f.onsubmit = e => { e.preventDefault(); busy(n) && !n.sub ? post("stop", { node: n.id }) : submit(n); };
+  return f;
+}
+const about = n => {
+  const t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
+  return !t ? (n.up ? "New branch. It knows everything up to the reply it came from." : "New chat")
+    : [t.agent, modelName(t.model), plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
+};
+const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
+function fillForms(n) {
+  const set = settings(n), models = modelList();
+  for (const f of forms(n)) {
+    const q = s => f.querySelector(s);
+    q("[data-set=model]").innerHTML = options(models, set.model);
+    q("[data-set=mode]").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
+    q("textarea").placeholder = !live ? "This is a sample. Run the server on your computer to chat."
+      : n.sub && busy(n) ? "Message this agent while it works" : n.sub ? "Carry on with this agent" : last(n) ? "Reply in this chat" : n.up ? "Ask something new from here" : "Ask something, or type / for commands";
+    for (const c of f.elements) c.disabled = !live;
+    q(".send").textContent = busy(n) && !n.sub ? "Stop" : "Send";
+    f.classList.toggle("relay", !!n.sub && busy(n)); q(".halt").hidden = !n.sub || !busy(n);
+  }
+  if (n.panel) n.panel.querySelector(".bar span").textContent = about(n);
+  if (n === focus && $("info")) $("info").textContent = [about(n), folder, usageText].filter(Boolean).join(" · ");
+}
+
+/* slash commands */
+
+let hits = [], hit0 = 0, slashBox = null;
+function suggest(box) {
+  const m = /^\/([\w:.-]*)$/.exec(box.value), list = $("slash");
+  hits = m && catalog ? catalog.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
+    .sort((a, b) => b.name.startsWith(m[1]) - a.name.startsWith(m[1])).slice(0, 8) : [];
+  hit0 = 0; slashBox = box; list.hidden = !hits.length; if (hits.length) drawHits();
+}
+function drawHits() {
+  const list = $("slash"), r = slashBox.getBoundingClientRect();
+  list.innerHTML = hits.map((c, i) => `<li role="option" data-i="${i}" aria-selected="${i === hit0}"><b>/${esc(c.name)}</b> ${esc(c.description || "")}</li>`).join("");
+  const w = Math.min(560, innerWidth - 24); list.style.width = w + "px";
+  list.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left)) + "px"; list.style.bottom = innerHeight - r.top + 8 + "px";
+}
+function take(i) { slashBox.value = `/${hits[i].name} `; $("slash").hidden = true; slashBox.dispatchEvent(new Event("input")); slashBox.focus({ preventScroll: true }); }
+function pickSuggestion(e) {
+  if ($("slash").hidden) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { hit0 = (hit0 + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; drawHits(); }
+  else if (e.key === "Tab" || (e.key === "Enter" && slashBox.value !== "/" + hits[hit0].name)) take(hit0);
+  else if (e.key === "Escape") { $("slash").hidden = true; e.stopPropagation(); }
+  else return false;
+  e.preventDefault(); return true;
+}
+$("slash").onpointerdown = e => { e.preventDefault(); const li = e.target.closest("li"); if (li) take(+li.dataset.i); };
+
+/* open cards */
+
+function openPanel(n) {
+  const p = n.panel = document.createElement("div");
+  p.className = "panel";
+  p.innerHTML = `<div class="bar"><span></span><button class="link full">Full page</button>${live ? `<button class="link delete">Delete</button>` : ""}</div>
+    <div class="chat" tabindex="0" aria-label="Chat"></div>`;
+  n.chat = p.querySelector(".chat");
+  p.append(composer(n)); n.input = p.querySelector("textarea");
+  n.clip.append(p);
+  for (const t of n.turns) drawTurn(n, t);
+  if (n.quote && !n.turns.length) n.chat.innerHTML = quoteLine(n.quote);
+  fillForms(n);
+}
+function closePanel(n) { n.panel?.remove(); n.panel = n.chat = n.input = null; }
+
+/* one prompt and its reply */
+
+const diff = st => (st.old ? `<pre class="old">${esc(st.old)}</pre>` : "") + (st.new != null ? `<pre class="new">${esc(st.new)}</pre>` : "") + (st.text ? `<pre>${esc(st.text)}</pre>` : "");
+const toolName = s => s.replace(/^mcp__(.+?)__(.+)$/, "$1: $2");
+
+function makeTurn(n, t) {
+  const el = document.createElement("div");
+  el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
+  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div><details class="steps" hidden><summary></summary><div></div></details>
+    <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
+  el.querySelector(".you").textContent = "> " + t.prompt;
+  return el;
+}
+// Redraws only the parts that changed, so open details, selections and half-typed answers survive streaming.
+function fillTurn(el, n, t) {
+  const f = s => el.querySelector(s), part = (name, key, draw) => { if (el.keys[name] !== key) { if (draw(f("." + name)) !== false) el.keys[name] = key; } };
+  const crew = agentsOf(n, t), kids = n.kids.filter(k => !k.sub && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
+
+  part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "")).join() + t.status, box => {
+    box.hidden = !tools.length; if (!tools.length) return;
+    const open = new Set([...box.querySelectorAll("div>details[open]")].map(d => d.dataset.i)), now = tools.at(-1);
+    box.querySelector("summary").textContent = t.status === "running" ? `${toolName(now.name)} ${now.about}` : plural(tools.length, "step");
+    box.querySelector("div").innerHTML = tools.map((s, i) => `<details data-i="${i}"${open.has(String(i)) ? " open" : ""}><summary class="${s.error ? "bad" : ""}"><b>${esc(toolName(s.name))}</b> ${esc(s.about)}</summary>${diff(s)}${s.out ? `<pre class="out">${esc(s.out)}</pre>` : ""}</details>`).join("");
+  });
+  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || ""), box => {
+    const sel = getSelection(); if (!sel.isCollapsed && box.contains(sel.anchorNode)) return false;
+    Text.render(box, t.reply);
+    for (const k of kids) if (k.turns[0].quote) Text.mark(box, k.turns[0].quote, k.id);
+    if (next?.quote) Text.mark(box, next.quote, "");       // followed up inside the same chat
+  });
+  part("asks", (t.asks || []).map(a => a.id).join(), box => box.replaceChildren(...(t.asks || []).map(a => askCard(n, a))));
+  part("agents", crew.map(k => k.id + doing(k) + last(k)?.status).join() || "-", box => {
+    box.innerHTML = crew.map(k => `<button class="goto ${busy(k) ? "on" : ""}" data-to="${esc(k.id)}"><i></i><b>${esc(k.sub.title || agentName(k))}</b> <span>${esc(doing(k))}</span></button>`).join("");
+  });
+  const team = crew.filter(busy).length;
+  const waiting = t.sent === "failed" ? "This did not reach the agent before it finished. Send it again to carry on with it." : t.sent === "waiting" && t.status === "running" ? "Passing your message on…"
+    : team && !t.asks?.length ? `Waiting for ${plural(team, "agent")}…` : t.status === "stopped" ? "Stopped" : t.status === "running" && !t.asks?.length ? (t.reply ? "Working…" : "Thinking…") : "";
+  part("wait", waiting || "-", box => { box.textContent = waiting; box.hidden = !waiting; });
+  part("oops", t.status === "failed" ? t.error : "-", box => { box.textContent = t.error || ""; box.hidden = t.status !== "failed"; });
+
+  // Where else the conversation went from here. On the full page, the way you are following is left out.
+  const reading = !!el.closest("#reader"), line = reading ? trail(focus) : [], here = line.findIndex(x => x.t === t), then = line[here + 1]?.n || focus;
+  const ways = kids.filter(k => !reading || k !== then).map(k => [k, k.turns[0].prompt]);
+  if (reading && next && then !== n) ways.push([n, next.prompt]);
+  const again = live && (t.status === "failed" || t.status === "stopped") && t === last(n) && !kids.length;
+  part("after", [again, t.status, reading, ...ways.map(([k, p]) => k.id + p)].join(), box => box.innerHTML = (again ? `<button class="link again">Try again</button>` : "")
+    + (live && t.status !== "running" ? `<button class="link branch">Branch from here</button>` : "")
+    + ways.map(([k, p]) => `<button class="link goto" data-to="${esc(k.id)}">↳ ${esc(p.replace(/\s+/g, " ").slice(0, 80))}</button>`).join(""));
+}
+function drawTurn(n, t) {
+  if (!t) return;
+  if (n.chat && !n.chat.querySelector(`[data-turn="${t.id}"]`)) n.chat.append(makeTurn(n, t));
+  for (const el of document.querySelectorAll(`.turn[data-turn="${t.id}"]`)) fillTurn(el, n, t);
+}
+
+/* things Claude is waiting for */
+
+function askCard(n, a) {
+  const el = document.createElement("form"); el.className = "need"; el.id = "ask-" + a.id;
+  const reply = data => { el.querySelectorAll("button").forEach(b => b.disabled = true);
+    post("answer", { node: n.id, ask: a.id, ...data }).then(ok => { if (!ok) el.querySelectorAll("button").forEach(b => b.disabled = false); }); };
+  const button = (label, data, main) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = main ? "send" : "plain"; b.onclick = () => reply(typeof data === "function" ? data() : data); return b; };
+  const row = document.createElement("div"); row.className = "row";
+  if (a.questions) {
+    el.innerHTML = a.questions.map((q, i) => `<fieldset><legend>${esc(q.question)}</legend>${q.options.map(o =>
+      `<label><input type="${q.multiSelect ? "checkbox" : "radio"}" name="q${i}" value="${esc(o.label)}"><span><b>${esc(o.label)}</b> ${esc(o.description || "")}</span></label>`).join("")}
+      <input class="other" name="o${i}" placeholder="Or write your own answer" aria-label="Your own answer"></fieldset>`).join("");
+    const send = document.createElement("button"); send.className = "send"; send.textContent = "Answer"; row.append(send);
+    el.onsubmit = e => {
+      e.preventDefault(); const answers = {};
+      a.questions.forEach((q, i) => answers[q.question] = [...[...el.querySelectorAll(`[name=q${i}]:checked`)].map(x => x.value), el.elements["o" + i].value.trim()].filter(Boolean).join(", "));
+      reply({ allow: true, answers });
+    };
+    el.append(row); return el;
+  }
+  if (a.plan != null) {
+    el.innerHTML = `<b>Claude's plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
+    row.append(button("Go ahead", { allow: true }, true), button("Go ahead, accept edits", { allow: true, edits: true }));
+  } else {
+    el.innerHTML = `<b>Claude wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
+    row.append(button("Allow", { allow: true }, true));
+    a.offers.forEach((o, i) => { const b = button(o.mode ? "Allow all edits" : `Always allow ${o.rules.join(", ")}`, { allow: true, offer: i });
+      if (o.where) b.title = o.where === "session" ? "For this reply" : "Saved in this folder's Claude Code settings"; row.append(b); });
+  }
+  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : "What should Claude do instead? (optional)"; no.setAttribute("aria-label", no.placeholder); no.className = "other";
+  row.append(button(a.plan != null ? "Keep planning" : "Don't allow", () => ({ allow: false, message: no.value })));
+  el.onsubmit = e => { e.preventDefault(); if (no.value.trim()) reply({ allow: false, message: no.value }); };
+  el.append(no, row); return el;
+}
+function showWaiting() {
+  const list = nodes.filter(n => asking(n) && !(view === "read" && n === focus));
+  $("waiting").hidden = !list.length; $("waiting").textContent = `${plural(list.length, "chat")} waiting for you`;
+  $("waiting").onclick = () => goTo(list[0]);
+}
+
+/* ---------- the full page: one conversation from its first prompt to the chat in focus ---------- */
+
+function trail(n) {
+  const out = [];
+  for (let stop = n?.turns.length; n; n = n.sub ? null : n.up) {
+    out.unshift(...n.turns.slice(0, stop).map(t => ({ n, t })));
+    stop = n.up && !n.sub ? n.up.turns.findIndex(t => t.id === n.from) + 1 : 0;
+  }
+  return out;
+}
+const flowEnd = () => { const f = $("flow"); return f.scrollHeight - f.scrollTop - f.clientHeight < 60; };
+function drawReader() {
+  const col = $("column"), list = trail(focus), have = [...col.querySelectorAll(":scope>.turn")];
+  if (have.some((el, i) => el.dataset.turn !== list[i]?.t.id)) { col.replaceChildren(); have.length = 0; }
+  col.querySelectorAll(":scope>:not(.turn)").forEach(e => e.remove());
+  for (const { n, t } of list.slice(have.length)) col.append(makeTurn(n, t));
+  list.forEach(({ n, t }, i) => { const el = col.children[i]; el.classList.toggle("fork", i > 0 && list[i - 1].n !== n); fillTurn(el, n, t); });
+  const top = list[0]?.n;
+  if (top?.sub) {
+    col.insertAdjacentHTML("beforeend", `<div class="origin"><b>${esc(agentName(top))}</b> started by <button class="link up" data-to="${esc(top.parent)}">${esc(top.up?.sub?.title || last(top.up)?.prompt.replace(/\s+/g, " ").slice(0, 80) || "the main chat")}</button><p>It has its own context and cannot see the chat that started it.</p></div>`);
+  }
+  if (focus && !focus.turns.length) col.insertAdjacentHTML("beforeend", focus.up
+    ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}<p>New branch from here. The other chat stays as it is. <button class="link cancel">Cancel</button></p></div>`
+    : `<div class="fresh hello"><h1>What are you working on?</h1></div>`);
+}
+function setFocus(n, to = "last") {
+  focus = n; picked = n; store.set("focus", n.id);
+  const dock = $("dock");
+  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="info"></p>`;
+  dock.append(composer(n));
+  $("to-map").onclick = () => setView("map");
+  drawReader(); fillForms(n); frameDock(); showWaiting(); paint();
+  const f = $("flow"), end = $("column").lastElementChild;
+  if (to === "last" && end) f.scrollTop = n.turns.length > 0 ? end.offsetTop - 90 : 1e9;
+  if (live && view === "read" && matchMedia("(hover:hover)").matches) dock.querySelector("textarea").focus({ preventScroll: true });
+}
+function frameDock() {
+  const d = $("dock"), p = d.querySelector(".frame path"); if (!p || !d.offsetWidth) return;
+  p.setAttribute("d", outline(d.offsetWidth, d.offsetHeight));
+  const stick = flowEnd(); $("flow").style.paddingBottom = d.offsetHeight + 56 + "px"; if (stick) $("flow").scrollTop = 1e9;
+}
+new ResizeObserver(frameDock).observe($("dock"));
+function setView(v) {
+  view = v; document.body.dataset.view = v; hideSelection(); $("slash").hidden = true;
+  if (v === "read") { setFocus(picked || focus || nodes[0]); return; }
+  unhide(focus); picked = focus; layout(); paint(); showWaiting(); untouched = true;
+  animate({ camera: home(focus), pin: null, instant: true });
+}
+$("read").onclick = () => setView("read");
+
+function refresh(n) {
+  fillBrief(n); fillForms(n);
+  n.el.classList.toggle("opened", n.opened); n.el.classList.toggle("sub", !!n.sub);
+  n.el.classList.toggle("busy", busy(n) && !asking(n));
+  n.el.classList.toggle("needs", !!asking(n));
+  n.openBtn.querySelector("span").textContent = asking(n) ? "Answer" : n.turns.length > 1 ? plural(n.turns.length, "turn") : "";
+  n.openBtn.setAttribute("aria-label", `${n.opened ? "Close" : "Open"} chat, ${plural(n.turns.length, "turn")}`);
+  n.openBtn.setAttribute("aria-expanded", n.opened);
+  measure(n);
+}
+function measure(n) {
+  if (!n.opened) { n.fw = CLOSED_W; n.fh = CLOSED_H; return; }
+  n.fw = openW(); n.panel.classList.toggle("narrow", n.fw < 520);
+  n.panel.style.width = n.fw + "px"; n.panel.style.height = "auto"; n.chat.style.flex = "none";
+  n.fh = Math.min(openH(), Math.max(n.turns.length ? 320 : 190, n.panel.offsetHeight));
+  n.chat.style.flex = ""; n.panel.style.height = n.fh + "px";
+}
+const atEnd = c => c.scrollHeight - c.scrollTop - c.clientHeight < 40;
+
+/* ---------- layout ---------- */
+
+const order = n => nodes.indexOf(n) + 1;
+const inStep = n => !n.turns.length || order(n) <= step;
+const shown = n => inStep(n) && (!n.up || (!n.up.folded && shown(n.up)));
+const kidsNow = n => n.folded ? [] : n.kids.filter(inStep);
+const under = n => n.kids.filter(inStep).reduce((s, k) => s + 1 + under(k), 0);
+
+function layout() {
+  const width = n => {
+    const ks = kidsNow(n);
+    return n.span = Math.max(n.fw, ks.reduce((s, k) => s + width(k), 0) + GAP_X * Math.max(0, ks.length - 1));
+  };
+  const place = (n, left, y) => {
+    const ks = kidsNow(n), sum = ks.reduce((s, k) => s + k.span, 0) + GAP_X * Math.max(0, ks.length - 1);
+    let at = left + (n.span - sum) / 2;
+    for (const k of ks) { place(k, at, y + n.fh + GAP_Y); at += k.span + GAP_X; }
+    const mid = k => k.to.x + k.to.w / 2;
+    let x = ks.length ? (mid(ks[0]) + mid(ks.at(-1))) / 2 - n.fw / 2 : left + (n.span - n.fw) / 2;
+    x = Math.min(Math.max(x, left), left + n.span - n.fw);
+    n.to = { x, y, w: n.fw, h: n.fh, o: 1 };
+  };
+  let left = 0;
+  for (const root of nodes.filter(n => !n.up && inStep(n))) { width(root); place(root, left, 0); left += root.span + GAP_X; }
+  for (const n of nodes) if (!shown(n)) {
+    let a = n.up; while (a && !shown(a)) a = a.up;         // tuck away into the nearest visible ancestor
+    n.to = a ? { x: a.to.x, y: a.to.y + a.to.h, w: n.fw, h: n.fh, o: 0 } : { x: n.x, y: n.y, w: n.fw, h: n.fh, o: 0 };
+  }
+}
+
+/* ---------- drawing ---------- */
+
+function draw() {
+  world.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
+  for (const n of nodes) {
+    const s = n.el.style;
+    s.visibility = n.o < 0.01 ? "hidden" : "";
+    n.edge.style.display = n.o < 0.01 ? "none" : "";
+    if (n.o < 0.01) continue;
+    s.transform = `translate(${n.x}px,${n.y}px)`;
+    s.width = n.w + "px"; s.height = n.h + "px"; s.opacity = n.o;
+    s.pointerEvents = n.to.o ? "" : "none";
+    n.clip.style.width = n.w + "px"; n.clip.style.height = n.h + "px";
+    n.path.setAttribute("d", outline(n.w, n.h));
+    // Longer chats look like a stack of sheets.
+    n.sheets.setAttribute("d", n.turns.slice(1, 4).map((_, i) => { const d = (i + 1) * 7; return `M${d} ${-d}H${n.w - d}`; }).join(""));
+    n.openBtn.style.left = n.w - NOTCH_W + 11 + "px"; n.openBtn.style.top = n.h - NOTCH_H + 11 + "px";
+    n.foldBtn.style.left = n.w / 2 + "px"; n.foldBtn.style.top = n.h + 20 + "px";
+    if (n.up) {
+      const p = n.up, x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - 7 * Math.min(3, Math.max(0, n.turns.length - 1));
+      const bend = Math.min(y1 + BEND, y2);
+      n.edge.setAttribute("d", `M${x1} ${y1}V${bend}H${x2}V${y2}m-6 -6 6 6 6 -6`);
+      n.edge.style.opacity = n.o;
+    }
+  }
+}
+
+// One tween moves cards and camera together. A new call picks up from wherever things are,
+// and keeps heading for the last camera target unless it is given another.
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const PARTS = ["x", "y", "w", "h", "o"];
+let frame = 0, camTo = null, holding = null, untouched = true;
+function animate({ camera = camTo, pin = holding, instant = false } = {}) {
+  cancelAnimationFrame(frame); hideSelection();
+  const start = performance.now(), ms = instant || calm.matches ? 0 : 480;
+  const from = nodes.map(n => {
+    if (n.o < 0.01 && n.to.o) { n.x = n.to.x; n.y = n.to.y - 40; n.w = n.to.w; n.h = n.to.h; }
+    return Object.fromEntries(PARTS.map(p => [p, n[p]]));
+  });
+  const list = nodes, camFrom = { ...cam }; camTo = camera; holding = pin;
+  const tick = now => {
+    const t = ms ? Math.min(1, Math.max(0, (now - start) / ms)) : 1, e = 1 - (1 - t) ** 3;
+    const px = pin && pin.x + pin.w / 2, py = pin?.y;
+    list.forEach((n, i) => { for (const p of PARTS) n[p] = from[i][p] + (n.to[p] - from[i][p]) * e; });
+    if (camTo) for (const p of ["x", "y", "k"]) cam[p] = camFrom[p] + (camTo[p] - camFrom[p]) * e;
+    else if (pin) { cam.x -= (pin.x + pin.w / 2 - px) * cam.k; cam.y -= (pin.y - py) * cam.k; }
+    draw();
+    if (t < 1) frame = requestAnimationFrame(tick); else camTo = holding = null;
+  };
+  ms ? frame = requestAnimationFrame(tick) : tick(start);
+}
+
+/* ---------- camera ---------- */
+
+const clampK = k => Math.min(2, Math.max(0.12, k));
+function frameOn(list, max = 1) {
+  if (!list.length) return { ...cam };
+  const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w + OVERHANG));
+  const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + OVERHANG));
+  const w = innerWidth - SIDE * 2, h = innerHeight - TOP - FOOT;
+  const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
+  return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
+}
+const visible = () => nodes.filter(shown);
+// Whole tree if it stays readable, otherwise the given card at a comfortable size.
+function home(n) {
+  const all = frameOn(visible());
+  if (all.k >= 0.42 || !n) return all;
+  const one = frameOn([n], n.opened ? 1 : 0.8);
+  if (!n.up && !n.opened) one.y = 100;
+  return one;
+}
+// Leaves the view alone if the card will be fully readable where it is, so chats can sit side by side.
+function reveal(n) {
+  const x = n.x + (n.w - n.to.w) / 2, y = n.y, X = cam.x + x * cam.k, Y = cam.y + y * cam.k;
+  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + (n.to.w + OVERHANG) * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
+  untouched = false;
+  animate(fits ? { camera: null, pin: n } : { camera: frameOn([n]), pin: null });
+}
+function moved() { camTo = holding = null; untouched = false; hideSelection(); }
+function zoomAt(k, x, y) {
+  k = clampK(k); moved();
+  cam.x = x - (x - cam.x) * k / cam.k; cam.y = y - (y - cam.y) * k / cam.k; cam.k = k; draw();
+}
+function zoomBy(f) {
+  const k = clampK(cam.k * f), x = innerWidth / 2, y = innerHeight / 2; untouched = false;
+  animate({ camera: { k, x: x - (x - cam.x) * k / cam.k, y: y - (y - cam.y) * k / cam.k } });
+}
+
+/* ---------- state changes ---------- */
+
+const steps = () => nodes.filter(n => n.turns.length).length;
+function paint() {
+  const line = new Set(); for (let n = picked; n; n = n.up) line.add(n);
+  for (const n of nodes) {
+    const lit = line.has(n), dim = !!picked && !lit;
+    n.el.classList.toggle("lit", lit); n.el.classList.toggle("dim", dim); n.el.classList.toggle("picked", n === picked);
+    n.edge.setAttribute("class", (lit ? "lit" : dim ? "dim" : "") + (n.sub ? " sub" : ""));
+    if (lit && n.up && n.edge !== edges.lastChild) edges.append(n.edge);   // lit lines go on top of shared stretches
+    n.brief.querySelector(".ask")?.setAttribute("aria-pressed", n === picked);
+    const c = under(n);
+    n.foldBtn.hidden = !c;
+    n.foldBtn.textContent = n.folded ? `+${c}` : "−";
+    n.foldBtn.setAttribute("aria-label", n.folded ? `Show ${c} hidden` : "Hide what follows");
+    n.chat?.querySelectorAll("mark").forEach(m => m.classList.toggle("on", line.has(byId(m.dataset.q))));
+  }
+  const total = steps();
+  $("timeline").hidden = total < 2;
+  $("step").max = total; $("step").value = step;
+  $("count").textContent = `Chat ${step} of ${total}`;
+}
+
+function pick(n) { picked = n; paint(); }
+function setOpen(n, on) {
+  if (n.opened === on) return;
+  n.opened = on;
+  on ? openPanel(n) : closePanel(n);
+  refresh(n);
+  if (on) n.fresh = true;
+}
+// Scroll an opened chat to its latest exchange. Needs the panel at its final size.
+function toLatest(n) {
+  if (!n.fresh || !n.chat) return; n.fresh = false;
+  const t = n.chat.lastElementChild; if (n.turns.length > 1 && t) n.chat.scrollTop = t.offsetTop - n.chat.offsetTop - 8;
+}
+function toggleOpen(n) {
+  if (n.opened && !n.turns.length) return discard(n);
+  setOpen(n, !n.opened);
+  if (n.opened) picked = n;
+  layout(); paint();
+  if (n.opened) { reveal(n); toLatest(n); if (live && view === "map" && matchMedia("(hover:hover)").matches) n.input.focus({ preventScroll: true }); }
+  else animate({ camera: null, pin: n });
+}
+function toggleFold(n) {
+  n.folded = !n.folded;
+  if (picked && !shown(picked)) picked = n;
+  layout(); paint(); animate({ camera: null, pin: n });
+}
+function setStep(s) {
+  step = Math.min(steps(), Math.max(1, s));
+  const n = nodes[step - 1];
+  for (let a = n?.up; a; a = a.up) a.folded = false;
+  if (picked && !shown(picked)) picked = null;
+  layout(); paint(); animate({ camera: home(n), pin: null }); untouched = true;
+}
+function unhide(n) { for (let a = n.up; a; a = a.up) a.folded = false; if (order(n) > step) step = order(n); }
+function goTo(n) {
+  if (view === "read") return setFocus(n);
+  unhide(n); setOpen(n, true); picked = n; layout(); paint(); reveal(n); toLatest(n);
+}
+// Open the chat a quote came from, scrolled to the passage, with both cards in view.
+function showSource(n, turnId) {
+  const inside = turnId && n.turns[0]?.id !== turnId;       // quote of an earlier reply in the same chat
+  const src = inside ? n : n.up; if (!src) return;
+  if (view === "read") {
+    const m = inside ? $("column").querySelector(`[data-turn="${n.turns[n.turns.findIndex(t => t.id === turnId) - 1].id}"] mark`) : $("column").querySelector(`mark[data-q="${n.id}"]`);
+    (m || $("column").querySelector(`[data-turn="${n.from}"]`))?.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" }); return;
+  }
+  setOpen(src, true); picked = n; layout(); paint(); untouched = false;
+  if (!inside) { const both = frameOn([src, n]); animate({ camera: both.k > 0.6 ? both : frameOn([src]), pin: null }); }
+  src.fresh = false;
+  const next = inside && src.turns[src.turns.findIndex(t => t.id === turnId) - 1]?.id;
+  const box = src.chat.querySelector(`[data-turn="${inside ? next : n.from}"]`);
+  const m = inside ? box?.querySelector('mark[data-q=""]') : src.chat.querySelector(`mark[data-q="${n.id}"]`);
+  (m || box)?.scrollIntoView({ block: "center", inline: "nearest" }); stage.scrollTo(0, 0);
+}
+
+/* ---------- talking to the server ---------- */
+
+let noticeTimer = 0;
+function notice(text) {
+  $("notice").textContent = text; $("notice").hidden = false;
+  clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $("notice").hidden = true, 6000);
+}
+async function api(url, data) {
+  const res = await fetch("/api/" + url, data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {});
+  const out = await res.json();
+  if (!res.ok) throw new Error(out.error);
+  return out;
+}
+const post = (action, data) => api(`maps/${mapId}/${action}`, data).then(() => true, e => {
+  notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); return false;
+});
+
+async function submit(n) {
+  const prompt = (n.text || "").trim(); if (!prompt || n.sending) return;
+  n.sending = true;
+  const ok = await post("prompt", { node: n.id, parent: n.parent, from: n.from, quote: n.turns.length ? null : n.quote, prompt, ...settings(n) });
+  n.sending = false;
+  if (ok && n.text.trim() === prompt) { n.text = ""; for (const f of forms(n)) f.querySelector("textarea").value = ""; }
+}
+
+function branch(n, turnId, quote = null) {
+  if (n.turns.find(t => t.id === turnId)?.status === "running") return notice("Wait for that reply to finish first.");
+  const old = nodes.find(d => !d.turns.length && d.up === n && !d.text);
+  if (old) dropNode(old);
+  const d = addNode({ id: newId(), parent: n.id, from: turnId, quote, turns: [] });
+  n.folded = false;
+  setOpen(d, view === "map"); if (!d.opened) refresh(d);
+  picked = d; layout(); paint();
+  if (view === "read") { animate({ instant: true }); return setFocus(d); }
+  const both = frameOn([n, d]);
+  untouched = false; animate({ camera: both.k > 0.74 ? both : frameOn([d]), pin: null });
+  d.input.focus({ preventScroll: true });
+}
+function discard(n) {
+  const up = n.up; dropNode(n); if (!up) return listMaps();
+  if (focus === n) focus = up;
+  picked = up; layout(); paint(); animate({ camera: null, pin: up });
+  if (view === "read") setFocus(up);
+}
+
+let dirty = new Map(), dirtyTimer = 0;
+const inTrail = n => { for (let a = focus; a; a = a.sub ? null : a.up) if (a === n) return true; return false; };
+// Streamed text arrives faster than it is worth redrawing.
+function touch(n, t) {
+  dirty.set(n, t);
+  dirtyTimer ||= setTimeout(() => {
+    dirtyTimer = 0; let resized = false;
+    for (const [n, old] of dirty) {
+      const t = n.turns.find(t => t.id === old.id); if (!nodes.includes(n) || !t) continue;   // it may have been replaced since
+      const stick = n.chat && atEnd(n.chat), at = n.chat?.scrollTop, was = n.fh, low = flowEnd();
+      drawTurn(n, t); refresh(n); if (n.sub && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
+      if (n.chat) n.chat.scrollTop = stick ? 1e9 : at;
+      if (low && n === focus) $("flow").scrollTop = 1e9;
+      resized ||= was !== n.fh;
+    }
+    dirty = new Map();
+    if (resized) { layout(); animate(); }
+  }, 100);
+}
+
+const onEvent = {
+  map(e) { load(e.map); showUsage(e.usage); },
+  usage(e) { showUsage(e.usage); },
+  title(e) { const o = $("maps").querySelector(`[value="${mapId}"]`); if (o) o.textContent = e.title; },
+  node({ node }) {
+    let n = byId(node.id);
+    const end = step >= steps();
+    if (n) { nodes = nodes.filter(x => x !== n); nodes.push(n); Object.assign(n, { turns: [], quote: null }); if (n.chat) n.chat.innerHTML = ""; if (n === focus) $("column").querySelector(".fresh")?.remove(); }
+    else n = addNode({ ...node, turns: [] });
+    n.isNew = end; if (!n.opened) refresh(n);
+  },
+  turn({ node, turn }) {
+    const n = byId(node); if (!n) return;
+    const i = n.turns.findIndex(t => t.id === turn.id), added = i < 0;
+    if (added) n.turns.push(turn); else n.turns[i] = turn;
+    if (n.isNew) { n.isNew = false; step = steps(); if (n.up?.chat) { const y = n.up.chat.scrollTop; drawTurn(n.up, n.up.turns.find(t => t.id === n.from)); n.up.chat.scrollTop = y; } }
+    const low = flowEnd();
+    const stick = n.chat && (added || atEnd(n.chat)), y = n.chat?.scrollTop;
+    if (added && n.turns.length > 1) drawTurn(n, n.turns.at(-2));
+    drawTurn(n, turn); refresh(n); layout(); paint(); animate();
+    if (n.chat) n.chat.scrollTop = stick ? 1e9 : y;
+    if (n.sub && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
+    if (inTrail(n)) drawReader();
+    if (n === focus && (added || low)) $("flow").scrollTop = 1e9;
+    showWaiting();
+  },
+  delta({ node, turn, text }) { const n = byId(node), t = n?.turns.find(t => t.id === turn); if (t) { t.reply += text; touch(n, t); } },
+  tool({ node, turn, tool }) {
+    const n = byId(node), t = n?.turns.find(t => t.id === turn); if (!t) return;
+    const i = t.tools.findIndex(x => x.id === tool.id); i < 0 ? t.tools.push(tool) : t.tools[i] = tool; touch(n, t);
+  },
+  asks({ node, turn, asks }) { const n = byId(node), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
+  mode({ node, mode }) { const n = byId(node); if (n) { settings(n).mode = mode; fillForms(n); } },
+  gone({ ids }) {
+    const gone = new Set(ids), up = byId(ids[0])?.up, from = byId(ids[0])?.from;
+    for (const n of [...nodes]) if (gone.has(n.id) || (!n.turns.length && gone.has(n.parent))) dropNode(n);
+    if (!nodes.length) return listMaps();
+    step = Math.min(step, steps());
+    if (up?.chat) drawTurn(up, up.turns.find(t => t.id === from));
+    if (!nodes.includes(focus)) focus = up || nodes[0];
+    layout(); paint(); animate({ camera: null, pin: up }); drawReader(); showWaiting();
+  },
+};
+function showUsage(u) {
+  if (!u || u.hours == null) return;
+  $("usage").hidden = false;
+  $("usage").textContent = usageText = `Plan used: ${Math.round(u.hours * 100)}% of 5 hours, ${Math.round((u.week || 0) * 100)}% of week`;
+  if (focus) fillForms(focus);
+}
+
+// Draw a map from scratch. After a reconnect, keep what the person had open and typed.
+function load(map) {
+  const same = mapId === map.id && nodes.length, open = new Set(), folded = new Set(), texts = new Map(), drafts = [];
+  if (same) for (const n of nodes) {
+    if (n.opened) open.add(n.id); if (n.folded) folded.add(n.id); if (n.text) texts.set(n.id, n.text);
+    if (!n.turns.length) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
+  }
+  const pickedId = same ? picked?.id : null, focusId = same ? focus?.id : store.get("focus"), sets = new Map(same ? nodes.map(n => [n.id, n.set]) : []), flowAt = $("flow").scrollTop;
+  for (const n of [...nodes]) dropNode(n);
+  mapId = map.id; picked = null; folder = map.folder || "";
+  for (const n of map.nodes) addNode(n);
+  for (const d of drafts) if (!byId(d.id) && (!d.parent || byId(d.parent))) addNode(d);
+  if (!nodes.length) { addNode({ id: newId(), parent: null, from: null, turns: [] }); }
+  step = steps();
+  for (const n of nodes) { n.text = texts.get(n.id) || ""; n.set = sets.get(n.id); n.folded = folded.has(n.id); if (open.has(n.id)) setOpen(n, true); else refresh(n); }
+  picked = byId(pickedId) || null;
+  layout(); paint(); animate({ camera: same ? null : home(nodes[0]), pin: null, instant: true });
+  for (const n of nodes) toLatest(n);
+  untouched = !same || untouched;
+  const latest = nodes.filter(n => !n.sub).reduce((a, n) => (last(n)?.at || 0) >= (last(a)?.at || 0) ? n : a);
+  setFocus(byId(focusId) || latest); if (same) $("flow").scrollTop = flowAt; else loadCatalog();
+  if (view === "map") paint();
+}
+
+let stream = null;
+function openMap(id) {
+  stream?.close(); store.set("map", id); catalog = null;
+  $("maps").value = id;
+  stream = new EventSource(`/api/maps/${id}/events`);
+  stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
+}
+/* agents, commands, models and MCP servers that Claude Code has in this folder */
+
+async function loadCatalog(fresh) {
+  if (!live) return; const id = mapId;
+  try { const c = await api(`maps/${id}/catalog${fresh ? "?fresh" : ""}`); if (id !== mapId) return; catalog = c; }
+  catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); return; }
+  for (const n of nodes) fillForms(n);
+  if ($("options").open) fillOptions();
+}
+let optionsFor = null;
+const STATUS = { connected: "Connected", failed: "Could not connect", "needs-auth": "Needs you to sign in: run claude, then /mcp", pending: "Still connecting", disabled: "Turned off" };
+function fillOptions() {
+  const set = settings(optionsFor), efforts = catalog?.models.find(m => m.value === set.model)?.supportedEffortLevels || ["low", "medium", "high", "xhigh", "max"];
+  $("o-model").innerHTML = options(modelList(), set.model); $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
+  $("o-agent").innerHTML = options([["", "Claude"], ...(catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
+  $("o-agent").title = catalog?.agents.find(a => a.name === set.agent)?.description || "";
+  $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
+  $("o-toolset").value = set.toolset;
+  const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = started;
+  if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
+  $("o-folder").title = started ? "The folder is fixed once a chat has started" : "";
+  $("servers").innerHTML = !catalog ? "<li>Checking…</li>" : [...catalog.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${x.status === "connected" ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : STATUS[x.status] || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
+}
+function showOptions(n) { optionsFor = n; fillOptions(); $("options").showModal(); }
+$("options").querySelector("form").onsubmit = async e => {
+  e.preventDefault(); if ($("o-set").disabled || $("o-folder").value === folder) return;
+  try { folder = (await api(`maps/${mapId}/folder`, { folder: $("o-folder").value })).folder; catalog = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
+};
+for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
+$("options-close").onclick = () => $("options").close();
+$("o-fresh").onclick = () => { catalog = null; fillOptions(); loadCatalog(true); };
+
+async function newMap() {
+  try { const m = await api("maps", {}); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
+}
+async function listMaps(want) {
+  const info = await api("maps");
+  if (!info.maps.length) return newMap();
+  $("maps").innerHTML = info.maps.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
+  const id = [want, store.get("map")].find(i => info.maps.some(m => m.id === i)) || info.maps[0].id;
+  modes = info.modes; showUsage(info.usage); openMap(id);
+}
+$("maps").onchange = e => openMap(e.target.value);
+$("new").onclick = newMap;
+
+/* importing saved Claude Code chats */
+
+let saved = [];
+function showSaved() {
+  const words = $("find").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = saved.filter(s => words.every(w => `${s.title} ${s.folder}`.toLowerCase().includes(w)));
+  const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  $("found").innerHTML = hits.map(s => `<li><button data-id="${esc(s.id)}"><b>${esc(s.title)}</b><span>${esc(day.format(s.when))}, ${esc(s.folder)}</span></button></li>`).join("")
+    || `<li><p>${saved.length ? "No chat matches that." : "No saved Claude Code chats were found on this computer."}</p></li>`;
+}
+$("import").onclick = async () => {
+  try { saved = (await api("sessions")).sessions; } catch { return notice("Cannot reach the server. Is it still running?"); }
+  $("find").value = ""; showSaved(); $("picker").showModal();
+};
+$("find").oninput = showSaved;
+$("picker-close").onclick = () => $("picker").close();
+$("found").onclick = async e => {
+  const s = saved.find(s => s.id === e.target.closest("button")?.dataset.id); if (!s) return;
+  $("picker").close();
+  try { await listMaps((await api("import", { session: s.id, title: s.title })).id); }
+  catch (err) { notice(err instanceof TypeError ? "Cannot reach the server. Is it still running?" : err.message); }
+};
+
+/* ---------- branching from selected text ---------- */
+
+let choice = null;
+function hideSelection() { $("from-selection").hidden = true; choice = null; }
+document.addEventListener("selectionchange", () => { if (getSelection().isCollapsed) hideSelection(); });
+document.addEventListener("pointerup", () => setTimeout(() => {
+  const sel = getSelection(); if (!live || sel.isCollapsed || !sel.rangeCount) return;
+  const range = sel.getRangeAt(0), of = n => (n.nodeType === 1 ? n : n.parentElement)?.closest(".turn .reply");
+  const box = of(range.startContainer); if (!box || of(range.endContainer) !== box) return;
+  const quote = Text.selected(range); if (!quote) return;
+  choice = { n: byId(box.closest(".turn").dataset.node), turn: box.closest(".turn").dataset.turn, quote };
+  const r = range.getBoundingClientRect(), b = $("from-selection"); b.hidden = false;
+  b.style.left = Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, r.left + r.width / 2 - b.offsetWidth / 2)) + "px";
+  b.style.top = (r.top > 60 ? r.top - 48 : Math.min(innerHeight - 48, r.bottom + 8)) + "px";
+}));
+$("from-selection").onpointerdown = e => e.preventDefault();
+$("from-selection").onclick = () => { const c = choice; getSelection().removeAllRanges(); hideSelection(); if (c) branch(c.n, c.turn, c.quote); };
+document.addEventListener("scroll", hideSelection, true);
+
+/* ---------- replay ---------- */
+
+let timer = 0;
+function setPlaying(on) {
+  clearInterval(timer); timer = 0;
+  if (on) {
+    if (step >= steps()) setStep(1);
+    timer = setInterval(() => { setStep(step + 1); if (step >= steps()) setPlaying(false); }, 1500);
+  }
+  $("play").setAttribute("aria-label", on ? "Pause" : "Play");
+  $("play").querySelector("path").setAttribute("d", on ? "M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z" : "M4 2.5v11l9-5.5z");
+}
+$("play").onclick = () => setPlaying(!timer);
+$("step").oninput = e => { setPlaying(false); setStep(+e.target.value); };
+
+/* ---------- pointer, wheel, keys ---------- */
+
+const touches = new Map(); let dragged = false, down = null;
+stage.addEventListener("pointerdown", e => {
+  if (!touches.size) dragged = false;
+  if (e.button > 1 || e.target.closest(".chat,.compose")) return;
+  if (!touches.size) down = { x: e.clientX, y: e.clientY };
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+});
+addEventListener("pointermove", e => {
+  const was = touches.get(e.pointerId); if (!was) return;
+  if (!dragged && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5 && touches.size < 2) return;
+  if (!dragged) { dragged = true; stage.classList.add("dragging"); }
+  moved();
+  const now = { x: e.clientX, y: e.clientY };
+  const other = [...touches].find(([id]) => id !== e.pointerId)?.[1];
+  if (other) {
+    const d0 = Math.hypot(was.x - other.x, was.y - other.y), d1 = Math.hypot(now.x - other.x, now.y - other.y);
+    cam.x += (now.x - was.x) / 2; cam.y += (now.y - was.y) / 2;
+    zoomAt(cam.k * d1 / Math.max(1, d0), (now.x + other.x) / 2, (now.y + other.y) / 2);
+  } else { cam.x += now.x - was.x; cam.y += now.y - was.y; draw(); }
+  touches.set(e.pointerId, now);
+});
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => {
+  touches.delete(e.pointerId); if (!touches.size) stage.classList.remove("dragging");
+});
+
+// Clicks that mean the same in an open card and on the full page.
+function inChat(e, n) {
+  const hit = s => e.target.closest(s), turn = hit(".turn")?.dataset.turn;
+  if (hit(".quote")) showSource(n, turn);
+  else if (hit("mark")) { const k = byId(hit("mark").dataset.q); if (k && getSelection().isCollapsed) goTo(k); }
+  else if (hit(".branch")) branch(n, turn);
+  else if (hit(".goto")) goTo(byId(hit(".goto").dataset.to));
+  else if (hit(".again")) post("retry", { node: n.id });
+  else return false;
+  return true;
+}
+$("flow").addEventListener("click", e => {
+  const up = e.target.closest(".up"); if (up) return goTo(byId(up.dataset.to));
+  if (e.target.closest(".cancel")) return discard(focus);
+  const n = e.target.closest(".fresh") ? focus : byId(e.target.closest(".turn")?.dataset.node); if (n) inChat(e, n);
+});
+
+stage.addEventListener("click", e => {
+  if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
+  const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
+  if (!n) { if (picked) pick(null); return; }
+  if (hit(".open")) return toggleOpen(n);
+  if (hit(".fold")) return toggleFold(n);
+  if (inChat(e, n)) return;
+  if (hit(".full")) { picked = n; return setView("read"); }
+  if (hit(".delete")) {
+    if (!n.turns.length) return discard(n);
+    const b = hit(".delete"), c = 1 + under(n);
+    if (b.dataset.sure) return post("delete", { node: n.id });
+    b.dataset.sure = 1; b.textContent = !n.up ? "Delete the whole map?" : c > 1 ? `Delete ${c} chats?` : "Delete this chat?";
+    return setTimeout(() => { delete b.dataset.sure; b.textContent = "Delete"; }, 4000);
+  }
+  if (n.opened) { if (picked !== n) pick(n); return; }
+  pick(n === picked ? null : n);
+});
+stage.addEventListener("dblclick", e => {
+  const n = byId(e.target.closest(".node")?.dataset.id);
+  if (n && !n.opened && !e.target.closest(".open,.fold")) toggleOpen(n);
+});
+
+// Same as Figma: scroll pans, pinch or ctrl/cmd + scroll zooms. Over an open chat, scrolling reads the chat.
+stage.addEventListener("wheel", e => {
+  const zoom = e.ctrlKey || e.metaKey, chat = e.target.closest(".chat");
+  if (!zoom && (e.target.closest("textarea") || (chat && chat.scrollHeight > chat.clientHeight + 1))) return;
+  e.preventDefault();
+  const u = e.deltaMode ? 16 : 1;
+  if (zoom) return zoomAt(cam.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * u)) * 0.008), e.clientX, e.clientY);
+  moved();
+  const side = e.shiftKey && !e.deltaX;
+  cam.x -= (side ? e.deltaY : e.deltaX) * u; cam.y -= (side ? 0 : e.deltaY) * u; draw();
+}, { passive: false });
+
+// Tabbing to a card that is off screen brings it into view.
+stage.addEventListener("focusin", e => {
+  stage.scrollTo(0, 0);
+  const n = byId(e.target.closest(".node")?.dataset.id);
+  if (!n || camTo || !e.target.matches(":focus-visible") || e.target.closest(".panel")) return;
+  const r = e.target.getBoundingClientRect();
+  if (r.left < 0 || r.top < 70 || r.right > innerWidth || r.bottom > innerHeight - 80) animate({ camera: frameOn([n], Math.max(cam.k, 0.6)) });
+});
+addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (document.querySelector("dialog[open]")) return;
+  if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
+});
+$("zoom-in").onclick = () => zoomBy(1.3);
+$("zoom-out").onclick = () => zoomBy(1 / 1.3);
+$("fit").onclick = () => { animate({ camera: frameOn(visible()), pin: null }); untouched = true; };
+addEventListener("resize", () => {
+  if (!nodes.length) return;
+  for (const n of nodes) measure(n);
+  layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null, instant: true });
+});
+
+/* ---------- start ---------- */
+
+async function start() {
+  await document.fonts.load('15px "Instrument Sans"').catch(() => {});
+  try {
+    if (!location.protocol.startsWith("http")) throw 0;
+    const res = await fetch("/api/maps");
+    if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
+    live = true;
+  } catch { live = false; }
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = !live;
+  if (live) return listMaps();
+  $("title").textContent = window.SAMPLE.title;
+  load(window.SAMPLE);
+}
+// Formula fonts load after their first use, and change what fits in a card.
+document.fonts.addEventListener("loadingdone", () => { for (const n of nodes) if (!n.opened) fillBrief(n); });
+start();
+}
