@@ -212,3 +212,19 @@ test("a finished turn is unseen until the person looks at it or replies", async 
   await post(`maps/${id}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await post(`maps/${id}/stop`, { node: "a" }); await settle(id, "a");
   assert.deepEqual(unseen(), [false, false, false], "stopping it yourself is not news"); assert.equal((await post(`maps/${id}/seen`, {})).code, 400);
 });
+test("boxes: branches and new turns start in the box of the turn they follow, and empty boxes go away", async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "one"), box = more => post(`maps/${id}/box`, { box: "x", ...more });
+  const where = () => Object.fromEntries(saved(id).nodes.flatMap(n => n.turns).map(t => [t.prompt, t.box || null]));
+  assert.equal((await box({ title: "nothing in it" })).code, 404);
+  assert.equal((await box({ add: [one.id], title: " Ideas ", color: "#12ab9f" })).code, 200);
+  assert.deepEqual(saved(id).boxes, [{ id: "x", title: "Ideas", color: "#12ab9f", ink: null, small: false }]);
+  const two = await ask(id, "a", "two"), b = await ask(id, "b", "branch", { parent: "a", from: one.id });
+  assert.deepEqual(where(), { one: "x", two: "x", branch: "x" });
+  await box({ out: [b.id], small: true, ink: "#ffffff" });
+  assert.deepEqual(where(), { one: "x", two: "x", branch: null }); assert.equal(saved(id).boxes[0].small, true); assert.equal(saved(id).boxes[0].title, "Ideas");
+  await ask(id, "c", "outside", { parent: "b", from: b.id }); assert.equal(where().outside, null);
+  await post(`maps/${id}/box`, { box: "y", add: [two.id] }); assert.equal(where().two, "y", "one box at a time");
+  await box({ gone: true }); assert.deepEqual(saved(id).boxes.map(b => b.id), ["y"]); assert.equal(where().one, null);
+  await post(`maps/${id}/box`, { box: "z", add: [b.id] }); await post(`maps/${id}/delete`, { node: "b" }); assert.deepEqual(saved(id).boxes.map(b => b.id), ["y"]);
+  assert.equal((await box({ add: [one.id], color: "red;" })).code, 400); assert.equal((await post(`maps/${id}/box`, { box: "../x", add: [one.id] })).code, 400);
+});

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Idea flow</title>
-<meta name="claude:search" content="Branching chats with Claude. It opens on one conversation read from top to bottom, and a Map button shows every branch as dark purple cards on a canvas. Branch a new chat off any reply or quoted passage, each with its own context, then pan, zoom, fold and replay how the ideas grew. This page shows a sample; the real thing runs on your own computer. Also called a conversation tree or chat mind map.">
+<meta name="claude:search" content="Branching chats with Claude. It opens on one conversation read from top to bottom, and a Map button shows every branch as cards on a dark blue-green drawing grid. Branch a new chat off any reply or quoted passage, each with its own context, then pan, zoom, fold and replay how the ideas grew. This page shows a sample; the real thing runs on your own computer. Also called a conversation tree or chat mind map.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="vendor/katex.min.css">
 <link rel="stylesheet" href="styles.css">
@@ -15,7 +15,7 @@
 </main>
 
 <section id="stage" aria-label="Conversation map">
-  <div id="world"><svg id="edges" aria-hidden="true"></svg></div>
+  <div id="world"><div id="boxes"></div><svg id="edges" aria-hidden="true"></svg></div>
 </section>
 
 <header id="top">
@@ -28,6 +28,7 @@
 
 <div id="zoom" role="group" aria-label="Map view">
   <button id="read">Back to chat</button>
+  <button id="draw-box" aria-pressed="false" title="Drag over cards to put them in a box you can name" hidden>Draw box</button>
   <button id="zoom-out" aria-label="Zoom out">−</button>
   <button id="fit">Fit</button>
   <button id="zoom-in" aria-label="Zoom in">+</button>
@@ -36,6 +37,8 @@
 <div id="shape" role="group" aria-label="Selected cards" hidden>
   <span id="shape-info" role="status"></span>
   <button id="color" title="Color the selected cards">Color</button>
+  <button id="box" title="Put a box you can name around the selected cards">Box</button>
+  <button id="unbox" title="Take the selected cards out of their box">Take out of box</button>
   <button id="split" title="Give every turn in the selection its own card">Split into turns</button>
   <button id="join" title="Show the selected line of cards as a single chat">Join into one</button>
   <button id="archive" title="Shrink the selected cards and everything under them to a small button. The chats stay as they are.">Archive</button>
@@ -48,6 +51,7 @@
   <output id="count" for="step"></output>
 </div>
 
+<div id="sweep" hidden></div>
 <p id="usage" hidden></p>
 <div id="tray" role="group" aria-label="Color" hidden>
   <div id="tools"><button id="from-selection">Branch from this</button><span id="swatches" class="dots" role="group" aria-label="Recent colors"></span><button id="mix" aria-expanded="false" aria-controls="mixer">More</button><button id="uncolor">Remove</button></div>

@@ -2,13 +2,14 @@
 const $ = id => document.getElementById(id);
 const stage = $("stage"), world = $("world"), edges = $("edges"), { esc } = Text;
 
-// Card geometry, taken from the Figma card (843 x 297) at half size.
-const CLOSED_W = 420, CLOSED_H = 150, NOTCH_W = 107, NOTCH_H = 50, NOTCH_R = 28, OVERHANG = 43;
+// Card geometry. CELL_H is the open button in the bottom right corner, HANG the room under a card for its status and
+// fold button, SHEET the distance between the lines that show a longer chat as a stack.
+const CLOSED_W = 420, CLOSED_H = 150, CELL_H = 36, HANG = 43, SHEET = 5, GRID = 24;
 const MINI_W = 168, MINI_H = 30;                            // an archived card
 const GAP_X = 90, GAP_Y = 150, BEND = 76;
 const TOP = 84, FOOT = 96, SIDE = 28;
-const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2 - OVERHANG));
-const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - OVERHANG));
+const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2));
+const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG));
 
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -25,7 +26,12 @@ let extra = [], extraFor = null;                           // cards selected alo
 // Archived cards shrink to a small button that also stands for everything under them. Only this page knows about it:
 // the first turns of those cards are kept in the browser, and nothing changes for the chats themselves.
 let archive = new Set();
-const archived = n => archive.has(n.turns[0]?.id);
+const archived = n => archive.has(n.turns?.[0]?.id);
+// Named boxes around cards: { id, title, color, ink, small }, drawn like cards. Turns know which box they are in, so a
+// card is in the box of its first turn, and a draft in the box of the turn it follows from.
+let boxes = [];
+const PAD = 32, HEAD = 64, LID_W = 300, LID_H = 60;         // room around the cards in a box, its title bar, a minimized box
+const boxFor = n => { const id = n.turns.length ? n.turns[0].box : n.up?.turns.find(t => t.id === n.from)?.box; return id && boxes.find(b => b.id === id) || null; };
 const cam = { x: 0, y: 0, k: 1 };
 const byId = id => nodes.find(n => n.id === id);
 const last = n => n.turns.at(-1);
@@ -57,15 +63,12 @@ function change(n, key, value) {
 
 /* ---------- cards ---------- */
 
-const outline = (w, h) => {
-  const x = w - NOTCH_W, y = h - NOTCH_H;
-  return `M0 0H${w}V${y}H${x + NOTCH_R}A${NOTCH_R} ${NOTCH_R} 0 0 0 ${x} ${y + NOTCH_R}V${h}H0Z`;
-};
+const outline = (w, h) => `M0 0H${w}V${h}H0Z`;
 const quoteLine = q => `<button class="quote" title="Show where this came from">&gt; “${Text.line(q)}”</button>`;
 
 function addNode(data, extra = {}) {
   const n = { ...data, up: byId(data.parent) || null, kids: [], opened: false, folded: false,
-    x: 0, y: 0, w: CLOSED_W, h: CLOSED_H, o: 0, to: null, ...extra };
+    x: 0, y: 0, w: CLOSED_W, h: CLOSED_H, o: 0, e: 0, to: null, ...extra };      // o and e = how visible the card and the line to it are
   n.up?.kids.push(n);
   nodes.push(n);
   const el = n.el = document.createElement("div");
@@ -100,7 +103,7 @@ function fillBrief(n) {
   if (!t) return;
   const wants = asking(n)?.[0];
   const parts = wants ? [esc(wants.questions ? "Claude has a question for you" : wants.plan != null ? "Claude has a plan for you to check" : `Claude needs your OK: ${wants.name} ${wants.about}`)] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
-  const top = box.offsetTop, clear = Math.max(0, CLOSED_H - NOTCH_H - 10 - top);
+  const top = box.offsetTop, clear = Math.max(0, CLOSED_H - CELL_H - 8 - top);
   const notch = `<i class="notch" style="height:${CLOSED_H - top}px;shape-outside:inset(${clear}px 0 0 0)"></i>`;
   const more = t.status === "running" && !wants;
   const show = c => {
@@ -197,7 +200,7 @@ function splitAt(turnId) { reshape(at => at.get(turnId).i ? links.set(turnId, fa
 function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
-  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = !live;
+  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
   $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
@@ -535,15 +538,15 @@ new ResizeObserver(frameDock).observe($("dock"));
 function setView(v) {
   view = v; document.body.dataset.view = v; hideSelection(); $("slash").hidden = true;
   if (v === "read") { setFocus(picked || focus || nodes[0]); return; }
-  unhide(focus); const at = standIn(focus); picked = archived(at) ? null : at; layout(); paint(); showWaiting(); untouched = true;
+  unhide(focus); const at = standIn(focus); picked = !at.turns || archived(at) ? null : at; layout(); paint(); showWaiting(); untouched = true;
   animate({ camera: home(at), pin: null, instant: true });
 }
 $("read").onclick = () => setView("read");
 
 function refresh(n) {
   n.el.classList.toggle("archived", archived(n));
-  fillBrief(n); fillForms(n);
-  n.el.classList.toggle("opened", n.opened); n.el.classList.toggle("sub", !!n.sub);
+  n.el.classList.toggle("opened", n.opened);                  // first, since the preview is measured and is hidden while open
+  fillBrief(n); fillForms(n); n.el.classList.toggle("sub", !!n.sub);
   n.el.classList.toggle("busy", busy(n) && !asking(n));
   n.el.classList.toggle("needs", !!asking(n)); showColor(n); showState(n);
   n.openBtn.querySelector("span").textContent = asking(n) ? "Answer" : n.turns.length > 1 ? plural(n.turns.length, "turn") : "";
@@ -561,6 +564,7 @@ const stateOf = n => asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["work
 function showState(n) {
   const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
   for (let a = n; a; a = a.up) if (archived(a)) showMini(a);
+  const b = boxFor(n); if (b?.small) showLid(b);
 }
 // The small button of an archived card. Its dot shows the most pressing state among the cards it stands for.
 function showMini(n) {
@@ -597,41 +601,75 @@ const atEnd = c => c.scrollHeight - c.scrollTop - c.clientHeight < 40;
 
 const order = n => nodes.indexOf(n) + 1;
 const inStep = n => !n.turns.length || order(n) <= step;
-const shown = n => inStep(n) && (!n.up || (!n.up.folded && !archived(n.up) && shown(n.up)));
-const standIn = n => { while (n.up && !shown(n)) n = n.up; return n; };   // the card itself, or the one it is tucked into
+const reached = n => inStep(n) && (!n.up || (!n.up.folded && !archived(n.up) && reached(n.up)));   // not folded or archived away
+const shown = n => reached(n) && !boxFor(n)?.small;
+// The card itself, or what it is tucked into: another card or a minimized box.
+const standIn = n => { while (n.up && !reached(n)) n = n.up; const b = boxFor(n); return b?.small && reached(n) ? b : n; };
 const kidsNow = n => n.folded || archived(n) ? [] : n.kids.filter(inStep);
 const under = n => n.kids.filter(inStep).reduce((s, k) => s + 1 + under(k), 0);
 
-function layout() {
+// Places trees side by side, each parent centered over what follows from it. Sets `at` on each item, and returns the
+// size of the whole. Items are cards or boxes.
+function arrange(roots, kids) {
+  let left = 0, bottom = 0;
   const width = n => {
-    const ks = kidsNow(n);
+    const ks = kids(n);
     return n.span = Math.max(n.fw, ks.reduce((s, k) => s + width(k), 0) + GAP_X * Math.max(0, ks.length - 1));
   };
   const place = (n, left, y) => {
-    const ks = kidsNow(n), sum = ks.reduce((s, k) => s + k.span, 0) + GAP_X * Math.max(0, ks.length - 1);
+    const ks = kids(n), sum = ks.reduce((s, k) => s + k.span, 0) + GAP_X * Math.max(0, ks.length - 1);
     let at = left + (n.span - sum) / 2;
     for (const k of ks) { place(k, at, y + n.fh + GAP_Y); at += k.span + GAP_X; }
-    const mid = k => k.to.x + k.to.w / 2;
-    let x = ks.length ? (mid(ks[0]) + mid(ks.at(-1))) / 2 - n.fw / 2 : left + (n.span - n.fw) / 2;
-    x = Math.min(Math.max(x, left), left + n.span - n.fw);
-    n.to = { x, y, w: n.fw, h: n.fh, o: 1 };
+    const mid = k => k.at.x + k.fw / 2;
+    const x = ks.length ? (mid(ks[0]) + mid(ks.at(-1))) / 2 - n.fw / 2 : left + (n.span - n.fw) / 2;
+    n.at = { x: Math.min(Math.max(x, left), left + n.span - n.fw), y }; bottom = Math.max(bottom, y + n.fh);
   };
-  let left = 0;
-  for (const root of nodes.filter(n => !n.up && inStep(n))) { width(root); place(root, left, 0); left += root.span + GAP_X; }
-  for (const n of nodes) if (!shown(n)) {
-    let a = n.up; while (a && !shown(a)) a = a.up;         // tuck away into the nearest visible ancestor
-    n.to = a ? { x: a.to.x, y: a.to.y + a.to.h, w: n.fw, h: n.fh, o: 0 } : { x: n.x, y: n.y, w: n.fw, h: n.fh, o: 0 };
+  for (const root of roots) { width(root); place(root, left, 0); left += root.span + GAP_X; }
+  return { w: left - GAP_X, h: bottom };
+}
+// Each box is arranged by itself first and then takes part in the whole as if it were one big card. So nothing that is
+// not in a box ever lies inside it: what follows from its cards but is not in it hangs below the box.
+function layout() {
+  const list = nodes.filter(reached), home = new Map(list.map(n => [n, boxFor(n)])), inside = new Map(boxes.map(b => [b, list.filter(n => home.get(n) === b)]));
+  for (const [b, cards] of inside) {
+    if (b.small || !cards.length) { b.fw = LID_W; b.fh = LID_H; continue; }
+    const size = arrange(cards.filter(n => home.get(n.up) !== b), n => kidsNow(n).filter(k => home.get(k) === b));
+    b.fw = Math.max(LID_W, size.w + PAD * 2); b.fh = HEAD + size.h + HANG + PAD; b.pad = (b.fw - size.w) / 2;
+  }
+  // Cards come after the ones they follow from, so going by the first card of each box never leads in a circle.
+  const roots = [], follow = new Map(), from = new Map();
+  for (const n of list) {
+    const u = home.get(n) || n; if (follow.has(u)) continue;
+    follow.set(u, []); from.set(u, n.up);
+    n.up ? follow.get(home.get(n.up) || n.up).push(u) : roots.push(u);
+  }
+  for (const b of boxes) if (!b.small) follow.get(b)?.sort((p, q) => from.get(p).at.x - from.get(q).at.x);
+  arrange(roots, u => follow.get(u));
+  for (const u of follow.keys()) u.to = { ...u.at, w: u.fw, h: u.fh, o: 1, e: from.get(u) ? 1 : 0 };
+  for (const [b, cards] of inside) {
+    if (!cards.length) b.to = { x: b.x, y: b.y, w: b.w, h: b.h, o: 0, e: 0 };
+    for (const n of cards) n.to = b.small ? { ...b.to, o: 0, e: n.up && home.get(n.up) !== b ? 1 : 0 }     // its lines now lead to the box
+      : { x: b.to.x + b.pad + n.at.x, y: b.to.y + HEAD + n.at.y, w: n.fw, h: n.fh, o: 1, e: n.up ? 1 : 0 };
+  }
+  for (const n of nodes) {
+    n.boxed = !!home.get(n)?.small;
+    if (home.has(n)) continue;
+    const a = standIn(n);                                  // tuck away into what it is folded into
+    n.to = a !== n ? { x: a.to.x, y: a.to.y + (a.turns ? a.to.h : 0), w: n.fw, h: n.fh, o: 0, e: 0 } : { x: n.x, y: n.y, w: n.fw, h: n.fh, o: 0, e: 0 };
   }
 }
 
 /* ---------- drawing ---------- */
 
 function draw() {
+  let cell = GRID * cam.k; while (cell < 14) cell *= 5;       // zoomed out, only every fifth line is left
+  stage.style.setProperty("--cell", cell + "px"); stage.style.setProperty("--at", `${cam.x}px ${cam.y}px`);
   world.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
+  world.style.setProperty("--inv", Math.min(3, Math.max(1, 0.6 / cam.k))); world.classList.toggle("far", cam.k < 0.6);
   for (const n of nodes) {
     const s = n.el.style;
     s.visibility = n.o < 0.01 ? "hidden" : "";
-    n.edge.style.display = n.o < 0.01 ? "none" : "";
+    drawEdge(n);
     if (n.o < 0.01) continue;
     s.transform = `translate(${n.x}px,${n.y}px)`;
     s.width = n.w + "px"; s.height = n.h + "px"; s.opacity = n.o;
@@ -639,31 +677,44 @@ function draw() {
     n.clip.style.width = n.w + "px"; n.clip.style.height = n.h + "px";
     n.path.setAttribute("d", outline(n.w, n.h));
     // Longer chats look like a stack of sheets.
-    n.sheets.setAttribute("d", n.turns.slice(1, 4).map((_, i) => { const d = (i + 1) * 7; return `M${d} ${-d}H${n.w - d}`; }).join(""));
-    n.openBtn.style.left = n.w - NOTCH_W + 11 + "px"; n.openBtn.style.top = n.h - NOTCH_H + 11 + "px";
+    n.sheets.setAttribute("d", n.turns.slice(1, 4).map((_, i) => { const d = (i + 1) * SHEET; return `M${d} ${-d}H${n.w - d}`; }).join(""));
     n.foldBtn.style.left = n.w / 2 + "px"; n.foldBtn.style.top = n.h + 20 + "px";
-    if (n.up) {
-      const p = n.up, x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) ? 0 : 7 * Math.min(3, Math.max(0, n.turns.length - 1)));
-      const bend = Math.min(y1 + BEND, y2);
-      n.edge.setAttribute("d", `M${x1} ${y1}V${bend}H${x2}V${y2}m-6 -6 6 6 6 -6`);
-      n.edge.style.opacity = n.o;
-    }
   }
+  for (const b of boxes) {
+    const s = b.el.style; s.visibility = b.o < 0.01 ? "hidden" : ""; if (b.o < 0.01) continue;
+    s.transform = `translate(${b.x}px,${b.y}px)`; s.width = b.w + "px"; s.height = b.h + "px"; s.opacity = b.o;
+  }
+}
+// The line from a card to the one that follows from it. Cards in a minimized box lie where the box is, so theirs lead
+// from and to the box.
+function drawEdge(n) {
+  const s = n.edge.style, p = n.up; s.display = !p || n.e < 0.01 ? "none" : ""; if (!p || n.e < 0.01) return;
+  const x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) || n.boxed ? 0 : SHEET * Math.min(3, Math.max(0, n.turns.length - 1)));
+  const b = boxFor(p), bend = Math.min(y1 + BEND, y2); let mid = `V${bend}H${x2}`;
+  if (y2 < y1) mid = `v24H${Math.max(p.x + p.w, n.x + n.w) + GAP_X / 2}V${y2 - 24}H${x2}`;       // back up, into a box higher on the map
+  else if (b && !b.small && boxFor(n) !== b && nodes.some(m => m !== p && m.o > 0.5 && boxFor(m) === b && m.x < x2 && m.x + m.w > x2 && m.y + m.h > bend)) {
+    // Another card in the box is in the way: go down along the side of the box.
+    mid = `V${bend}H${x2 - b.x < b.x + b.w - x2 ? b.x + PAD / 2 : b.x + b.w - PAD / 2}V${b.y + b.h + 40}H${x2}`;
+  }
+  n.edge.setAttribute("d", `M${x1} ${y1}${mid}V${y2}m-6 -6 6 6 6 -6`); s.opacity = n.e;
 }
 
 // One tween moves cards and camera together. A new call picks up from wherever things are,
 // and keeps heading for the last camera target unless it is given another.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const PARTS = ["x", "y", "w", "h", "o"];
+const PARTS = ["x", "y", "w", "h", "o", "e"];
 let frame = 0, camTo = null, holding = null, untouched = true;
 function animate({ camera = camTo, pin = holding, instant = false } = {}) {
+  const list = [...nodes, ...boxes.filter(b => !b.held)];
   cancelAnimationFrame(frame); if (!choice?.below && $("mixer").hidden) hideSelection();
   const start = performance.now(), ms = instant || calm.matches ? 0 : 480;
-  const from = nodes.map(n => {
-    if (n.o < 0.01 && n.to.o) { n.x = n.to.x; n.y = n.to.y - 40; n.w = n.to.w; n.h = n.to.h; }
+  const from = list.map(n => {
+    // Cards drop in from above. Those coming out of a minimized box start from the box, and boxes appear in place.
+    if (n.o < 0.01 && n.to.o && !n.wasIn) { n.x = n.to.x; n.y = n.to.y - (n.turns ? 40 : 0); n.w = n.to.w; n.h = n.to.h; }
+    n.wasIn = n.boxed;
     return Object.fromEntries(PARTS.map(p => [p, n[p]]));
   });
-  const list = nodes, camFrom = { ...cam }; camTo = camera; holding = pin;
+  const camFrom = { ...cam }; camTo = camera; holding = pin;
   const tick = now => {
     const t = ms ? Math.min(1, Math.max(0, (now - start) / ms)) : 1, e = 1 - (1 - t) ** 3;
     const px = pin && pin.x + pin.w / 2, py = pin?.y;
@@ -681,13 +732,13 @@ function animate({ camera = camTo, pin = holding, instant = false } = {}) {
 const clampK = k => Math.min(2, Math.max(0.12, k));
 function frameOn(list, max = 1) {
   if (!list.length) return { ...cam };
-  const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w + OVERHANG));
-  const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + OVERHANG));
+  const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w));
+  const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + HANG));
   const w = innerWidth - SIDE * 2, h = innerHeight - TOP - FOOT;
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
   return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
-const visible = () => nodes.filter(shown);
+const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o)];
 // Whole tree if it stays readable, otherwise the given card at a comfortable size.
 function home(n) {
   const all = frameOn(visible());
@@ -699,7 +750,7 @@ function home(n) {
 // Leaves the view alone if the card will be fully readable where it is, so chats can sit side by side.
 function reveal(n) {
   const x = n.x + (n.w - n.to.w) / 2, y = n.y, X = cam.x + x * cam.k, Y = cam.y + y * cam.k;
-  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + (n.to.w + OVERHANG) * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
+  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
   untouched = false;
   animate(fits ? { camera: null, pin: n } : { camera: frameOn([n]), pin: null });
 }
@@ -782,6 +833,7 @@ function goTo(n) {
   if (view === "read") return setFocus(n);
   const away = []; for (let a = n; a; a = a.up) if (archived(a)) away.push(a);
   if (away.length) putAway(away, false);                    // going to a chat brings it back
+  if (boxFor(n)?.small) minimize(boxFor(n), false);
   unhide(n); setOpen(n, true); picked = n; layout(); paint(); reveal(n); toLatest(n); look();
 }
 // Open the chat a quote came from, scrolled to the passage, with both cards in view.
@@ -792,6 +844,7 @@ function showSource(n, turnId) {
     const m = inside ? $("column").querySelector(`[data-turn="${n.turns[n.turns.findIndex(t => t.id === turnId) - 1].id}"] mark[data-q=""]`) : $("column").querySelector(`mark[data-q="${n.id}"]`);
     (m || $("column").querySelector(`[data-turn="${n.from}"]`))?.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" }); return;
   }
+  if (boxFor(src)?.small) minimize(boxFor(src), false);
   setOpen(src, true); picked = n; layout(); paint(); untouched = false;
   if (!inside) { const both = frameOn([src, n]); animate({ camera: both.k > 0.6 ? both : frameOn([src]), pin: null }); }
   src.fresh = false;
@@ -876,7 +929,13 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { load(e.map); showUsage(e.usage); },
+  map(e) { load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); },
+  boxes({ boxes: list, inside }) {
+    for (const n of nodes) for (const t of n.turns) t.box = inside[t.id] || null;
+    fillBoxes(list); if (picked && !shown(picked)) picked = null;
+    layout(); paint(); animate();
+    const b = boxes.find(b => b.id === naming); if (b) { naming = null; b.name.focus({ preventScroll: true }); }
+  },
   usage(e) { showUsage(e.usage); },
   title(e) { const o = $("maps").querySelector(`[value="${mapId}"]`); if (o) o.textContent = e.title; },
   node({ node }) {
@@ -936,13 +995,14 @@ function showUsage(u) {
 // `smooth` starts cards where they were and moves them to their new places.
 function load(map, smooth = false) {
   const same = mapId === map.id && nodes.length, drafts = [];
-  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o } })) : [];
+  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o, e: n.e, wasIn: n.wasIn } })) : [];
   if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
   if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); }
     try { archive = new Set(JSON.parse(store.get("archived:" + map.id)) || []); } catch { archive = new Set(); } }
+  if (map.boxes || !same) fillBoxes(map.boxes || []);
   mapId = map.id; picked = null; folder = map.folder || "";
   raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id));
   for (const n of cards(map.nodes)) addNode(n, { known: true });
@@ -1144,6 +1204,107 @@ $("tray").onclick = e => {
 };
 document.addEventListener("scroll", () => { if ($("mixer").hidden) hideSelection(); }, true);
 
+/* ---------- boxes ---------- */
+
+let naming = null;                                         // a box just made, whose name comes next
+const inBox = b => nodes.filter(n => boxFor(n) === b);
+const idsOf = list => list.flatMap(n => n.turns.map(t => t.id));
+const below = n => n.kids.flatMap(k => [k, ...below(k)]);
+// What is folded or archived under a card goes where the card goes.
+const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n) ? [n, ...below(n)] : [n]))];
+
+function fillBoxes(list) {
+  for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
+  boxes = list.map(({ id, title, color, ink, small }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small }));
+  boxes.forEach(showBox);
+}
+function newBox(id) {
+  const b = { id, x: 0, y: 0, w: LID_W, h: LID_H, o: 0, e: 0 }, el = b.el = document.createElement("div");
+  el.className = "box";
+  el.innerHTML = `<div class="head"><button data-do="small" aria-label="Minimize this box" title="Minimize">−</button><input maxlength="200" placeholder="Name this box" aria-label="Box name" spellcheck="false" autocomplete="off"></div>
+    <div class="boxtools"><button data-do="color"><i></i>Outline</button><button data-do="ink"><i></i>Text</button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button></div>
+    <button class="lid" data-do="open"><i></i><b></b><span></span></button>${["nw", "ne", "sw", "se"].map(c => `<div class="grip" data-c="${c}" title="Drag to choose which cards are in the box"></div>`).join("")}`;
+  b.name = el.querySelector("input"); b.lid = el.querySelector(".lid");
+  const send = data => post("box", { box: id, ...data });
+  b.name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) b.name.blur(); };
+  b.name.onblur = () => { const title = b.name.value.trim(); if (title !== b.title) { b.title = title; showBox(b); send({ title }); } };
+  el.onclick = e => {
+    const button = e.target.closest("[data-do]"), what = button?.dataset.do; if (!button) return;
+    e.stopPropagation(); if (dragged && e.detail) return;  // the end of a drag
+    if (what === "small" || what === "open") { minimize(b, what === "small"); if (!e.detail) (b.small ? b.lid : el.querySelector("[data-do=small]")).focus({ preventScroll: true }); }
+    else if (what === "gone") send({ gone: true });
+    else {
+      showTray(button.getBoundingClientRect(), { below: true, now: b[what], color: c => send({ [what]: c }), clear: b[what] && (() => send({ [what]: null })), back: e.detail ? null : button });
+      if (!e.detail) $("swatches").firstChild.focus({ preventScroll: true });
+    }
+  };
+  for (const g of el.querySelectorAll(".grip")) g.onpointerdown = e => { if (e.button || touches.size) return; e.stopPropagation(); e.preventDefault(); dragged = false; startDrag(e, b, g.dataset.c); };
+  $("boxes").append(el); return b;
+}
+function showBox(b) {
+  const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
+  set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
+  b.el.classList.toggle("small", !!b.small); if (document.activeElement !== b.name) b.name.value = b.title;
+  showLid(b);
+}
+function showLid(b) {
+  const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
+  const title = b.title || "Unnamed box", count = plural(list.length, "card");
+  b.lid.dataset.state = kind; b.lid.querySelector("b").textContent = title; b.lid.querySelector("span").textContent = count;
+  b.lid.title = label ? `${title} (${label})` : title; b.lid.setAttribute("aria-label", `Open box ${title}, ${count}${label ? `, ${label}` : ""}`);
+}
+function minimize(b, on) {
+  b.small = on; showBox(b); if (picked && !shown(picked)) picked = null;
+  layout(); paint(); untouched = false; animate({ camera: null, pin: b }); post("box", { box: b.id, small: on });
+}
+function boxUp(list) {
+  if (!list.length) return notice("There were no cards in there. Drag over the middle of each card you want in the box.");
+  naming = newId(); post("box", { box: naming, add: idsOf(withTucked(list)) }).then(ok => { if (!ok) naming = null; });
+}
+$("box").onclick = () => boxUp(selected());
+$("unbox").onclick = () => { for (const b of new Set(selected().map(boxFor).filter(Boolean))) post("box", { box: b.id, out: idsOf(withTucked(selected().filter(n => boxFor(n) === b))) }); };
+$("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-pressed") !== "true");
+let drawing = false;
+function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
+
+// Dragging out an area, either over the canvas (to select cards or make a box) or by a corner of a box. A card
+// counts as inside when its middle is, and is marked while dragging if letting go would change something for it.
+let area = null;
+const spot = e => ({ x: (e.clientX - cam.x) / cam.k, y: (e.clientY - cam.y) / cam.k });
+function startDrag(e, b = null, corner = "") {
+  const p = spot(e), fixed = b ? { x: corner.includes("w") ? b.x + b.w : b.x, y: corner.includes("n") ? b.y + b.h : b.y } : p;
+  area = { id: e.pointerId, b, fixed, was: b && { x: b.x, y: b.y, w: b.w, h: b.h }, off: b ? { x: (corner.includes("w") ? b.x : b.x + b.w) - p.x, y: (corner.includes("n") ? b.y : b.y + b.h) - p.y } : { x: 0, y: 0 }, at: [e.clientX, e.clientY], make: drawing, moved: false };
+}
+const covered = () => { const r = area.rect; return nodes.filter(n => n.turns.length && shown(n) && n.x + n.w / 2 > r.x && n.x + n.w / 2 < r.x + r.w && n.y + n.h / 2 > r.y && n.y + n.h / 2 < r.y + r.h); };
+function endDrag(done) {
+  const { b, moved, make, id } = area, list = moved && done ? covered() : [];
+  for (const n of nodes) n.el.classList.remove("joins", "leaves");
+  $("sweep").hidden = true; area = null; if (!moved) return;
+  if (b) {
+    const had = nodes.filter(n => n.turns.length && shown(n) && boxFor(n) === b), add = list.filter(n => !had.includes(n)), out = had.filter(n => !list.includes(n));
+    b.held = false; const back = () => { layout(); animate({ camera: null, pin: null }); };
+    if (done && !list.length) notice("A box needs at least one card. Use Remove box to take it away.");
+    if (!list.length || (!add.length && !out.length)) return back();
+    return post("box", { box: b.id, add: idsOf(withTucked(add)), out: idsOf(withTucked(out)) }).then(ok => { if (!ok) back(); });
+  }
+  if (!done) return;
+  if (make) { setDrawing(false); return boxUp(list); }
+  picked = extraFor = list[0] || null; extra = list.slice(1); paint();
+}
+addEventListener("pointermove", e => {
+  if (e.pointerId !== area?.id) return;
+  if (!area.moved && Math.hypot(e.clientX - area.at[0], e.clientY - area.at[1]) < 5) return;
+  if (!area.moved) { area.moved = dragged = true; untouched = false; if (area.b) { area.b.held = true; camTo = holding = null; } }
+  const p = spot(e), x = p.x + area.off.x, y = p.y + area.off.y, { fixed, b } = area;
+  const r = area.rect = { x: Math.min(x, fixed.x), y: Math.min(y, fixed.y), w: Math.abs(x - fixed.x), h: Math.abs(y - fixed.y) };
+  if (b) { Object.assign(b, r); draw(); }
+  else { const s = $("sweep"); s.hidden = false; Object.assign(s.style, { left: r.x * cam.k + cam.x + "px", top: r.y * cam.k + cam.y + "px", width: r.w * cam.k + "px", height: r.h * cam.k + "px" }); }
+  const list = new Set(covered());
+  for (const n of nodes) { const had = b && boxFor(n) === b; n.el.classList.toggle("joins", list.has(n) && !had); n.el.classList.toggle("leaves", !!had && !list.has(n) && n.turns.length > 0); }
+});
+addEventListener("pointerup", e => { if (e.pointerId === area?.id) endDrag(true); });
+addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(false); });
+
 /* ---------- replay ---------- */
 
 let timer = 0;
@@ -1164,7 +1325,8 @@ $("step").oninput = e => { setPlaying(false); setStep(+e.target.value); };
 const touches = new Map(); let dragged = false, down = null;
 stage.addEventListener("pointerdown", e => {
   if (!touches.size) dragged = false;
-  if (e.button > 1 || e.target.closest(".chat,.compose")) return;
+  if (e.button > 1 || e.target.closest(".chat,.compose,.box input")) return;
+  if (!e.button && !touches.size && !area && (drawing || e.shiftKey)) return startDrag(e);
   if (!touches.size) down = { x: e.clientX, y: e.clientY };
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 });
@@ -1261,6 +1423,7 @@ stage.addEventListener("focusin", e => {
 });
 addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
+  if (area || drawing) { if (area) endDrag(false); return setDrawing(false); }
   if (document.querySelector("dialog[open]")) return;
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
   if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
@@ -1284,7 +1447,7 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = !live;
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = !live;
   if (live) return listMaps();
   $("title").textContent = window.SAMPLE.title;
   load(window.SAMPLE);
