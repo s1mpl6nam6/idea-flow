@@ -111,8 +111,6 @@ mark:hover,mark.on{background:var(--glow);border-color:var(--lit)}
 .compose textarea:focus-visible{outline-offset:-1px}
 .compose textarea::placeholder{color:var(--quiet)}
 .compose div{display:flex;align-items:center;gap:8px;height:50px}
-.compose select{min-width:0;flex:0 1 auto;text-overflow:ellipsis}
-.narrow .compose [data-set=mode]{display:none}
 .needs .open{border-color:var(--lit);box-shadow:0 2px 30px 14px #a98bff}
 select{font:inherit;color:inherit;background:var(--button);border:1.5px solid var(--button-edge);border-radius:12px;height:36px;padding:0 8px;cursor:pointer}
 .send{min-height:36px;padding:0 18px;border-radius:12px;background:var(--glow);font-weight:600;color:#fff}
@@ -135,7 +133,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 .agents b{flex:0 1 auto}
 .agents span{flex:1;min-width:0;color:var(--quiet);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .compose [hidden]{display:none}
-.relay [data-set],.relay .more{display:none!important}
+.relay .opts{display:none!important}
 .origin{order:-1;padding-bottom:16px;margin-bottom:24px;border-bottom:1.5px dashed #6d5a86;font-size:15px;line-height:22px}
 .origin p{margin:4px 0 0;color:var(--quiet)}
 #column{display:flex;flex-direction:column}#column>*{min-width:0}
@@ -214,7 +212,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 #step{flex:1;min-width:0;height:44px;margin:0;accent-color:#a48be0;cursor:pointer}
 #count{white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:1080px){#usage{bottom:76px;line-height:24px}}
-@media(max-width:600px){#new,#import{padding:0 10px}#maps{max-width:110px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock .compose [data-set]{display:none}#dock{width:calc(100% - 66px)}}
+@media(max-width:600px){#new,#import{padding:0 10px}#maps{max-width:110px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 66px)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 #dock .open{z-index:2}
 #dock .compose div{margin-right:100px}

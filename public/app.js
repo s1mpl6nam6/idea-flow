@@ -109,8 +109,7 @@ function composer(n) {
   const f = document.createElement("form");
   f.className = "compose"; f.dataset.node = n.id;
   f.innerHTML = `<textarea rows="2" aria-label="Your prompt"></textarea>
-    <div><select data-set="model" aria-label="Model"></select><select data-set="mode" aria-label="Permissions"></select>
-    <button type="button" class="more">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
+    <div><button type="button" class="more opts">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
   f.querySelector(".halt").onclick = () => post("stop", { node: n.id });
   const box = f.querySelector("textarea");
   box.value = n.text || "";
@@ -120,23 +119,21 @@ function composer(n) {
     if (e.isComposing || pickSuggestion(e, box)) return;
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy(n) || n.sub) submit(n); }
   };
-  for (const s of f.querySelectorAll("select")) s.onchange = () => change(n, s.dataset.set, s.value);
-  f.querySelector(".more").onclick = () => showOptions(n);
+  f.querySelector(".opts").onclick = () => showOptions(n);
   f.onsubmit = e => { e.preventDefault(); busy(n) && !n.sub ? post("stop", { node: n.id }) : submit(n); };
   return f;
 }
+// What the next message will use, and where the chat stands.
 const about = n => {
-  const t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
-  return !t ? (n.up ? "New branch. It knows everything up to the reply it came from." : "New chat")
-    : [t.agent, modelName(t.model), plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
+  const set = settings(n), t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
+  const uses = [set.agent, modelName(set.model), MODES[set.mode] || set.mode];
+  return !t ? [n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
+    : [...uses, plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
 const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
 function fillForms(n) {
-  const set = settings(n), models = modelList();
   for (const f of forms(n)) {
     const q = s => f.querySelector(s);
-    q("[data-set=model]").innerHTML = options(models, set.model);
-    q("[data-set=mode]").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
     q("textarea").placeholder = !live ? "This is a sample. Run the server on your computer to chat."
       : n.sub && busy(n) ? "Message this agent while it works" : n.sub ? "Carry on with this agent" : last(n) ? "Reply in this chat" : n.up ? "Ask something new from here" : "Ask something, or type / for commands";
     for (const c of f.elements) c.disabled = !live;
@@ -346,7 +343,7 @@ function refresh(n) {
 }
 function measure(n) {
   if (!n.opened) { n.fw = CLOSED_W; n.fh = CLOSED_H; return; }
-  n.fw = openW(); n.panel.classList.toggle("narrow", n.fw < 520);
+  n.fw = openW();
   n.panel.style.width = n.fw + "px"; n.panel.style.height = "auto"; n.chat.style.flex = "none";
   n.fh = Math.min(openH(), Math.max(n.turns.length ? 320 : 190, n.panel.offsetHeight));
   n.chat.style.flex = ""; n.panel.style.height = n.fh + "px";
