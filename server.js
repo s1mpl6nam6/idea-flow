@@ -41,9 +41,11 @@ fs.mkdirSync(DATA, { recursive: true });
 const STYLE = "The person is talking to you through a branching chat canvas. Replies are shown as Markdown, with LaTeX between $ or $$ signs. Answer in full in your reply text.";
 
 /* ---------- saved maps ---------- */
-// map  { id, title, updated, folder, nodes: [node] }
+// map  { id, title, updated, folder, nodes: [node], boxes: [box] }
+// box  { id, title, color, ink, small }           a named frame around cards: color = outline, ink = title, small = minimized
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
-// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, unseen, marks, files }
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, box, unseen, marks, files }
+//      box = the id of the box it is in. The next turn, branches and agents that follow from it start in the same one
 //      unseen = it finished or failed and the person has not looked at it yet
 //      files = attachments { id, name, type, size, view }, kept in data/files
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
@@ -180,7 +182,7 @@ function run(m, node, turn) {
   const newTurn = (s, prompt, more) => {
     s.turn = { id: randomUUID(), prompt, quote: null, reply: "", model: turn.model, mode: turn.mode, agent: s.node.sub.type === "general-purpose" ? "" : s.node.sub.type,
       effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, ...more };
-    s.turn.color = s.node.turns.at(-1)?.color || null; s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
+    s.turn.color = s.node.turns.at(-1)?.color || null; s.turn.box = (s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from))?.box || null; s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
   };
   const subStarted = e => {
     let s = job.subs.get(e.task_id);
@@ -377,6 +379,12 @@ const goodName = s => typeof s === "string" && /^[\w][\w.:@\/ \[\]-]{0,120}$/.te
 const goodId = s => typeof s === "string" && /^[\w-]{1,60}$/.test(s);
 const text = (s, max) => typeof s === "string" ? s.trim().slice(0, max) : "";
 
+function tellBoxes(m) {
+  const turns = m.nodes.flatMap(n => n.turns).filter(t => t.box);
+  m.boxes = (m.boxes || []).filter(b => turns.some(t => t.box === b.id));
+  tell(m, { type: "boxes", boxes: m.boxes, inside: Object.fromEntries(turns.map(t => [t.id, t.box])) });
+}
+
 const actions = {
   "POST maps"() {
     const m = { id: randomUUID(), title: "New chat", updated: Date.now(), folder: FOLDER, nodes: [] };
@@ -434,7 +442,7 @@ const actions = {
     const turn = { id: randomUUID(), prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
       mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now(), files };
     if (now) see(m, [now]);                            // replying to it means it was read
-    turn.color = now?.color || null; node.turns.push(turn);
+    turn.color = now?.color || null; turn.box = (now || m.nodes.flatMap(n => n.turns).find(t => t.id === node.from))?.box || null; node.turns.push(turn);
     if (isNew) { m.nodes.push(node); }
     if (m.nodes.length === 1 && node.turns.length === 1) {
       m.title = prompt.replace(/\s+/g, " ").slice(0, 60); tell(m, { type: "title", title: m.title });
@@ -487,6 +495,20 @@ const actions = {
     for (const t of turns) t.color = color;
     save(m); tell(m, { type: "color", turns: turns.map(t => t.id), color }); return { ok: true };
   },
+  // Makes a box around turns (`add`), or changes one: puts turns in or takes them `out`, sets its looks, or removes it
+  // (`gone`), which leaves the chats alone. A turn is in one box at most, and a box without turns goes away.
+  "POST box"(m, b) {
+    need(goodId(b.box), "Bad box id."); for (const k of ["color", "ink"]) need(!b[k] || goodColor(b[k]), "Unknown color.");
+    const turns = m.nodes.flatMap(n => n.turns), pick = list => turns.filter(t => Array.isArray(list) && list.includes(t.id)), add = pick(b.add);
+    let box = (m.boxes ||= []).find(x => x.id === b.box);
+    if (!box) { need(add.length, "That box no longer exists.", 404); m.boxes.push(box = { id: b.box, title: "", color: null, ink: null, small: false }); }
+    if (typeof b.title === "string") box.title = text(b.title, 200);
+    for (const k of ["color", "ink"]) if (k in b) box[k] = b[k] || null;
+    if (typeof b.small === "boolean") box.small = b.small;
+    for (const t of add) t.box = box.id;
+    for (const t of b.gone ? turns : pick(b.out)) if (t.box === box.id) t.box = null;
+    tellBoxes(m); save(m); return { ok: true };
+  },
   // The person has looked at these turns, so they no longer count as newly completed.
   "POST seen"(m, b) {
     need(Array.isArray(b.turns), "Nothing was selected."); see(m, m.nodes.flatMap(n => n.turns).filter(t => b.turns.includes(t.id))); return { ok: true };
@@ -519,7 +541,7 @@ const actions = {
       for (const f of t.files || []) Files.remove(m.id, f.id);
     }
     m.nodes = m.nodes.filter(n => !gone.has(n.id));
-    if (m.nodes.length) save(m); else { maps.delete(m.id); fs.rmSync(fileOf(m), { force: true }); fs.rmSync(importOf(m), { force: true }); Files.removeAll(m.id); }
+    if (m.nodes.length) { tellBoxes(m); save(m); } else { maps.delete(m.id); fs.rmSync(fileOf(m), { force: true }); fs.rmSync(importOf(m), { force: true }); Files.removeAll(m.id); }
     tell(m, { type: "gone", ids: [...gone] }); return { ok: true };
   },
 };

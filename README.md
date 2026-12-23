@@ -29,6 +29,19 @@ On the map, a label under a card shows where it stands:
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
 
+## Boxes
+
+A box is a named frame around cards on the map.
+
+- **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box.
+- **Outline** and **Text**, shown when you point at the box, color its frame and its name.
+- **Change what is in it:** drag a corner. Cards that would join are outlined and cards that would leave fade. When you let go, the box fits itself to its cards and moves the others outside. "Take out of box" does the same for selected cards.
+- **It follows its cards.** Opening, closing or adding chats resizes it. New prompts and branches from a chat in a box start in the same box.
+- **Minimize** (−) shrinks it to its name. Arrows lead from it to any chats that follow from it but are not inside. A dot shows if a chat inside is working, needs you or finished. Click it to open it again.
+- **Remove box** leaves the chats alone.
+
+A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them.
+
 ### Archive
 
 Select one or more cards on the map and press "Archive". Each card and everything under it shrinks to one small button with its title and the number of cards tucked inside. Click the button to bring them back. Its dot shows if something inside is working, needs you, or finished without being looked at.
