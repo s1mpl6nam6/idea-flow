@@ -281,3 +281,18 @@ a mark[data-h]{color:#fff}
 .state[data-state=done]::before{content:"✓";width:auto;height:auto;background:none}
 @keyframes blink{to{opacity:.25}}
 @media(prefers-reduced-motion:reduce){.state::before{animation:none!important}}
+
+/* an archived card, standing for everything under it */
+.mini{display:none;position:absolute;inset:0;align-items:center;gap:7px;padding:0 11px;border:1.5px dashed #6d5a86;border-radius:15px;background:var(--canvas);color:var(--quiet);font-size:13px;line-height:18px;text-align:start}
+.archived>*{display:none}
+.archived>.mini{display:flex}
+.archived[data-color]>.mini{border-color:var(--tone)}
+.mini:hover{background:#3a2254;color:var(--text)}
+.mini b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mini span{flex:none;font-weight:600}
+.mini i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--lit)}
+.mini[data-state=""] i{display:none}
+.mini[data-state=needs] i{box-shadow:0 0 0 3px var(--glow)}
+.mini[data-state=working] i{animation:blink 1s ease-in-out infinite alternate}
+.mini[data-state=done] i{background:#7fdba6}
+.mini[data-state=failed] i{background:var(--bad)}
