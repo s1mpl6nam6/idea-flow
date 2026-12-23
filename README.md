@@ -20,6 +20,15 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 
 This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
+## Status
+
+On the map, a label under a card shows where it stands:
+
+- **Working:** Claude or one of its agents is busy.
+- **Waiting for you:** it needs an answer or your permission.
+- **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
+- **No label:** normal.
+
 ## Attachments
 
 Use the paperclip, paste into the prompt box, or drop files on the page or on a card on the map. A prompt can have up to 20 files of up to 50 MB each.

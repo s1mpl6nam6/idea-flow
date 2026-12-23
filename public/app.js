@@ -68,7 +68,7 @@ function addNode(data, extra = {}) {
   el.innerHTML = `<div class="look">
       <button class="open"><svg viewBox="0 0 16 10"><path d="M2 1.5 8 8.5 14 1.5"/></svg><span></span></button>
       <svg class="frame"><path class="sheets"/><path class="edge"/></svg>
-      <div class="clip"><div class="brief"></div></div>
+      <div class="clip"><div class="brief"></div></div><span class="state" hidden></span>
     </div><button class="fold"></button>`;
   world.append(el);
   const f = s => el.querySelector(s);
@@ -517,6 +517,7 @@ function setFocus(n, to = "last") {
   drawReader(); fillForms(n); frameDock(); showWaiting(); paint();
   const f = $("flow"), end = $("column").lastElementChild;
   if (to === "last" && end) f.scrollTop = n.turns.length > 0 ? end.offsetTop - 90 : 1e9;
+  look();
   if (live && view === "read" && matchMedia("(hover:hover)").matches) dock.querySelector("textarea").focus({ preventScroll: true });
 }
 function frameDock() {
@@ -537,7 +538,7 @@ function refresh(n) {
   fillBrief(n); fillForms(n);
   n.el.classList.toggle("opened", n.opened); n.el.classList.toggle("sub", !!n.sub);
   n.el.classList.toggle("busy", busy(n) && !asking(n));
-  n.el.classList.toggle("needs", !!asking(n)); showColor(n);
+  n.el.classList.toggle("needs", !!asking(n)); showColor(n); showState(n);
   n.openBtn.querySelector("span").textContent = asking(n) ? "Answer" : n.turns.length > 1 ? plural(n.turns.length, "turn") : "";
   n.openBtn.setAttribute("aria-label", `${n.opened ? "Close" : "Open"} chat, ${plural(n.turns.length, "turn")}`);
   n.openBtn.setAttribute("aria-expanded", n.opened);
@@ -547,6 +548,24 @@ function refresh(n) {
 function showColor(n) {
   const c = n.turns[0]?.color; if (c) { n.el.dataset.color = c; n.el.style.setProperty("--tone", toHex(c)); } else delete n.el.dataset.color;
 }
+// Under the card. A card without one is normal: nothing is running and the person has seen how it ended.
+const isNew = n => !busy(n) && !!last(n)?.unseen;
+function showState(n) {
+  const [kind, label] = asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["working", "Working"] : !isNew(n) ? ["", ""] : last(n).status === "failed" ? ["failed", "Failed"] : ["done", "Completed"];
+  const el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
+}
+function see(list) {
+  const turns = live ? list.filter(isNew).map(last) : []; if (!turns.length) return;
+  for (const t of turns) t.unseen = false;
+  list.forEach(showState); post("seen", { turns: turns.map(t => t.id) });
+}
+// What is in front of the person right now: the conversation on the full page, or the open card they are in on the map.
+function look() {
+  if (document.visibilityState !== "visible") return;
+  if (view === "map") return see(picked?.opened ? [picked] : []);
+  const line = new Set(trail(focus).map(x => x.t)); see(nodes.filter(n => line.has(last(n))));
+}
+document.addEventListener("visibilitychange", look);
 function measure(n) {
   if (!n.opened) { n.fw = CLOSED_W; n.fh = CLOSED_H; return; }
   n.fw = openW();
@@ -736,7 +755,7 @@ function setStep(s) {
 function unhide(n) { for (let a = n.up; a; a = a.up) a.folded = false; if (order(n) > step) step = order(n); }
 function goTo(n) {
   if (view === "read") return setFocus(n);
-  unhide(n); setOpen(n, true); picked = n; layout(); paint(); reveal(n); toLatest(n);
+  unhide(n); setOpen(n, true); picked = n; layout(); paint(); reveal(n); toLatest(n); look();
 }
 // Open the chat a quote came from, scrolled to the passage, with both cards in view.
 function showSource(n, turnId) {
@@ -855,7 +874,7 @@ const onEvent = {
     if (starts(n) && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
     if (inTrail(n)) drawReader();
     if (n === focus && (added || low)) $("flow").scrollTop = 1e9;
-    showWaiting();
+    showWaiting(); look();
   },
   delta({ node, turn, text }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.reply += text; touch(n, t); } },
   tool({ node, turn, tool }) {
@@ -864,6 +883,7 @@ const onEvent = {
   },
   asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
   color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } },
+  seen({ turns }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.unseen = false; showState(n); } },
   marks({ turn, marks }) { const n = byTurn(turn), t = n?.turns.find(t => t.id === turn); if (t) { t.marks = marks; drawTurn(n, t); paint(); } },
   mode({ node, mode }) { for (const n of nodes) if (realId(n) === node) { settings(n).mode = mode; fillForms(n); } },
   gone({ ids }) {
@@ -1163,6 +1183,7 @@ stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
   if (!n) { if (picked) pick(null); return; }
+  if (!hit(".fold")) see([n]);
   if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
     if (!n.turns.length) return;
     const list = selected(), had = list.includes(n), rest = list.filter(x => x !== n);

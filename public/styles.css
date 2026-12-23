@@ -269,3 +269,15 @@ a mark[data-h]{color:#fff}
 .dropping .frame path{stroke:var(--lit)!important;stroke-width:5!important}
 .files{align-items:flex-start}
 #shape span:empty{display:none}
+
+/* status, hanging under a card's left corner */
+.state{position:absolute;left:0;top:calc(100% + 9px);display:flex;align-items:center;gap:7px;height:26px;padding:0 11px 0 9px;border:1.5px solid;border-radius:13px;background:var(--canvas);font-size:13px;font-weight:600;white-space:nowrap}
+.state::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+.state[data-state=working]{color:var(--lit)}
+.state[data-state=working]::before{animation:blink 1s ease-in-out infinite alternate}
+.state[data-state=needs]{color:#1d0b33;background:var(--lit);border-color:var(--lit)}
+.state[data-state=done]{color:#06281a;background:#7fdba6;border-color:#7fdba6}
+.state[data-state=failed]{color:#3a0a12;background:var(--bad);border-color:var(--bad)}
+.state[data-state=done]::before{content:"✓";width:auto;height:auto;background:none}
+@keyframes blink{to{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.state::before{animation:none!important}}
