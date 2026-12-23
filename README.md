@@ -20,6 +20,14 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 
 This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
+## Attachments
+
+Use the paperclip, paste into the prompt box, or drop files on the page or on a card on the map. A prompt can have up to 20 files of up to 50 MB each.
+
+- Claude sees images, PDFs up to 10 MB and text files up to 60 kB directly. Large images are shown to it at 2,000 pixels.
+- For every file Claude also gets the path of the full copy, so it can open other types with its tools or copy a file into your project. With tools set to "None", it cannot open those.
+- Files are copied to `data/files/`. Deleting a chat deletes its files.
+
 ## Colors and highlights
 
 - **Cards:** on the map, click a card, or shift-click several, and press "Color". New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
@@ -40,7 +48,6 @@ Each chat runs the real Claude Code in the folder you chose, so your settings, C
 - When Claude needs permission, has a question or has a plan to approve, it asks inside the chat.
 - To add an MCP server, use `claude mcp add` in a terminal and press Refresh. To sign in to one, run `claude` and then `/mcp`.
 - Only open folders you trust. MCP servers a project defines start by themselves.
-- Pasting images does not work yet.
 
 ## Agents Claude starts
 
@@ -79,6 +86,7 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 ## Files
 
 - `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
+- `files.js`: keeps attached files and turns them into what Claude is given
 - `sessions.js`: finds and reads saved Claude Code chats
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes

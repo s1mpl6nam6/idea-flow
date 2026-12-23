@@ -251,4 +251,21 @@ a mark[data-h]{color:#fff}
 @media (max-width:700px){#dock .more{white-space:nowrap}#dock .compose div{margin-right:86px;gap:6px}#dock .more{padding:4px 10px}#top{background:var(--canvas)}[data-view=read] #top{left:0;right:0;top:0;max-width:none;padding:14px 20px 10px}}
 [data-view=read] #top::before{content:"";position:fixed;z-index:-1;left:0;right:14px;top:0;height:84px;background:linear-gradient(var(--canvas) 70px,transparent)}
 #options h3+.link{align-self:end}
+.attach{flex:none;display:grid;place-items:center;width:38px;padding:0!important}
+.attach svg{width:18px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.chips{display:flex;flex-wrap:wrap;gap:8px;max-height:112px;overflow-y:auto;list-style:none;margin:0 0 8px;padding:0}
+.chips li{display:flex;align-items:center;gap:8px;max-width:260px;height:48px;padding:0 4px 0 10px;border:1.5px solid #6d5a86;border-radius:12px;background:#221034;font-size:14px}
+.chips img{width:36px;height:36px;margin-left:-5px;border-radius:7px;object-fit:cover}
+.chips b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips span{flex:none;color:var(--quiet)}
+.chips button{flex:none;width:32px;height:40px;font-size:20px;border-radius:8px}
+.chips button:hover{background:#3a2254}
+.files{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.files:empty{display:none}
+.files a{max-width:100%;color:var(--text);text-decoration:none;font-size:15px}
+.files a:not(:has(img)){padding:8px 14px;border:1.5px solid #6d5a86;border-radius:12px;overflow-wrap:anywhere}
+.files a:not(:has(img)):hover{background:#3a2254}
+.files span{color:var(--quiet);white-space:nowrap}
+.files img{display:block;height:150px;max-width:100%;object-fit:cover;border-radius:10px;border:1.5px solid #6d5a86}
+.dropping .frame path{stroke:var(--lit)!important;stroke-width:5!important}
+.files{align-items:flex-start}
 #shape span:empty{display:none}
