@@ -17,13 +17,21 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch { retu
 // A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
 let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, modes = ["default"], usageText = "";
 let view = "read", focus = null;                           // focus = the chat being read from top to bottom
+// Normally a card is one chat. The person can split a card or join a line of them. `links` holds only those choices:
+// turn id -> false (starts a card of its own) or true (a branch that carries on in the card it came from).
+let links = new Map(), raw = [], where = new Map(), grouped = false;   // grouped = this map has such choices
+let extra = [], extraFor = null;                           // cards selected along with `picked`
 const cam = { x: 0, y: 0, k: 1 };
 const byId = id => nodes.find(n => n.id === id);
 const last = n => n.turns.at(-1);
 const busy = n => last(n)?.status === "running";
-const agentsOf = (n, t) => n.kids.filter(k => k.sub && k.from === t.id);
+// Split, every card of an agent's chat keeps `sub`; the agent itself starts at the first one.
+const starts = n => !!n.sub && !n.seq;
+const agentsOf = (n, t) => n.kids.filter(k => starts(k) && k.from === t.id);
 const asking = n => busy(n) && last(n).asks?.length ? last(n).asks : null;
 const byTurn = id => nodes.find(n => n.turns.some(t => t.id === id));
+const chatOf = (n, t) => (grouped && t && where.get(t.id)?.c.id) || n.id;
+const realId = n => chatOf(n, last(n));                     // the chat on the server that a card ends in
 
 const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan first", auto: "Auto", bypassPermissions: "Skip all checks" };
 const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
@@ -79,7 +87,7 @@ const doing = n => { const t = last(n), s = t?.tools?.at(-1); return !busy(n) ? 
 // Closed: the first prompt, then as much of the latest reply as fits.
 function fillBrief(n) {
   const first = n.turns[0], t = last(n);
-  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc((n.sub?.title || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
+  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc(((starts(n) && n.sub.title) || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
   const box = n.brief.querySelector(".answer");
   n.el.classList.toggle("failed", t?.status === "failed");
   if (!t) return;
@@ -99,6 +107,109 @@ function fillBrief(n) {
   show(lo);
 }
 
+/* splitting and joining cards */
+
+// turn id -> its chat, its place there, and the turn before it, which for a branch is in another chat
+function indexOf(list) {
+  const out = new Map();
+  for (const c of list) c.turns.forEach((t, i) => out.set(t.id, { c, i, t, prev: i ? c.turns[i - 1].id : c.from }));
+  return out;
+}
+// Cards to draw for the chats the server keeps, parents first, otherwise by time so replay follows the talk.
+function cards(list) {
+  if (!grouped) return list;
+  const next = new Map(), heads = [], owner = new Map(), key = new Map(), out = [];
+  // Only one turn can follow in the same card: a branch joined by hand goes before the chat's own next turn.
+  for (const [id, { i, prev }] of where) if (i ? links.get(id) !== false && !next.has(prev) : links.get(id) && where.has(prev)) next.set(prev, id);
+  for (const c of list) {
+    if (!c.turns.length) heads.push({ c });
+    for (const t of c.turns) if (next.get(where.get(t.id).prev) !== t.id) heads.push({ c, t });
+  }
+  for (const h of heads) {
+    if (!h.t) { h.id = h.c.id; continue; }
+    h.id = where.get(h.t.id).i ? `${h.c.id}:${h.t.id}` : h.c.id; h.turns = [];
+    for (let id = h.t.id; id; id = next.get(id)) { h.turns.push(where.get(id).t); owner.set(id, h.id); }
+  }
+  for (const { c, t, id, turns = [] } of heads) {
+    const at = t && where.get(t.id), end = t && where.get(turns.at(-1).id), from = t ? at.prev : c.from, parent = owner.get(from) ?? c.parent;
+    const piece = t && end.c === c && turns.length < c.turns.length;
+    key.set(id, Math.max(t ? t.at ?? -Infinity : Infinity, key.get(parent) ?? -Infinity));
+    out.push({ id, parent, from, turns, sub: c.sub, seq: at?.i || 0, more: !!end && end.i < end.c.turns.length - 1,
+      part: piece ? `${turns.length > 1 ? `turns ${at.i + 1} to ${end.i + 1}` : `turn ${at.i + 1}`} of ${c.turns.length}` : "" });
+  }
+  return out.sort((a, b) => key.get(a.id) === key.get(b.id) ? 0 : key.get(a.id) - key.get(b.id));
+}
+// The chats behind the cards, as the server has them. Client-only drafts are left out.
+const chats = () => grouped ? raw : nodes.filter(n => n.turns.length || n.known).map(n => ({ id: n.id, parent: n.parent, from: n.from, sub: n.sub, turns: [...n.turns] }));
+
+const selected = () => picked ? [picked, ...extra.filter(n => n !== picked && nodes.includes(n))].filter(n => n.turns.length) : [];
+// The turns from the first selected card down to the last, if the cards are in one line. Agents have a context of
+// their own, so a line never crosses into or out of one.
+function lineOf(cards, at) {
+  for (const end of cards) {
+    const path = []; let left = new Set(cards.map(n => n.turns[0].id));
+    for (let id = last(end).id; id && at.has(id);) {
+      const { c, i, prev } = at.get(id); path.unshift(id); left.delete(id);
+      if (!left.size) return path;
+      if (!i && (c.sub || at.get(prev)?.c.sub)) break;
+      id = prev;
+    }
+  }
+  return null;
+}
+// Choices that shape the chats in these cards, including branches joined onto them.
+function choices(cards, at) {
+  const own = new Set(cards.flatMap(n => n.turns.map(t => at.get(t.id)?.c)));
+  return [...links.keys()].filter(id => { const x = at.get(id); return x && (own.has(x.c) || own.has(at.get(x.prev)?.c)); });
+}
+function reshape(edit) {
+  const list = chats(), at = indexOf(list), ids = selected().flatMap(n => n.turns.map(t => t.id));
+  edit(at);
+  for (const id of links.keys()) if (!at.has(id)) links.delete(id);
+  store.set("cards:" + mapId, JSON.stringify([...links]));
+  load({ id: mapId, nodes: list, folder }, true);
+  const now = [...new Set(ids.map(byTurn))].filter(n => n && shown(n));
+  if (now.length) { picked = extraFor = now[0]; extra = now.slice(1); }      // the pieces stay selected, so Join undoes Split
+  paint();
+  const camera = now.length ? frameOn(now) : null;
+  untouched = false; animate(camera?.k >= 0.42 ? { camera, pin: null } : { camera: null, pin: picked });
+}
+const splitCards = list => reshape(at => {
+  const ids = new Set(list.flatMap(n => n.turns.map(t => t.id))), first = new Set(list.map(n => n.turns[0].id));
+  for (const [id, x] of at) if (x.i ? ids.has(x.prev) || (ids.has(id) && !first.has(id)) : false) links.set(id, false);
+    else if (!x.i && ids.has(id) && !first.has(id)) links.delete(id);
+});
+const joinCards = list => reshape(at => {
+  const path = lineOf(list, at); if (!path) return;
+  for (let i = 1; i < path.length; i++) {
+    for (const [id, x] of at) if (!x.i && x.prev === path[i - 1]) links.delete(id);
+    at.get(path[i]).i ? links.delete(path[i]) : links.set(path[i], true);
+  }
+});
+function splitAt(turnId) { reshape(at => at.get(turnId).i ? links.set(turnId, false) : links.delete(turnId)); }
+function showShape() {
+  const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
+  const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
+  $("shape").hidden = !list.length;
+  $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
+}
+$("split").onclick = () => splitCards(selected());
+$("join").onclick = () => joinCards(selected());
+$("reset").onclick = () => { const list = selected(); reshape(at => { for (const id of choices(list, at)) links.delete(id); }); };
+
+// Split or joined cards are rebuilt from the chats on every change, keeping what is open, typed and focused.
+function regroup(apply) {
+  if (apply(raw) === false) return;
+  if (!raw.length) return listMaps();
+  const a = document.activeElement, box = a?.matches?.(".compose textarea") ? { id: a.closest(".compose").dataset.node, dock: !!a.closest("#dock"), s: a.selectionStart, e: a.selectionEnd } : null;
+  const scrolls = nodes.filter(n => n.chat).map(n => [n.id, n.chat.scrollTop, atEnd(n.chat)]);
+  load({ id: mapId, nodes: raw, folder }, true);
+  for (const [id, y, end] of scrolls) { const n = byId(id); if (n?.chat) n.chat.scrollTop = end ? 1e9 : y; }
+  const f = box && [...document.querySelectorAll(`.compose[data-node="${box.id}"]`)].find(f => !!f.closest("#dock") === box.dock)?.querySelector("textarea");
+  if (f) { f.focus({ preventScroll: true }); f.setSelectionRange(box.s, box.e); }
+  showWaiting();
+}
 /* prompt box, used in open cards and under the full-page chat */
 
 const forms = n => document.querySelectorAll(`.compose[data-node="${n.id}"]`);
@@ -110,7 +221,7 @@ function composer(n) {
   f.className = "compose"; f.dataset.node = n.id;
   f.innerHTML = `<textarea rows="2" aria-label="Your prompt"></textarea>
     <div><button type="button" class="more opts">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
-  f.querySelector(".halt").onclick = () => post("stop", { node: n.id });
+  f.querySelector(".halt").onclick = () => post("stop", { node: realId(n) });
   const box = f.querySelector("textarea");
   box.value = n.text || "";
   box.oninput = () => { n.text = box.value; for (const o of forms(n)) if (o !== f) o.querySelector("textarea").value = n.text; suggest(box); };
@@ -120,7 +231,7 @@ function composer(n) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy(n) || n.sub) submit(n); }
   };
   f.querySelector(".opts").onclick = () => showOptions(n);
-  f.onsubmit = e => { e.preventDefault(); busy(n) && !n.sub ? post("stop", { node: n.id }) : submit(n); };
+  f.onsubmit = e => { e.preventDefault(); busy(n) && !n.sub ? post("stop", { node: realId(n) }) : submit(n); };
   return f;
 }
 // What the next message will use, and where the chat stands.
@@ -128,14 +239,14 @@ const about = n => {
   const set = settings(n), t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
   const uses = [set.agent, modelName(set.model), MODES[set.mode] || set.mode];
   return !t ? [n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
-    : [...uses, plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
+    : [...uses, n.part || plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
 const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
 function fillForms(n) {
   for (const f of forms(n)) {
     const q = s => f.querySelector(s);
     q("textarea").placeholder = !live ? "This is a sample. Run the server on your computer to chat."
-      : n.sub && busy(n) ? "Message this agent while it works" : n.sub ? "Carry on with this agent" : last(n) ? "Reply in this chat" : n.up ? "Ask something new from here" : "Ask something, or type / for commands";
+      : n.more ? "Reply here to branch off from this turn" : n.sub && busy(n) ? "Message this agent while it works" : n.sub ? "Carry on with this agent" : last(n) ? "Reply in this chat" : n.up ? "Ask something new from here" : "Ask something, or type / for commands";
     for (const c of f.elements) c.disabled = !live;
     q(".send").textContent = busy(n) && !n.sub ? "Stop" : "Send";
     f.classList.toggle("relay", !!n.sub && busy(n)); q(".halt").hidden = !n.sub || !busy(n);
@@ -202,7 +313,7 @@ function makeTurn(n, t) {
 // Redraws only the parts that changed, so open details, selections and half-typed answers survive streaming.
 function fillTurn(el, n, t) {
   const f = s => el.querySelector(s), part = (name, key, draw) => { if (el.keys[name] !== key) { if (draw(f("." + name)) !== false) el.keys[name] = key; } };
-  const crew = agentsOf(n, t), kids = n.kids.filter(k => !k.sub && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
+  const crew = agentsOf(n, t), kids = n.kids.filter(k => !starts(k) && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
 
   part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "")).join() + t.status, box => {
     box.hidden = !tools.length; if (!tools.length) return;
@@ -230,9 +341,11 @@ function fillTurn(el, n, t) {
   const reading = !!el.closest("#reader"), line = reading ? trail(focus) : [], here = line.findIndex(x => x.t === t), then = line[here + 1]?.n || focus;
   const ways = kids.filter(k => !reading || k !== then).map(k => [k, k.turns[0].prompt]);
   if (reading && next && then !== n) ways.push([n, next.prompt]);
-  const again = live && (t.status === "failed" || t.status === "stopped") && t === last(n) && !kids.length;
-  part("after", [again, t.status, reading, ...ways.map(([k, p]) => k.id + p)].join(), box => box.innerHTML = (again ? `<button class="link again">Try again</button>` : "")
+  const again = live && (t.status === "failed" || t.status === "stopped") && t === last(n) && !n.more && !kids.length;
+  const cut = !reading && n.turns.indexOf(t) > 0;
+  part("after", [again, cut, t.status, reading, ...ways.map(([k, p]) => k.id + p)].join(), box => box.innerHTML = (again ? `<button class="link again">Try again</button>` : "")
     + (live && t.status !== "running" ? `<button class="link branch">Branch from here</button>` : "")
+    + (cut ? `<button class="link cut" title="Show this turn and the ones after it as a separate card">Split card here</button>` : "")
     + ways.map(([k, p]) => `<button class="link goto" data-to="${esc(k.id)}">↳ ${esc(p.replace(/\s+/g, " ").slice(0, 80))}</button>`).join(""));
 }
 function drawTurn(n, t) {
@@ -244,9 +357,9 @@ function drawTurn(n, t) {
 /* things Claude is waiting for */
 
 function askCard(n, a) {
-  const el = document.createElement("form"); el.className = "need"; el.id = "ask-" + a.id;
+  const el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
   const reply = data => { el.querySelectorAll("button").forEach(b => b.disabled = true);
-    post("answer", { node: n.id, ask: a.id, ...data }).then(ok => { if (!ok) el.querySelectorAll("button").forEach(b => b.disabled = false); }); };
+    post("answer", { node, ask: a.id, ...data }).then(ok => { if (!ok) el.querySelectorAll("button").forEach(b => b.disabled = false); }); };
   const button = (label, data, main) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = main ? "send" : "plain"; b.onclick = () => reply(typeof data === "function" ? data() : data); return b; };
   const row = document.createElement("div"); row.className = "row";
   if (a.questions) {
@@ -285,9 +398,9 @@ function showWaiting() {
 
 function trail(n) {
   const out = [];
-  for (let stop = n?.turns.length; n; n = n.sub ? null : n.up) {
+  for (let stop = n?.turns.length; n; n = starts(n) ? null : n.up) {
     out.unshift(...n.turns.slice(0, stop).map(t => ({ n, t })));
-    stop = n.up && !n.sub ? n.up.turns.findIndex(t => t.id === n.from) + 1 : 0;
+    stop = n.up && !starts(n) ? n.up.turns.findIndex(t => t.id === n.from) + 1 : 0;
   }
   return out;
 }
@@ -297,7 +410,7 @@ function drawReader() {
   if (have.some((el, i) => el.dataset.turn !== list[i]?.t.id)) { col.replaceChildren(); have.length = 0; }
   col.querySelectorAll(":scope>:not(.turn)").forEach(e => e.remove());
   for (const { n, t } of list.slice(have.length)) col.append(makeTurn(n, t));
-  list.forEach(({ n, t }, i) => { const el = col.children[i]; el.classList.toggle("fork", i > 0 && list[i - 1].n !== n); fillTurn(el, n, t); });
+  list.forEach(({ n, t }, i) => { const el = col.children[i]; el.dataset.node = n.id; el.classList.toggle("fork", i > 0 && chatOf(list[i - 1].n, list[i - 1].t) !== chatOf(n, t)); fillTurn(el, n, t); });
   const top = list[0]?.n;
   if (top?.sub) {
     col.insertAdjacentHTML("beforeend", `<div class="origin"><b>${esc(agentName(top))}</b> started by <button class="link up" data-to="${esc(top.parent)}">${esc(top.up?.sub?.title || last(top.up)?.prompt.replace(/\s+/g, " ").slice(0, 80) || "the main chat")}</button><p>It has its own context and cannot see the chat that started it.</p></div>`);
@@ -307,7 +420,7 @@ function drawReader() {
     : `<div class="fresh hello"><h1>What are you working on?</h1></div>`);
 }
 function setFocus(n, to = "last") {
-  focus = n; picked = n; store.set("focus", n.id);
+  focus = n; picked = n; store.set("focus", n.id); store.set("focus-turn", last(n)?.id || "");
   const dock = $("dock");
   dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="info"></p>`;
   dock.append(composer(n));
@@ -473,10 +586,11 @@ function zoomBy(f) {
 
 const steps = () => nodes.filter(n => n.turns.length).length;
 function paint() {
-  const line = new Set(); for (let n = picked; n; n = n.up) line.add(n);
+  if (extraFor !== picked) { extra = []; extraFor = picked; }
+  const also = new Set(selected()), line = new Set(also); for (let n = picked; n; n = n.up) line.add(n);
   for (const n of nodes) {
     const lit = line.has(n), dim = !!picked && !lit;
-    n.el.classList.toggle("lit", lit); n.el.classList.toggle("dim", dim); n.el.classList.toggle("picked", n === picked);
+    n.el.classList.toggle("lit", lit); n.el.classList.toggle("dim", dim); n.el.classList.toggle("picked", n === picked || also.has(n));
     n.edge.setAttribute("class", (lit ? "lit" : dim ? "dim" : "") + (n.sub ? " sub" : ""));
     if (lit && n.up && n.edge !== edges.lastChild) edges.append(n.edge);   // lit lines go on top of shared stretches
     n.brief.querySelector(".ask")?.setAttribute("aria-pressed", n === picked);
@@ -489,7 +603,8 @@ function paint() {
   const total = steps();
   $("timeline").hidden = total < 2;
   $("step").max = total; $("step").value = step;
-  $("count").textContent = `Chat ${step} of ${total}`;
+  $("count").textContent = `${grouped ? "Card" : "Chat"} ${step} of ${total}`;
+  showShape();
 }
 
 function pick(n) { picked = n; paint(); }
@@ -567,9 +682,13 @@ const post = (action, data) => api(`maps/${mapId}/${action}`, data).then(() => t
 async function submit(n) {
   const prompt = (n.text || "").trim(); if (!prompt || n.sending) return;
   n.sending = true;
-  const ok = await post("prompt", { node: n.id, parent: n.parent, from: n.from, quote: n.turns.length ? null : n.quote, prompt, ...settings(n) });
+  // A card for an earlier turn of a split chat cannot carry the chat on, so replying there starts a branch.
+  const where = n.more ? { node: newId(), parent: realId(n), from: last(n).id, quote: null }
+    : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote };
+  const ok = await post("prompt", { ...where, prompt, ...settings(n) });
   n.sending = false;
-  if (ok && n.text.trim() === prompt) { n.text = ""; for (const f of forms(n)) f.querySelector("textarea").value = ""; }
+  if (!nodes.includes(n)) n = byTurn(last(n)?.id) || byId(n.id) || n;   // split cards are rebuilt while the prompt is sent
+  if (ok && (n.text || "").trim() === prompt) { n.text = ""; for (const f of forms(n)) f.querySelector("textarea").value = ""; }
 }
 
 function branch(n, turnId, quote = null) {
@@ -593,7 +712,7 @@ function discard(n) {
 }
 
 let dirty = new Map(), dirtyTimer = 0;
-const inTrail = n => { for (let a = focus; a; a = a.sub ? null : a.up) if (a === n) return true; return false; };
+const inTrail = n => { for (let a = focus; a; a = starts(a) ? null : a.up) if (a === n) return true; return false; };
 // Streamed text arrives faster than it is worth redrawing.
 function touch(n, t) {
   dirty.set(n, t);
@@ -602,7 +721,7 @@ function touch(n, t) {
     for (const [n, old] of dirty) {
       const t = n.turns.find(t => t.id === old.id); if (!nodes.includes(n) || !t) continue;   // it may have been replaced since
       const stick = n.chat && atEnd(n.chat), at = n.chat?.scrollTop, was = n.fh, low = flowEnd();
-      drawTurn(n, t); refresh(n); if (n.sub && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
+      drawTurn(n, t); refresh(n); if (starts(n) && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
       if (n.chat) n.chat.scrollTop = stick ? 1e9 : at;
       if (low && n === focus) $("flow").scrollTop = 1e9;
       resized ||= was !== n.fh;
@@ -612,18 +731,21 @@ function touch(n, t) {
   }, 100);
 }
 
+const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
   map(e) { load(e.map); showUsage(e.usage); },
   usage(e) { showUsage(e.usage); },
   title(e) { const o = $("maps").querySelector(`[value="${mapId}"]`); if (o) o.textContent = e.title; },
   node({ node }) {
+    if (grouped) return regroup(raw => { const i = raw.findIndex(c => c.id === node.id); if (i >= 0) raw.splice(i, 1); raw.push({ ...node, turns: [] }); });
     let n = byId(node.id);
     const end = step >= steps();
     if (n) { nodes = nodes.filter(x => x !== n); nodes.push(n); Object.assign(n, { turns: [], quote: null }); if (n.chat) n.chat.innerHTML = ""; if (n === focus) $("column").querySelector(".fresh")?.remove(); }
     else n = addNode({ ...node, turns: [] });
-    n.isNew = end; if (!n.opened) refresh(n);
+    n.isNew = end; n.known = true; if (!n.opened) refresh(n);
   },
   turn({ node, turn }) {
+    if (grouped) return regroup(raw => { const c = raw.find(c => c.id === node); if (!c) return false; const i = c.turns.findIndex(t => t.id === turn.id); if (i < 0) c.turns.push(turn); else c.turns[i] = turn; });
     const n = byId(node); if (!n) return;
     const i = n.turns.findIndex(t => t.id === turn.id), added = i < 0;
     if (added) n.turns.push(turn); else n.turns[i] = turn;
@@ -633,19 +755,20 @@ const onEvent = {
     if (added && n.turns.length > 1) drawTurn(n, n.turns.at(-2));
     drawTurn(n, turn); refresh(n); layout(); paint(); animate();
     if (n.chat) n.chat.scrollTop = stick ? 1e9 : y;
-    if (n.sub && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
+    if (starts(n) && n.up) drawTurn(n.up, n.up.turns.find(t => t.id === n.from));
     if (inTrail(n)) drawReader();
     if (n === focus && (added || low)) $("flow").scrollTop = 1e9;
     showWaiting();
   },
-  delta({ node, turn, text }) { const n = byId(node), t = n?.turns.find(t => t.id === turn); if (t) { t.reply += text; touch(n, t); } },
+  delta({ node, turn, text }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.reply += text; touch(n, t); } },
   tool({ node, turn, tool }) {
-    const n = byId(node), t = n?.turns.find(t => t.id === turn); if (!t) return;
+    const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (!t) return;
     const i = t.tools.findIndex(x => x.id === tool.id); i < 0 ? t.tools.push(tool) : t.tools[i] = tool; touch(n, t);
   },
-  asks({ node, turn, asks }) { const n = byId(node), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
-  mode({ node, mode }) { const n = byId(node); if (n) { settings(n).mode = mode; fillForms(n); } },
+  asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
+  mode({ node, mode }) { for (const n of nodes) if (realId(n) === node) { settings(n).mode = mode; fillForms(n); } },
   gone({ ids }) {
+    if (grouped) return regroup(raw => { const g = new Set(ids); raw.splice(0, raw.length, ...raw.filter(c => !g.has(c.id))); });
     const gone = new Set(ids), up = byId(ids[0])?.up, from = byId(ids[0])?.from;
     for (const n of [...nodes]) if (gone.has(n.id) || (!n.turns.length && gone.has(n.parent))) dropNode(n);
     if (!nodes.length) return listMaps();
@@ -662,27 +785,39 @@ function showUsage(u) {
   if (focus) fillForms(focus);
 }
 
-// Draw a map from scratch. After a reconnect, keep what the person had open and typed.
-function load(map) {
-  const same = mapId === map.id && nodes.length, open = new Set(), folded = new Set(), texts = new Map(), drafts = [];
-  if (same) for (const n of nodes) {
-    if (n.opened) open.add(n.id); if (n.folded) folded.add(n.id); if (n.text) texts.set(n.id, n.text);
-    if (!n.turns.length) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
-  }
-  const pickedId = same ? picked?.id : null, focusId = same ? focus?.id : store.get("focus"), sets = new Map(same ? nodes.map(n => [n.id, n.set]) : []), flowAt = $("flow").scrollTop;
+// Draw a map from scratch. After a reconnect or a regroup, keep what the person had open and typed. Cards are
+// matched by the latest turn they show, so this also carries over when cards are split or joined.
+// `smooth` starts cards where they were and moves them to their new places.
+function load(map, smooth = false) {
+  const same = mapId === map.id && nodes.length, drafts = [];
+  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, set: n.set, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o } })) : [];
+  if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
+  const mark = n => n && { id: n.id, turn: last(n)?.id };
+  const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
+  if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); } }
   mapId = map.id; picked = null; folder = map.folder || "";
-  for (const n of map.nodes) addNode(n);
-  for (const d of drafts) if (!byId(d.id) && (!d.parent || byId(d.parent))) addNode(d);
+  raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id));
+  for (const n of cards(map.nodes)) addNode(n, { known: true });
+  for (const d of drafts) { if (d.from) d.parent = byTurn(d.from)?.id ?? d.parent; if (!byId(d.id) && (!d.parent || byId(d.parent))) addNode(d); }
   if (!nodes.length) { addNode({ id: newId(), parent: null, from: null, turns: [] }); }
+  const find = k => k && ((k.turn && byTurn(k.turn)) || byId(k.id));
   step = steps();
-  for (const n of nodes) { n.text = texts.get(n.id) || ""; n.set = sets.get(n.id); n.folded = folded.has(n.id); if (open.has(n.id)) setOpen(n, true); else refresh(n); }
-  picked = byId(pickedId) || null;
-  layout(); paint(); animate({ camera: same ? null : home(nodes[0]), pin: null, instant: true });
+  for (const n of nodes) n.text = "";
+  for (const k of kept) {
+    const n = find(k), spot = byId(k.id) || n;
+    if (n) { n.text ||= k.text || ""; n.set ||= k.set; n.folded ||= k.folded; n.reopen ||= k.opened; }
+    if (smooth && spot && !spot.placed) { spot.placed = true; Object.assign(spot, k.at); }
+  }
+  for (const n of nodes) { const o = n.reopen; delete n.reopen; delete n.placed; if (o) setOpen(n, true); else refresh(n); }
+  picked = extraFor = find(pickedWas) || null; extra = [...new Set(extraWas.map(find))].filter(n => n && n !== picked);
+  layout(); paint(); animate({ camera: same ? null : home(nodes[0]), pin: null, instant: !smooth });
   for (const n of nodes) toLatest(n);
   untouched = !same || untouched;
   const latest = nodes.filter(n => !n.sub).reduce((a, n) => (last(n)?.at || 0) >= (last(a)?.at || 0) ? n : a);
-  setFocus(byId(focusId) || latest); if (same) $("flow").scrollTop = flowAt; else loadCatalog();
+  const sel = [picked, extra];
+  setFocus(find(focusWas) || latest); if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
+  if (same) $("flow").scrollTop = flowAt; else loadCatalog();
   if (view === "map") paint();
 }
 
@@ -827,9 +962,10 @@ function inChat(e, n) {
   const hit = s => e.target.closest(s), turn = hit(".turn")?.dataset.turn;
   if (hit(".quote")) showSource(n, turn);
   else if (hit("mark")) { const k = byId(hit("mark").dataset.q); if (k && getSelection().isCollapsed) goTo(k); }
+  else if (hit(".cut")) { picked = n; splitAt(turn); }
   else if (hit(".branch")) branch(n, turn);
   else if (hit(".goto")) goTo(byId(hit(".goto").dataset.to));
-  else if (hit(".again")) post("retry", { node: n.id });
+  else if (hit(".again")) post("retry", { node: realId(n) });
   else return false;
   return true;
 }
@@ -843,6 +979,11 @@ stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
   if (!n) { if (picked) pick(null); return; }
+  if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
+    if (!n.turns.length) return;
+    const list = selected(), had = list.includes(n), rest = list.filter(x => x !== n);
+    picked = extraFor = had ? rest[0] || null : n; extra = rest.filter(x => x !== picked); return paint();
+  }
   if (hit(".open")) return toggleOpen(n);
   if (hit(".fold")) return toggleFold(n);
   if (inChat(e, n)) return;
@@ -850,13 +991,15 @@ stage.addEventListener("click", e => {
   if (hit(".delete")) {
     if (!n.turns.length) return discard(n);
     const b = hit(".delete"), c = 1 + under(n);
-    if (b.dataset.sure) return post("delete", { node: n.id });
-    b.dataset.sure = 1; b.textContent = !n.up ? "Delete the whole map?" : c > 1 ? `Delete ${c} chats?` : "Delete this chat?";
+    if (b.dataset.sure) return post("delete", { node: chatOf(n, n.turns[0]) });
+    const root = grouped ? !where.get(n.turns[0].id).c.parent : !n.up;
+    b.dataset.sure = 1; b.textContent = root ? "Delete the whole map?" : n.seq ? "Delete the whole chat this is part of?" : grouped ? "Delete this and what follows?" : c > 1 ? `Delete ${c} chats?` : "Delete this chat?";
     return setTimeout(() => { delete b.dataset.sure; b.textContent = "Delete"; }, 4000);
   }
   if (n.opened) { if (picked !== n) pick(n); return; }
   pick(n === picked ? null : n);
 });
+stage.addEventListener("mousedown", e => { if (e.shiftKey && !e.target.closest(".chat,.compose")) e.preventDefault(); });   // no text selection
 stage.addEventListener("dblclick", e => {
   const n = byId(e.target.closest(".node")?.dataset.id);
   if (n && !n.opened && !e.target.closest(".open,.fold")) toggleOpen(n);

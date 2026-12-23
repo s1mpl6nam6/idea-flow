@@ -33,6 +33,13 @@
   <button id="zoom-in" aria-label="Zoom in">+</button>
 </div>
 
+<div id="shape" role="group" aria-label="Selected cards" hidden>
+  <span id="shape-info" role="status"></span>
+  <button id="split" title="Give every turn in the selection its own card">Split into turns</button>
+  <button id="join" title="Show the selected line of cards as a single chat">Join into one</button>
+  <button id="reset" title="Go back to one card per chat here">Reset</button>
+</div>
+
 <div id="timeline" role="group" aria-label="Replay" hidden>
   <button id="play" aria-label="Play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg></button>
   <input id="step" type="range" min="1" step="1" aria-label="Chats shown">

@@ -140,7 +140,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 #zoom #read{padding-inline:16px;white-space:nowrap;width:auto}
 
 /* the full page */
-[data-view=read] :is(#stage,#zoom,#timeline,#usage){visibility:hidden;pointer-events:none}
+[data-view=read] :is(#stage,#zoom,#shape,#timeline,#usage){visibility:hidden;pointer-events:none}
 [data-view=map] #reader{visibility:hidden}
 #flow{position:fixed;inset:0;overflow-y:auto;padding:88px 20px 240px;font-size:17px;line-height:27px;scrollbar-color:#5b4a73 transparent}
 #flow:focus-visible{outline:0}
@@ -202,8 +202,13 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 #notice{position:fixed;left:50%;top:80px;translate:-50% 0;max-width:min(560px,calc(100% - 40px));padding:12px 18px;border:2px solid var(--bad);border-radius:14px;background:#2d1220}
 #notice{z-index:9}
 #from-selection{z-index:4}
-#zoom,#timeline{position:fixed;display:flex;align-items:center;background:var(--button);border:2px solid var(--button-edge);border-radius:18px}
+#zoom,#timeline,#shape{position:fixed;display:flex;align-items:center;background:var(--button);border:2px solid var(--button-edge);border-radius:18px}
 #zoom{right:20px;top:20px}
+#shape{right:20px;top:76px;max-width:calc(100% - 40px);font-size:15px}
+#shape[hidden],#shape [hidden]{display:none}
+#shape span{padding:10px 14px;opacity:.75}
+#shape button{height:38px;padding:0 14px;border-radius:15px;white-space:nowrap}
+#shape button:hover{background:#453d4d}
 #zoom button{min-width:44px;height:42px;border-radius:15px;font-size:16px}
 #zoom button:hover,#play:hover{background:#453d4d}
 #timeline{left:50%;bottom:20px;translate:-50% 0;width:min(520px,calc(100% - 40px));padding:4px 18px 4px 4px;gap:12px}
@@ -219,3 +224,4 @@ select{font:inherit;color:inherit;background:var(--button);border:1.5px solid va
 @media (max-width:700px){#dock .more{white-space:nowrap}#dock .compose div{margin-right:86px;gap:6px}#dock .more{padding:4px 10px}#top{background:var(--canvas)}[data-view=read] #top{left:0;right:0;top:0;max-width:none;padding:14px 20px 10px}}
 [data-view=read] #top::before{content:"";position:fixed;z-index:-1;left:0;right:14px;top:0;height:84px;background:linear-gradient(var(--canvas) 70px,transparent)}
 #options h3+.link{align-self:end}
+#shape span:empty{display:none}

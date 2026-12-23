@@ -12,6 +12,14 @@ Open http://localhost:4141. The folder is what Claude can look at. Leave it out 
 
 It opens on one conversation, read from top to bottom. Where the talk split, links under the reply take you down the other branches. "Map" shows everything as cards.
 
+On the map, a card is one chat until you change it. Click a card, or shift-click several, then:
+
+- "Split into turns" gives each turn in the selected cards its own card. "Split card here", under a turn in an open card, splits at that one place.
+- "Join into one" shows a line of cards as a single chat, including a chat and a branch that follows from it. If the first chat also went on another way, that part gets its own card.
+- "Reset" goes back to one card per chat for the chats you selected.
+
+This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
+
 `--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code, set `CLAUDE_BIN` to its full path.
 
 ## Everything from Claude Code
