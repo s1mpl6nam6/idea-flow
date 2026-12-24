@@ -235,7 +235,8 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 
 ## Files
 
-- `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
+- `server.js`: saves maps to `data/`, works out what each prompt needs, only answers pages opened from this computer
+- `engines/claude.js`: runs prompts through Claude Code
 - `files.js`: keeps attached files and what Claude shows, and turns attachments into what Claude is given
 - `worktrees.js`: finds, makes and tells apart git worktrees
 - `combine.js`: collects or summarizes the chats that are combined into one
