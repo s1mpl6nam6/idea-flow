@@ -1,0 +1,27 @@
+[package]
+name = "bluetree-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Serves the Bluetree page and runs chats through Claude Code and Codex"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+indexmap = { version = "2", features = ["serde"] }
+parking_lot = "0.12"
+portable-pty = "0.9"
+regex = "1"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha1 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "net", "signal", "fs"] }
+unicode-normalization = "0.1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

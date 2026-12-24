@@ -15,10 +15,26 @@ const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG)
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const newId = () => "n" + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
-const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+// How this page looks and what was chosen last. The server keeps it in a file and hands it over as saved.js, because a
+// browser ties what it remembers to one address. The browser's own copy is for when there is no such server.
+const store = (() => {
+  const kept = window.saved || {}, own = k => { try { return localStorage.getItem(k); } catch { return null; } };
+  const MINE = /^(cards:|archived:|(settings|focus|focus-turn|score|map|colors|guide|guide-model)$)/;
+  let news = {}, timer = null;
+  const send = () => {
+    clearTimeout(timer); timer = null; const values = news; news = {}; if (!Object.keys(values).length) return;
+    fetch("/api/saved", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }), keepalive: JSON.stringify(values).length < 60000 }).catch(() => { news = { ...values, ...news }; });
+  };
+  const keep = (k, v) => { kept[k] = v; if (window.saved) { news[k] = v; timer ||= setTimeout(send, 300); } };
+  if (window.saved) {
+    try { for (const k of Object.keys(localStorage)) if (MINE.test(k) && !(k in kept)) keep(k, own(k)); } catch {}   // from before the server kept them
+    addEventListener("pagehide", send);
+  }
+  return { get: k => kept[k] ?? own(k), set: (k, v) => { v = String(v); try { localStorage.setItem(k, v); } catch {} keep(k, v); } };
+})();
 
 // A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
-let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, modes = ["default"], usageText = "";
+let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, codex = null, modes = ["default"], usageText = "";   // catalog and codex = what Claude Code and Codex offer in this folder
 let view = "read", focus = null;                           // focus = the chat being read from top to bottom
 // Normally a card is one chat. The person can split a card or join a line of them. `links` holds only those choices:
 // turn id -> false (starts a card of its own) or true (a branch that carries on in the card it came from).
@@ -58,7 +74,14 @@ const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan f
 const OLD_COLORS = { yellow: "#f2cf5b", orange: "#ff9f5a", green: "#6fd39a", blue: "#6db8ff", pink: "#ff8fc7" };   // maps used to save names
 const toHex = c => OLD_COLORS[c] || c;
 const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
-const modelName = m => catalog?.models.find(x => x.value === m)?.displayName || NAMES[m] || m;
+// A model from elsewhere than the Claude plan has who runs it in front: claude-api:opus, codex:gpt-6-sol, openai:gpt-6-sol.
+const parts = m => { const x = /^(claude-api|codex|openai):(.*)$/.exec(m || ""); return x ? { via: x[1], id: x[2] } : { via: "claude", id: m || "" }; };
+const isGPT = m => ["codex", "openai"].includes(parts(m).via);
+const familyOf = m => isGPT(m) ? parts(m).via : "claude";     // chats of one family can carry on each other's full history
+const bareName = m => { const { id } = parts(m); return isGPT(m) ? codex?.models.find(x => x.id === id)?.name || id.replace(/^gpt/, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase()) : catalog?.models.find(x => x.value === id)?.displayName || NAMES[id] || id; };
+const modelName = m => bareName(m) + (/^(claude-api|openai)$/.test(parts(m).via) ? ", API key" : "");
+const whoIs = t => isGPT(t?.model) ? bareName(t.model) : "Claude";
+const effortsOf = m => (isGPT(m) ? codex?.models.find(x => x.id === parts(m).id)?.efforts : catalog?.models.find(x => x.value === parts(m).id)?.supportedEffortLevels) || ["low", "medium", "high", "xhigh", "max"];
 function settings(n) {
   if (n.set) return n.set;
   let kept = {}; try { kept = JSON.parse(store.get("settings")) || {}; } catch {}
@@ -66,7 +89,8 @@ function settings(n) {
   return n.set = { model: from.model || "default", mode: from.mode || "default", agent: from.agent || "", effort: from.effort || "", toolset: from.toolset || "full" };
 }
 function change(n, key, value) {
-  settings(n)[key] = value;
+  const set = settings(n); set[key] = value;
+  if (key === "model") { if (isGPT(value)) set.agent = ""; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
   if (key !== "agent") store.set("settings", JSON.stringify({ ...settings(n), agent: "" }));
   fillForms(n);
 }
@@ -112,7 +136,7 @@ function fillBrief(n) {
   n.el.classList.toggle("failed", t?.status === "failed");
   if (!t) return;
   const wants = asking(n)?.[0];
-  const parts = wants ? [esc(wants.questions ? "Claude has a question for you" : wants.plan != null ? "Claude has a plan for you to check" : `Claude needs your OK: ${wants.name} ${wants.about}`)] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
+  const parts = wants ? [esc(whoIs(t) + (wants.questions ? " has a question for you" : wants.plan != null ? " has a plan for you to check" : ` needs your OK: ${toolName(wants.name)} ${wants.about}`))] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
   const top = box.offsetTop, clear = Math.max(0, CLOSED_H - CELL_H - 8 - top);
   const notch = `<i class="notch" style="height:${CLOSED_H - top}px;shape-outside:inset(${clear}px 0 0 0)"></i>`;
   const more = t.status === "running" && !wants;
@@ -211,8 +235,10 @@ function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
   $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
-  $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
-  const ends = live ? endsOf(list, at) : []; $("combine").hidden = ends.length < 2; $("combine").disabled = ends.some(busy);
+  const ends = live ? endsOf(list, at) : [], working = ends.filter(busy).length;
+  const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
+  $("shape-info").textContent = list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  $("combine").hidden = !live || list.length < 2; $("combine").disabled = !!why;
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
 
@@ -241,10 +267,10 @@ function combineBox(n) {
   const a = n.adds;
   const sum = a?.chats?.reduce((s, c) => s + c.tokens, 0) || 0, size = n.sums ? Math.min(sum, a?.chats?.length * 800) : sum, full = a?.window && a.tokens + size > a.window * 0.8;
   return `<div class="combine" data-node="${esc(n.id)}"><label>Carries on from <select>${options([n.from, ...n.with].map(id => [id, cardName(id)]), n.from)}</select></label>
-    <p>Claude keeps everything in that chat, also the files it read. From the others it gets ${n.sums ? "a summary" : "the prompts and replies"}:</p>
+    <p>That chat's model keeps everything in it, also the files it read. From the others it gets ${n.sums ? "a summary" : "the prompts and replies"}:</p>
     ${a?.error ? `<p class="bad">${esc(a.error)}</p>` : a ? `<ul>${a.chats.map(c => `<li><span>${esc(cardName(c.from, c.title))}</span> <small>${plural(c.turns, "turn")}, about ${short(c.tokens)} tokens</small></li>`).join("")}</ul>${a.chats.length ? "" : "<p>Nothing. That chat already knows all of this.</p>"}` : "<p>Looking…</p>"}
     <label><input type="checkbox"${n.sums ? " checked" : ""}> Summarize them first <small>(shorter, one extra call to Claude for each)</small></label>
-    ${sum ? `<p>Adds ${n.sums ? "at most" : "about"} ${short(size)} tokens${a.tokens ? ` to the ${short(a.tokens)} already there` : ""}.${full ? " <b>That is close to the most Claude can take.</b>" : ""}</p>` : ""}</div>`;
+    ${sum ? `<p>Adds ${n.sums ? "at most" : "about"} ${short(size)} tokens${a.tokens ? ` to the ${short(a.tokens)} already there` : ""}.${full ? " <b>That is close to the most it can take.</b>" : ""}</p>` : ""}</div>`;
 }
 function showCombine(n) {
   for (const el of document.querySelectorAll(`.combine[data-node="${n.id}"]`)) el.outerHTML = combineBox(n);
@@ -288,7 +314,7 @@ const options = (list, value) => (list.some(([v]) => v === value) ? list : [...l
 function composer(n) {
   const f = document.createElement("form");
   f.className = "compose"; f.dataset.node = n.id;
-  f.innerHTML = `<ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
+  f.innerHTML = `<p class="handoff" role="status" hidden></p><ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
     <div><button type="button" class="more attach" aria-label="Attach files or images" title="Attach files or images"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.2 7.9 12.8a3.4 3.4 0 0 1-4.8-4.8l5.9-5.9a2.3 2.3 0 0 1 3.2 3.2l-5.8 5.8a1.1 1.1 0 0 1-1.6-1.6l5.2-5.2"/></svg></button><input type="file" multiple hidden><button type="button" class="more opts">Options</button><button type="button" class="more place" hidden><span>Works in</span> <b></b><i hidden></i></button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
   f.querySelector(".halt").onclick = () => post("stop", { node: realId(n) });
   const box = f.querySelector("textarea");
@@ -306,8 +332,7 @@ function composer(n) {
   pickFiles.onchange = () => { attach(n, pickFiles.files); pickFiles.value = ""; };
   box.onpaste = e => {
     const list = [...e.clipboardData.files];
-    // Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
-    if (!list.length || (list.length === 1 && list[0].name === "image.png" && e.clipboardData.getData("text/plain").trim())) return;
+    if (!list.length || onlyLooks(e, list)) return;
     e.preventDefault(); attach(n, list);
   };
   f.querySelector(".chips").onclick = e => { const b = e.target.closest("button"); if (b) { n.files = n.files.filter(x => x.key !== b.dataset.key); showChips(n); } };
@@ -323,6 +348,17 @@ const about = n => {
     : [...uses, n.part || plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
 const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
+function modelGroups() {
+  const gpt = (via, list) => list.map(x => [`${via}:${x.id}`, x.name]), all = codex?.models || [];
+  return [["Claude, your plan", modelList()], [codex?.plan === false ? "Codex, as you signed in there" : "Codex, your ChatGPT plan", codex?.signedIn ? gpt("codex", all) : []],
+    ["Claude, API key", codex?.keys.anthropic ? modelList().map(([v, t]) => ["claude-api:" + v, t]) : []], ["OpenAI, API key", codex?.keys.openai ? gpt("openai", all.filter(x => codex.billed.includes(x.id))) : []]].filter(g => g[1].length);
+}
+// Said before sending when the next prompt goes to another family of models, which cannot carry on the full history.
+function handoff(n) {
+  const from = before(n), to = settings(n).model; if (!from || (n.sub && busy(n)) || familyOf(from.model) === familyOf(to)) return "";
+  const past = [...(n.up && !starts(n) ? trail(n.up).slice(0, trail(n.up).findIndex(x => x.t.id === n.from) + 1) : []).map(x => x.t), ...n.turns], back = past.some(t => familyOf(t.model) === familyOf(to) && t.status === "done");
+  return `${modelName(to)} ${back ? "keeps what it knew here and gets the prompts and replies since then as text" : "gets the prompts and replies so far as text"}, without ${whoIs(from)}'s steps and the files it read.`;
+}
 function fillForms(n) {
   for (const f of forms(n)) {
     const q = s => f.querySelector(s);
@@ -331,10 +367,12 @@ function fillForms(n) {
     for (const c of f.elements) c.disabled = !live;
     q(".send").textContent = busy(n) && !n.sub ? "Stop" : "Send";
     f.classList.toggle("relay", !!n.sub && busy(n)); q(".halt").hidden = !n.sub || !busy(n);
+    const said = handoff(n); q(".handoff").textContent = said; q(".handoff").hidden = !said;
     showPlace(f, n);
   }
   if (n.panel) n.panel.querySelector(".bar span").textContent = about(n);
-  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder, usageText].filter(Boolean).join(" · ");
+  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder].filter(Boolean).join(" · ");
+  if ($("plans")) $("plans").textContent = usageText;
 }
 
 /* where a prompt works */
@@ -399,17 +437,22 @@ $("places").onclose = () => { placing = null; };
 // n.files = what is attached to the prompt being written: { key, name, size, done } and, once saved, what the server says about it
 const bytes = b => b < 1000 ? `${b} B` : b < 1e6 ? `${Math.round(b / 1000)} kB` : `${(b / 1e6).toFixed(1)} MB`;
 const isImage = f => !!f.view || !!f.type?.startsWith("image/") || /\.svg$/i.test(f.name);
-const fileUrl = (f, view) => `/api/maps/${mapId}/files/${f.id}${view ? "?view" : ""}`;
+const fileUrl = (f, view) => `/api/maps/${f.shared ? "shared" : mapId}/files/${f.id}${view ? "?view" : ""}`;
 const picture = f => `<img src="${esc(fileUrl(f, true))}" alt="${esc(f.name)}" draggable="false">`;
 function fillChips(form, n) {
-  const box = form.querySelector(".chips"), list = n.files || []; box.hidden = !list.length;
-  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}<b>${esc(f.name)}</b><span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${f.key}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
+  drawChips(form.querySelector(".chips"), n.files || []);
+}
+function drawChips(box, list) {
+  box.hidden = !list.length;
+  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}${f.id && f.shared ? `<a href="${esc(fileUrl(f))}" target="_blank" rel="noreferrer" title="${esc(f.name)}">${esc(f.name)}</a>` : `<b>${esc(f.name)}</b>`}<span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${esc(f.key || f.id)}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
 }
 function showChips(n) {
   for (const f of forms(n)) fillChips(f, n);
   if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
 }
 const fileLinks = list => list.map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+// Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
+const onlyLooks = (e, list) => list.length === 1 && list[0].name === "image.png" && !!e.clipboardData.getData("text/plain").trim();
 const looked = s => s.name === "Read" && !!s.pics?.length;
 async function upload(url, data) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data }), out = await res.json();
@@ -425,23 +468,26 @@ async function smaller(file) {
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
 }
+async function storeFile(file, map) {
+  if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
+  const base = `/api/maps/${map}/files`, saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file), view = await smaller(file);
+  return view ? upload(`${base}/${saved.id}`, view) : saved;
+}
+const whyNot = (file, e) => `Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`;
 function attach(n, list) {
   if (!live || !list.length) return;
   n.files ||= [];
   const room = 20 - n.files.length; if (list.length > room) notice("You can attach up to 20 files at once.");
-  const base = `/api/maps/${mapId}/files`;
+  const map = mapId;
   for (const file of [...list].slice(0, room)) {
     const f = { key: newId(), name: file.name, size: file.size }; n.files.push(f);
     // The card may be rebuilt while this runs, so look up who has the file now.
     const holders = () => nodes.filter(x => x.files?.includes(f));
     f.done = (async () => {
       try {
-        if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
-        let saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file);
-        const view = await smaller(file); if (view) saved = await upload(`${base}/${saved.id}`, view);
-        Object.assign(f, saved); holders().forEach(showChips); return true;
+        Object.assign(f, await storeFile(file, map)); holders().forEach(showChips); return true;
       } catch (e) {
-        notice(`Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`);
+        notice(whyNot(file, e));
         for (const x of holders()) { x.files = x.files.filter(y => y !== f); showChips(x); }
         return false;
       }
@@ -456,12 +502,14 @@ let dropMark = null;
 function markDrop(el) { if (el === dropMark) return; dropMark?.classList.remove("dropping"); dropMark = el; el?.classList.add("dropping"); }
 addEventListener("dragover", e => {
   if (!hasFiles(e)) return; e.preventDefault();
+  if ($("context").open) { e.dataTransfer.dropEffect = "copy"; return markDrop($("context")); }
   const n = document.querySelector("dialog[open]") ? null : dropOn(e); e.dataTransfer.dropEffect = n ? "copy" : "none";
   markDrop(n ? (view === "read" ? $("dock") : n.el) : null);
 });
 addEventListener("dragleave", e => { if (!e.relatedTarget) markDrop(null); });
 addEventListener("drop", e => {
   if (!hasFiles(e)) return; e.preventDefault(); markDrop(null);
+  if ($("context").open) return attachContext(e.dataTransfer.files);
   const n = document.querySelector("dialog[open]") ? null : dropOn(e); if (!n) return;
   const list = [...e.dataTransfer.files]; if (view === "map" && !n.opened) toggleOpen(n);
   attach(n, list);
@@ -472,7 +520,8 @@ addEventListener("drop", e => {
 let hits = [], hit0 = 0, slashBox = null;
 function suggest(box) {
   const m = /^\/([\w:.-]*)$/.exec(box.value), list = $("slash");
-  hits = m && catalog ? catalog.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
+  const n = byId(box.closest(".compose")?.dataset.node), from = n && isGPT(settings(n).model) ? codex : catalog;
+  hits = m && from?.commands ? from.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
     .sort((a, b) => b.name.startsWith(m[1]) - a.name.startsWith(m[1])).slice(0, 8) : [];
   hit0 = 0; slashBox = box; list.hidden = !hits.length; if (hits.length) drawHits();
 }
@@ -521,8 +570,8 @@ function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
-  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
-    <div class="who">${n.sub ? esc(agentName(n)) : "Claude"}</div><details class="steps" hidden><summary></summary><div></div></details>
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
+    <div class="who">${n.sub ? esc(agentName(n)) : esc(whoIs(t))}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
@@ -538,16 +587,16 @@ function fillTurn(el, n, t) {
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
   part("told", t.told ? JSON.stringify(t.told) : "-", box => {
-    box.hidden = !t.told; if (!t.told) return; const { every, box: inside, title } = t.told;
-    box.querySelector("summary").textContent = every || inside ? "Sent with your shared context" : "Told that the shared context is gone";
-    box.querySelector("div").innerHTML = [["Every chat", every], [title ? `Box “${title}”` : "Its box", inside]].filter(x => x[1]).map(([who, s]) => `<b>${esc(who)}</b><pre>${esc(s)}</pre>`).join("");
+    box.hidden = !t.told; if (!t.told) return; const { every, everyFiles = [], box: inside, boxFiles = [], title } = t.told;
+    box.querySelector("summary").textContent = every || inside || everyFiles.length || boxFiles.length ? "Sent with your shared context" : "Told that the shared context is gone";
+    box.querySelector("div").innerHTML = [["Every chat", every, everyFiles], [title ? `Box “${title}”` : "Its box", inside, boxFiles]].filter(x => x[1] || x[2].length).map(([who, s, files]) => `<b>${esc(who)}</b>${s ? `<pre>${esc(s)}</pre>` : ""}<div class="files">${fileLinks(files)}</div>`).join("");
   });
   part("joined", (t.with || []).map(w => w.from + !!w.done + !!byTurn(w.from)).join() || "-", box => {
     box.hidden = !t.with?.length; if (box.hidden) return;
     box.querySelector("summary").textContent = `Combined with ${plural(t.with.length, "other chat")}`;
     box.querySelector("div").innerHTML = t.with.map(w => { const c = byTurn(w.from); return `<b>${esc(cardName(w.from, w.title))}</b>${w.done ? " (summary)" : ""}${c ? ` <button class="link goto" data-to="${esc(c.id)}">Go to it</button>` : ""}<pre>${esc(w.text)}</pre>`; }).join("");
   });
-  part("files", (t.files || []).map(x => x.id).join() || "-", box => {
+  part("sent-files", (t.files || []).map(x => x.id).join() || "-", box => {
     box.innerHTML = fileLinks(t.files || []);
   });
   part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "") + (s.pics?.length || "")).join() + t.status, box => {
@@ -599,7 +648,7 @@ function drawTurn(n, t) {
 /* things Claude is waiting for */
 
 function askCard(n, a) {
-  const el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
+  const who = esc(whoIs(last(n))), el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
   const reply = data => { el.querySelectorAll("button").forEach(b => b.disabled = true);
     post("answer", { node, ask: a.id, ...data }).then(ok => { if (!ok) el.querySelectorAll("button").forEach(b => b.disabled = false); }); };
   const button = (label, data, main) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = main ? "send" : "plain"; b.onclick = () => reply(typeof data === "function" ? data() : data); return b; };
@@ -617,15 +666,15 @@ function askCard(n, a) {
     el.append(row); return el;
   }
   if (a.plan != null) {
-    el.innerHTML = `<b>Claude's plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
+    el.innerHTML = `<b>${who}'s plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
     row.append(button("Go ahead", { allow: true }, true), button("Go ahead, accept edits", { allow: true, edits: true }));
   } else {
-    el.innerHTML = `<b>Claude wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
+    el.innerHTML = `<b>${who} wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
     row.append(button("Allow", { allow: true }, true));
     a.offers.forEach((o, i) => { const b = button(o.mode ? "Allow all edits" : `Always allow ${o.rules.join(", ")}`, { allow: true, offer: i });
-      if (o.where) b.title = o.where === "session" ? "For this reply" : "Saved in this folder's Claude Code settings"; row.append(b); });
+      if (o.where) b.title = o.where === "session" ? "For this reply" : o.where === "codex" ? "Saved in your Codex rules" : "Saved in this folder's Claude Code settings"; row.append(b); });
   }
-  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : "What should Claude do instead? (optional)"; no.setAttribute("aria-label", no.placeholder); no.className = "other";
+  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : `What should ${whoIs(last(n))} do instead? (optional)`; no.setAttribute("aria-label", no.placeholder); no.className = "other";
   row.append(button(a.plan != null ? "Keep planning" : "Don't allow", () => ({ allow: false, message: no.value })));
   el.onsubmit = e => { e.preventDefault(); if (no.value.trim()) reply({ allow: false, message: no.value }); };
   el.append(no, row); return el;
@@ -665,7 +714,7 @@ function drawReader() {
 function setFocus(n, to = "last") {
   focus = n; picked = n; store.set("focus", n.id); store.set("focus-turn", last(n)?.id || "");
   const dock = $("dock");
-  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="info"></p>`;
+  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="plans"></p><p id="info"></p>`;
   dock.append(composer(n));
   $("to-map").onclick = () => setView("map");
   drawReader(); fillForms(n); frameDock(); showWaiting(); paint();
@@ -830,7 +879,7 @@ function draw() {
     const s = b.el.style; s.visibility = b.o < 0.01 ? "hidden" : ""; if (b.o < 0.01) continue;
     s.transform = `translate(${b.x}px,${b.y}px)`; s.width = b.w + "px"; s.height = b.h + "px"; s.opacity = b.o;
   }
-  drawAreas();
+  drawAreas(); Notes.draw();
 }
 // The line from a card to the one that follows from it. Cards in a minimized box lie where the box is, so theirs lead
 // from and to the box.
@@ -974,7 +1023,7 @@ function frameOn(list, max = 1) {
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
   return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
-const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o)];
+const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o), ...Notes.targets()];
 // Whole tree if it stays readable, otherwise the given card at a comfortable size.
 function home(n) {
   const all = frameOn(visible());
@@ -1053,13 +1102,13 @@ function showScore() {
   const price = s => s.cost == null ? "–" : (s.unpriced || s.unknown ? "over " : "") + (s.cost < 0.01 ? (s.unpriced || s.unknown ? "$0" : "under $0.01") : "$" + s.cost.toFixed(2));
   const row = (name, tip, value, sub) => `<tr${sub ? ' class="sub"' : ""} title="${esc(tip)}"><th scope="row">${name}</th><td>${value(one)}</td>${all ? `<td>${value(all)}</td>` : ""}</tr>`;
   const missing = (all || one).unknown;
-  $("score-body").innerHTML = (end ? `<div class="context" title="How much Claude had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
+  $("score-body").innerHTML = (end ? `<div class="context" title="How much the model had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
     + `<table>${all ? `<thead><tr><td></td><th scope="col">Selected</th><th scope="col" title="The selected cards and every branch and agent that follows from them">With ${more.length - list.length} under</th></tr></thead>` : ""}<tbody>`
-    + row("Tokens in", "Everything sent to Claude. Each call sends the whole context again, so this grows much faster than the context.", s => short(total(s)))
+    + row("Tokens in", "Everything sent to the model. Each call sends the whole context again, so this grows much faster than the context.", s => short(total(s)))
     + row("New", "Read for the first time", s => short(s.fresh + s.write), true) + row("From cache", "Sent before and remembered, which counts for about a tenth", s => short(s.read), true)
-    + row("Tokens out", "Everything Claude wrote: replies, tool calls and thinking", s => short(s.out)) + row("Thinking", "The part of it that was thinking", s => short(s.think), true)
-    + row("Calls", "How often Claude was called. Every round of tool use is another call.", s => s.calls.toLocaleString("en-US"))
-    + row("At API prices", "What this would cost with an API key. Your plan covers it. Agents are counted with the chat that started them.", price)
+    + row("Tokens out", "Everything the model wrote: replies, tool calls and thinking", s => short(s.out)) + row("Thinking", "The part of it that was thinking", s => short(s.think), true)
+    + row("Calls", "How often the model was called. Every round of tool use is another call.", s => s.calls.toLocaleString("en-US"))
+    + row("At API prices", "What this costs with an API key. With a plan it is covered. Agents are counted with the chat that started them.", price)
     + `</tbody></table>${missing ? `<p class="gap">${plural(missing, "turn")} without a record, not counted</p>` : ""}`;
 }
 $("score-top").onclick = () => { store.set("score", scoreOpen() ? "closed" : "open"); showScore(); };
@@ -1131,19 +1180,66 @@ function showSource(n, turnId) {
 
 // Takes the person to a turn, or a box, that the guide found. It may be on another map, which has to load first.
 let going = null;
+function goToNote(id) {
+  const x = Notes.find(id), a = x && Notes.anchor(x); if (!x) return;
+  if (view === "read") setView("map");
+  if (a?.turns) {                                            // what hides the chat it lies next to hides the note too
+    const away = []; for (let n = a; n; n = n.up) if (archived(n)) away.push(n);
+    if (away.length) putAway(away, false);
+    unhide(a); if (boxFor(a)?.small) minimize(boxFor(a), false);
+  }
+  layout(); paint(); untouched = false; animate({ camera: frameOn([Notes.target(x)]), pin: null }); Notes.call(x);
+}
 function arrive() {
   const to = going; if (!to || to.map !== mapId) return; going = null;
   if (Guide.covers()) Guide.open(false);
   const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
   if (to.box) { const b = boxes.find(b => b.id === to.box); if (b) goToBox(b); return back(); }
+  if (to.note) { goToNote(to.note); return back(); }
   const n = to.turn && byTurn(to.turn); if (!n) return back();
-  goTo(n); n.fresh = false; back();
+  goTo(n); n.fresh = false; back(); if (to.plain && to.turn === last(n).id) return;
   const el = (view === "read" ? $("column") : n.chat)?.querySelector(`[data-turn="${to.turn}"]`); if (!el) return;
   for (const box of to.quote ? [el.querySelector(".reply"), el.querySelector(".you")] : []) if (!el.querySelector("mark[data-found]")) Text.mark(box, to.quote.replace(/\*\*|`/g, ""), { found: "" });
   const marks = [...el.querySelectorAll("mark[data-found]")];
   (marks[0] || el).scrollIntoView({ block: marks.length ? "center" : "start" }); stage.scrollTo(0, 0); el.classList.toggle("found", !marks.length);
   setTimeout(() => { el.classList.remove("found"); for (const m of marks) { const up = m.parentNode; m.replaceWith(...m.childNodes); up?.normalize(); } }, 6000);
 }
+
+/* ---------- chats at work and not looked at yet, on every map ---------- */
+
+let chatsNow = [];
+const GROUPS = [["needs", "Waiting for you", ["needs"]], ["working", "Running", ["working"]], ["done", "Finished, not viewed", ["done", "failed"]]];
+const inGroup = states => chatsNow.filter(c => states.includes(c.state));
+function showChats(list) {
+  chatsNow = list; $("status").hidden = false;
+  const [needs, working, ended] = GROUPS.map(g => inGroup(g[2]).length);
+  const html = (needs ? `<span data-state="needs"><i></i>${needs} waiting</span>` : "") + `<span data-state="${working ? "working" : ""}"><i></i>${working} running</span><span data-state="${ended ? "done" : ""}"><i></i>${ended} unviewed</span>`;
+  if ($("status-top").dataset.now !== html) { $("status-top").innerHTML = html; $("status-top").dataset.now = html; }
+  document.body.style.setProperty("--status", $("status-top").offsetWidth + "px");
+  if (!$("status-list").hidden) listChats();
+}
+function listChats() {
+  const box = $("status-list"), at = box.contains(document.activeElement) ? document.activeElement.dataset.turn || "" : null, y = box.scrollTop;
+  box.innerHTML = GROUPS.map(([kind, label, states]) => {
+    const list = inGroup(states); if (!list.length) return "";
+    return `<section><div><h2>${label}</h2>${kind === "done" ? `<button class="link" data-all>Mark all as viewed</button>` : ""}</div>` + list.map(c => {
+      const more = [c.state === "failed" && "Failed", c.map !== mapId && c.on, c.latest].filter(Boolean).join(" · ");
+      return `<button class="to" data-turn="${esc(c.turn)}" data-state="${c.state}"><i></i><b>${esc(c.title)}</b>${more ? `<span>${esc(more)}</span>` : ""}</button>`;
+    }).join("") + "</section>";
+  }).join("") || "<p>No chat is running, and you have seen every reply.</p>";
+  box.scrollTop = y;
+  if (at !== null) ([...box.querySelectorAll(".to")].find(b => b.dataset.turn === at) || box.querySelector(".to") || $("status-top")).focus({ preventScroll: true });
+}
+function openStatus(on) { $("status-list").hidden = !on; $("status-top").setAttribute("aria-expanded", on); if (on) { hideSelection(); listChats(); } }
+const viewed = list => { for (const map of new Set(list.map(c => c.map))) api(`maps/${map}/seen`, { turns: list.filter(c => c.map === map).map(c => c.turn) }).catch(e => notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message)); };
+$("status-top").onclick = () => openStatus($("status-list").hidden);
+$("status-list").onclick = e => {
+  if (e.target.closest("[data-all]")) return viewed(inGroup(["done", "failed"]));
+  const c = chatsNow.find(c => c.turn === e.target.closest(".to")?.dataset.turn); if (!c) return;
+  openStatus(false); if (c.state === "done" || c.state === "failed") viewed([c]);
+  onEvent.guideGo({ map: c.map, turn: c.turn, plain: true });
+};
+addEventListener("pointerdown", e => { if (!$("status-list").hidden && !$("status").contains(e.target)) openStatus(false); }, true);
 
 /* ---------- talking to the server ---------- */
 
@@ -1233,9 +1329,10 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = e.context || ""; showContext(); arrive(); },
-  context({ text }) { everyChat = text; showContext(); },
-  ...Guide.on,
+  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [], notes: e.map.notes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
+  chats(e) { showChats(e.chats); },
+  context({ text, files }) { everyChat = { text, files }; showContext(); },
+  ...Guide.on, ...Notes.on,
   guideGo(e) {
     going = e; if (e.map === mapId) return arrive();
     if ([...$("maps").options].some(o => o.value === e.map)) openMap(e.map); else listMaps(e.map).catch(() => {});      // made in another window
@@ -1307,9 +1404,9 @@ const onEvent = {
   },
 };
 function showUsage(u) {
-  if (!u || u.hours == null) return;
-  $("usage").hidden = false;
-  $("usage").textContent = usageText = `Plan used: ${Math.round(u.hours * 100)}% of 5 hours, ${Math.round((u.week || 0) * 100)}% of week`;
+  const line = (name, x) => { const list = x ? [["5 hours", x.hours], ["week", x.week]].filter(([, v]) => v != null).map(([of, v]) => `${Math.round(v * 100)}% of ${of}`) : []; return list.length ? `${name} ${list.join(", ")}` : ""; };
+  const list = [line("Claude plan", u?.claude), line("ChatGPT plan", u?.codex)].filter(Boolean); if (!list.length) return; usageText = list.join(" ·\n");   // the line break only counts in a narrow window
+  $("usage").hidden = false; $("usage").innerHTML = list.map(s => `<span>${esc(s)}</span>`).join("");
   if (focus) fillForms(focus);
 }
 
@@ -1326,7 +1423,7 @@ function load(map, smooth = false) {
   if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); }
     try { archive = new Set(JSON.parse(store.get("archived:" + map.id)) || []); } catch { archive = new Set(); } }
   if (map.boxes || !same) fillBoxes(map.boxes || []);
-  mapId = map.id; picked = null; folder = map.folder || "";
+  mapId = map.id; if (live && map.notes) Notes.fill(map.notes); picked = null; folder = map.folder || "";
   raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id)) || raw.some(c => c.turns.some((t, i) => i && apart(t.id)));
   for (const n of cards(map.nodes)) addNode(n, { known: true });
   for (const d of drafts) { if (d.from) d.parent = byTurn(d.from)?.id ?? d.parent; if (!byId(d.id) && (!d.parent || byId(d.parent))) addNode(d); }
@@ -1346,7 +1443,8 @@ function load(map, smooth = false) {
   untouched = !same || untouched;
   const latest = nodes.filter(n => !n.sub).reduce((a, n) => (last(n)?.at || 0) >= (last(a)?.at || 0) ? n : a);
   const sel = [picked, extra];
-  setFocus(find(focusWas) || latest); if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
+  setFocus((going?.map === map.id && going.turn && byTurn(going.turn)) || find(focusWas) || latest);   // on the way to a chat, no other counts as seen
+  if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
   if (same) $("flow").scrollTop = flowAt; else loadCatalog();
   if (view === "map") paint();
 }
@@ -1354,42 +1452,68 @@ function load(map, smooth = false) {
 let stream = null;
 const PAGE_ID = newId();                                    // so the guide moves the window that asked, and no other
 function openMap(id) {
-  stream?.close(); store.set("map", id); catalog = null;
+  stream?.close(); store.set("map", id); catalog = codex = null;
   $("maps").value = id;
   stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
   stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
 }
-/* agents, commands, models and MCP servers that Claude Code has in this folder */
+/* agents, commands, models and MCP servers that Claude Code and Codex have in this folder */
 
 async function loadCatalog(fresh) {
   if (!live) return; const id = mapId;
-  try { const c = await api(`maps/${id}/catalog${fresh ? "?fresh" : ""}`); if (id !== mapId) return; catalog = c; }
-  catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); return; }
-  for (const n of nodes) fillForms(n);
-  if ($("options").open) fillOptions();
+  const show = () => { for (const n of nodes) fillForms(n); if ($("options").open) fillOptions(); };
+  const load = async (query, take) => {
+    try { const c = await api(`maps/${id}/catalog?${query}${fresh ? "&fresh" : ""}`); if (id === mapId) { take(c); show(); } }
+    catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); }
+  };
+  await Promise.all([load("", c => catalog = c), load("engine=codex", c => { if (c.models && c.keys) codex = c; })]);
 }
 let optionsFor = null;
 const STATUS = { connected: "Connected", failed: "Could not connect", "needs-auth": "Needs you to sign in: run claude, then /mcp", pending: "Still connecting", disabled: "Turned off" };
 function fillOptions() {
-  const set = settings(optionsFor), efforts = catalog?.models.find(m => m.value === set.model)?.supportedEffortLevels || ["low", "medium", "high", "xhigh", "max"];
-  $("o-model").innerHTML = options(modelList(), set.model); $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
-  $("o-agent").innerHTML = options([["", "Claude"], ...(catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
+  const set = settings(optionsFor), efforts = effortsOf(set.model), gpt = isGPT(set.model), from = gpt ? codex : catalog, groups = modelGroups();
+  const known = groups.some(g => g[1].some(([v]) => v === set.model));
+  $("o-model").innerHTML = (known ? "" : options([[set.model, modelName(set.model)]], set.model)) + groups.map(([name, list]) => `<optgroup label="${esc(name)}">${list.map(([v, t]) => `<option value="${esc(v)}"${v === set.model ? " selected" : ""}>${esc(t)}</option>`).join("")}</optgroup>`).join("");
+  $("o-note").textContent = [codex?.error || (codex && !codex.signedIn ? "To use your ChatGPT plan, run \"codex login\" in a terminal, then press Refresh." : ""), /^(claude-api|openai)$/.test(parts(set.model).via) ? "This chat is billed to your API key and not to a plan." : "", gpt ? CODEX_MODES[set.mode] : "", set.effort === "persistent" ? "Persistent can work for hours on one prompt and uses much more of your plan." : ""].filter(Boolean).join(" "); $("o-note").hidden = !$("o-note").textContent; $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
+  $("o-agent").disabled = gpt; $("o-agent").innerHTML = options([["", gpt ? "Codex" : "Claude"], ...(!gpt && catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
   $("o-agent").title = catalog?.agents.find(a => a.name === set.agent)?.description || "";
   $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
-  $("o-toolset").value = set.toolset;
-  const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = started;
+  $("o-toolset").options[0].textContent = `Everything set up in ${gpt ? "Codex" : "Claude Code"}`; $("o-toolset").value = set.toolset; showKeys();
+  $("servers-of").textContent = `MCP servers in ${gpt ? "Codex" : "Claude Code"}`; $("servers-why").hidden = gpt; $("servers-why-codex").hidden = !gpt;
+  const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = document.querySelector("[data-for=o-folder]").disabled = started;
   if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
   $("o-folder").title = started ? "The folder is fixed once a chat has started" : "";
-  $("servers").innerHTML = !catalog ? "<li>Checking…</li>" : [...catalog.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${x.status === "connected" ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : STATUS[x.status] || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
+  $("servers").innerHTML = !from ? "<li>Checking…</li>" : [...from.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${["connected", "disabled"].includes(x.status) ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : (gpt && x.status === "needs-auth" ? `Needs you to sign in: codex mcp login ${x.name}` : STATUS[x.status]) || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
 }
+const CODEX_MODES = { default: "Codex looks around freely. It asks before it edits files, runs a command that changes something, or goes online.", acceptEdits: "Codex edits files and runs commands in this folder without asking. It asks before it goes outside the folder or online.",
+  plan: "Codex looks around and writes a plan. To carry it out, change this and tell it to go ahead.", auto: "As with Accept edits, but a second OpenAI model answers most requests in your place.", bypassPermissions: "Codex can run anything on this computer without asking." };
+const KEYS = { anthropic: "Anthropic", openai: "OpenAI" };
+function showKeys() {
+  const box = $("keys"), now = JSON.stringify([codex?.keys, codex?.canKeep]); if (box.dataset.now === now) return; box.dataset.now = now;      // redrawn only on a change, so a half-typed key stays
+  box.innerHTML = !codex ? "" : !codex.canKeep ? "<p>API keys need the Mac's keychain, so they only work on a Mac.</p>" : Object.entries(KEYS).map(([k, name]) => codex.keys[k]
+    ? `<div><b>${name}</b><span>Ends in ${esc(codex.keys[k].ends)}</span><button class="plain" data-remove="${k}">Remove</button></div>`
+    : `<form data-key="${k}"><label for="key-${k}">${name}</label><input id="key-${k}" class="other" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a key"><button class="plain">Add</button></form>`).join("");
+}
+async function setKey(service, data, button) {
+  button.disabled = true;
+  try { codex.keys = (await api("keys", { service, ...data })).keys; notice(data.remove ? `Removed the ${KEYS[service]} key.` : `Saved. ${KEYS[service]} models with this key are now in the model list.`); fillOptions(); loadCatalog(); }
+  catch (e) { notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); button.disabled = false; }
+}
+$("keys").addEventListener("submit", e => { e.preventDefault(); const key = e.target.querySelector("input").value.trim(); if (key) setKey(e.target.dataset.key, { key }, e.target.querySelector("button")); });
+$("keys").onclick = e => { const b = e.target.closest("[data-remove]"); if (b) setKey(b.dataset.remove, { remove: true }, b); };
 function showOptions(n) { optionsFor = n; fillOptions(); $("options").showModal(); }
 $("options").querySelector("form").onsubmit = async e => {
   e.preventDefault(); if ($("o-set").disabled || $("o-folder").value === folder) return;
-  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
+  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = codex = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
+};
+// The desktop app can open the system's own window for choosing a folder.
+for (const b of document.querySelectorAll(".choose[data-for]")) b.onclick = async () => {
+  const field = $(b.dataset.for);
+  try { const { folder: to } = await api("pick", { from: field.value }); if (to) { field.value = to; if (field.id === "o-folder") $("options").querySelector("form").requestSubmit(); } } catch (e) { notice(e.message); }
 };
 for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
 $("options-close").onclick = () => $("options").close();
-$("o-fresh").onclick = () => { catalog = null; fillOptions(); loadCatalog(true); };
+$("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalog(true); };
 
 async function newMap() {
   try { const m = await api("maps", {}); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
@@ -1399,7 +1523,7 @@ async function listMaps(want) {
   if (!info.maps.length) return newMap();
   $("maps").innerHTML = info.maps.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
   const id = [want, store.get("map")].find(i => info.maps.some(m => m.id === i)) || info.maps[0].id;
-  modes = info.modes; showUsage(info.usage); openMap(id);
+  modes = info.modes; showUsage(info.usage); for (const b of document.querySelectorAll(".choose")) b.hidden = !info.picks; $("bring").hidden = !info.picks; openMap(id);
 }
 $("maps").onchange = e => openMap(e.target.value);
 $("new").onclick = newMap;
@@ -1416,15 +1540,67 @@ function showSaved() {
 }
 $("import").onclick = async () => {
   try { saved = (await api("sessions")).sessions; } catch { return notice("Cannot reach the server. Is it still running?"); }
-  $("find").value = ""; showSaved(); $("picker").showModal();
+  $("find").value = ""; showSaved(); $("cloud-link").value = ""; $("cloud-folder").value = ""; $("picker").showModal();
 };
 $("find").oninput = showSaved;
+$("bring-go").onclick = async () => {
+  const b = $("bring-go"); b.disabled = true;
+  try {
+    const { folder: from } = await api("pick", { from: "" }); if (!from) return;
+    const r = await api("bring", { folder: from }); $("picker").close(); if (r.latest) await listMaps(r.latest);
+    notice(r.brought ? `Copied ${plural(r.brought, "map")}${r.context ? " and the shared context" : ""}.${r.here ? ` ${plural(r.here, "map")} ${r.here === 1 ? "was" : "were"} here already and stayed as ${r.here === 1 ? "it is" : "they are"}.` : ""}` : "All of those maps are here already.");
+  } catch (e) { $("picker").close(); notice(unreachable(e)); } finally { b.disabled = false; }
+};
 $("picker-close").onclick = () => $("picker").close();
 $("found").onclick = async e => {
   const s = saved.find(s => s.id === e.target.closest("button")?.dataset.id); if (!s) return;
   $("picker").close();
   try { await listMaps((await api("import", { session: s.id, title: s.title })).id); }
   catch (err) { notice(err instanceof TypeError ? "Cannot reach the server. Is it still running?" : err.message); }
+};
+
+/* copying a chat from the cloud: Claude Code asks its questions in a terminal, shown here */
+
+let shell = null;                                    // { id, term, stream }
+const addTag = (name, props) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement(name), props, { onload: ok, onerror: no })));
+let xterm = null;                                    // loaded the first time it is needed
+const loadTerminal = () => xterm ||= Promise.all([addTag("link", { rel: "stylesheet", href: "vendor/xterm.css" }), addTag("script", { src: "vendor/xterm.js" })]).catch(e => { xterm = null; throw e; });
+const unreachable = e => e instanceof TypeError || !e.message ? "Cannot reach the server. Is it still running?" : e.message;
+$("cloud").onsubmit = async e => {
+  e.preventDefault(); if ($("cloud-go").disabled) return;
+  $("cloud-go").disabled = true; let term = null;
+  try {
+    await loadTerminal();
+    const look = getComputedStyle(document.documentElement), tone = k => look.getPropertyValue(k).trim();
+    const cols = Math.max(40, Math.min(100, Math.floor((innerWidth - 100) / 8))), rows = Math.max(12, Math.min(30, Math.floor((innerHeight - 260) / 17)));
+    term = new Terminal({ cols, rows, fontSize: 13, fontFamily: 'ui-monospace,"SF Mono",Menlo,Consolas,monospace', theme: { background: tone("--well"), foreground: tone("--text"), cursor: tone("--lit") } });
+    const { id } = await api("teleport", { session: $("cloud-link").value, folder: $("cloud-folder").value, tree: $("cloud-tree").checked, cols, rows });
+    $("picker").close(); $("teleport-open").disabled = true; $("screen").innerHTML = "";
+    $("teleport-say").textContent = "Answer Claude Code's questions above. Bluetree notices when the chat has been copied.";
+    $("teleport").showModal(); term.open($("screen")); term.focus();
+    let sent = Promise.resolve();                    // one after another, so that keys arrive in order
+    term.onData(data => sent = sent.then(() => api(`teleport/${id}/input`, { data })).catch(() => {}));
+    const stream = new EventSource(`/api/teleport/${id}/events`), now = shell = { id, term, stream, found: false };
+    stream.onmessage = ({ data }) => {
+      const d = JSON.parse(data);
+      if (d.type === "out") term.write(Uint8Array.from(atob(d.data), c => c.charCodeAt(0)));
+      if (d.type === "found") { now.found = true; $("teleport-open").disabled = false; $("teleport-say").textContent = "The chat is on this computer now."; }
+      if (d.type === "end") { stream.close(); if (!now.found) $("teleport-say").textContent = "Claude Code has ended without copying a chat."; }
+    };
+    stream.onerror = () => { if (stream.readyState === EventSource.CLOSED) $("teleport-say").textContent = "The connection to the terminal was lost. Close this and try again."; };
+  } catch (err) { term?.dispose(); notice(unreachable(err)); }
+  $("cloud-go").disabled = false;
+};
+$("teleport").oncancel = e => e.preventDefault();    // Esc belongs to Claude Code here
+$("teleport").onclose = () => {
+  if (!shell) return; const { id, term, stream, gone } = shell; shell = null;
+  stream.close(); term.dispose(); if (!gone) api(`teleport/${id}/close`, {}).catch(() => {});
+};
+$("teleport-close").onclick = () => $("teleport").close();
+$("teleport-open").onclick = async () => {
+  $("teleport-open").disabled = true; $("teleport-say").textContent = "Opening…";
+  try { const { id } = await api(`teleport/${shell.id}/import`, {}); shell.gone = true; $("teleport").close(); await listMaps(id); }
+  catch (err) { $("teleport-say").textContent = unreachable(err); $("teleport-open").disabled = false; }
 };
 
 /* ---------- the tray: branch from or highlight selected text, and color cards ---------- */
@@ -1539,7 +1715,7 @@ const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n)
 
 function fillBoxes(list) {
   for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
-  boxes = list.map(({ id, title, color, ink, small, context }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context }));
+  boxes = list.map(({ id, title, color, ink, small, context, files }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context, files }));
   boxes.forEach(showBox); showContext(); if ($("switcher").open) listBoxes();
 }
 function newBox(id) {
@@ -1558,7 +1734,7 @@ function newBox(id) {
     if (what === "small" || what === "open") { minimize(b, what === "small"); if (!e.detail) (b.small ? b.lid : el.querySelector("[data-do=small]")).focus({ preventScroll: true }); }
     else if (what === "context") openContext(b.id);
     else if (what === "gone") {
-      if (!b.context || button.dataset.sure) return send({ gone: true });
+      if (!hasContext(b) || button.dataset.sure) return send({ gone: true });
       button.dataset.sure = 1; button.textContent = "Delete its context too?"; setTimeout(() => { delete button.dataset.sure; button.textContent = "Remove box"; }, 4000);
     }
     else {
@@ -1572,12 +1748,12 @@ function newBox(id) {
 function showBox(b) {
   const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
   set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
-  b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", !!b.context); if (document.activeElement !== b.name) b.name.value = b.title;
+  b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", hasContext(b)); if (document.activeElement !== b.name) b.name.value = b.title;
   showLid(b);
 }
 function boxFacts(b) {
   const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (b.context ? " + context" : ""), kind, label };
+  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (hasContext(b) ? " + context" : ""), kind, label };
 }
 function showLid(b) {
   const { title, count, kind, label } = boxFacts(b);
@@ -1600,42 +1776,70 @@ function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed
 
 /* ---------- shared context: what every chat, or every chat in a box, should know ---------- */
 
-let everyChat = "";
-const unsaved = new Map();                                 // "" for every chat, or a box id -> text not saved yet, kept when the window is closed
-const savedContext = id => id ? boxes.find(b => b.id === id)?.context || "" : everyChat;
-function openContext(id = "") { fillContext(id); $("context-said").textContent = ""; if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
+let everyChat = { text: "", files: [] };
+const unsaved = new Map();                                 // "" for every chat, or a box id -> { text, files } not saved yet, kept when the window is closed
+const hasContext = b => !!(b.context || b.files?.length);
+const savedContext = id => { if (!id) return everyChat; const b = boxes.find(b => b.id === id); return { text: b?.context || "", files: b?.files || [] }; };
+const nowContext = id => unsaved.get(id) || savedContext(id);
+function editContext(id, change) {
+  const d = { ...nowContext(id), ...change }, was = savedContext(id), ids = list => list.map(f => f.id || f.key).join();
+  d.text === was.text && ids(d.files) === ids(was.files) ? unsaved.delete(id) : unsaved.set(id, d);
+  if ($("context").open) fillContext($("context-for").value);
+}
+const sayContext = s => $("context-said").textContent = s;
+function openContext(id = "") { fillContext(id); sayContext(""); if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
 function fillContext(id) {
   if (id && !boxes.some(b => b.id === id)) id = "";
-  const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : savedContext(x) ? " ✓" : ""}</option>`;
+  const filled = x => { const c = savedContext(x); return c.text || c.files.length; };
+  const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : filled(x) ? " ✓" : ""}</option>`;
   $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
-  $("context-for").value = id; const text = unsaved.get(id) ?? savedContext(id); if ($("context-text").value !== text) $("context-text").value = text;
+  $("context-for").value = id; const { text, files } = nowContext(id); if ($("context-text").value !== text) $("context-text").value = text;
+  drawChips($("context-files"), files);
   $("context-text").placeholder = id ? "What should the chats in this box know?" : "What should all your chats know? Facts, decisions, how you like answers…";
   $("context-why").textContent = `${id ? "Chats in this box get this on top of what every chat gets." : "Every chat gets this."} They see a change with their next prompt.`;
-  $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id);
+  $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id) || savingContext;
 }
 function showContext() {
-  $("to-context").classList.toggle("knows", !!everyChat || boxes.some(b => b.context));
+  $("to-context").classList.toggle("knows", !!everyChat.text || !!everyChat.files.length || boxes.some(hasContext));
   for (const id of unsaved.keys()) if (id && !boxes.some(b => b.id === id)) unsaved.delete(id);
   if ($("context").open) fillContext($("context-for").value);
 }
+function attachContext(list) {
+  const id = $("context-for").value, room = 20 - nowContext(id).files.length; list = [...list]; sayContext(list.length > room ? "Context can have up to 20 files." : "");
+  for (const file of list.slice(0, Math.max(0, room))) {
+    const f = { key: newId(), name: file.name, size: file.size }, holders = () => [...unsaved].filter(([, d]) => d.files.includes(f)).map(([id]) => id);
+    f.done = storeFile(file, "shared").then(saved => { Object.assign(f, saved, { shared: true }); holders().forEach(id => editContext(id, {})); return true; },
+      e => { sayContext(whyNot(file, e)); holders().forEach(id => editContext(id, { files: nowContext(id).files.filter(x => x !== f) })); return false; });
+    editContext(id, { files: [...nowContext(id).files, f] });
+  }
+}
 $("to-context").onclick = () => openContext(view === "map" && picked && boxFor(picked)?.id || "");
 $("context-close").onclick = () => $("context").close();
-$("context-for").onchange = e => { $("context-said").textContent = ""; fillContext(e.target.value); };
-$("context-text").oninput = e => {
-  const id = $("context-for").value, text = e.target.value; text === savedContext(id) ? unsaved.delete(id) : unsaved.set(id, text);
-  $("context-said").textContent = ""; fillContext(id);
-};
+$("context-for").onchange = e => { sayContext(""); fillContext(e.target.value); };
+$("context-text").oninput = e => { sayContext(""); editContext($("context-for").value, { text: e.target.value }); };
 $("context-text").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("context").querySelector("form").requestSubmit(); } };
-$("context-undo").onclick = () => { const id = $("context-for").value; unsaved.delete(id); fillContext(id); $("context-text").focus(); };
+$("context").addEventListener("paste", e => { const list = [...e.clipboardData.files]; if (!list.length || onlyLooks(e, list)) return; e.preventDefault(); attachContext(list); });
+$("context-add").onclick = () => $("context-pick").click();
+$("context-pick").onchange = e => { attachContext(e.target.files); e.target.value = ""; };
+$("context-files").onclick = e => { const key = e.target.closest("button")?.dataset.key, id = $("context-for").value; if (key) { sayContext(""); editContext(id, { files: nowContext(id).files.filter(f => (f.key || f.id) !== key) }); $("context-add").focus(); } };
+$("context-undo").onclick = () => { const id = $("context-for").value; unsaved.delete(id); sayContext(""); fillContext(id); $("context-text").focus(); };
+let savingContext = false;
 $("context").querySelector("form").onsubmit = async e => {
-  e.preventDefault(); const id = $("context-for").value, text = unsaved.get(id); if (text == null) return;
+  e.preventDefault(); const id = $("context-for").value, map = mapId; if (!unsaved.has(id) || savingContext) return;
+  savingContext = true; sayContext("Saving…"); fillContext(id);
   try {
-    await (id ? api(`maps/${mapId}/box`, { box: id, context: text }) : api("context", { text }));
-    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = text.trim(); showBox(b); } } else everyChat = text.trim();
-    if (unsaved.get(id) === text) unsaved.delete(id); showContext();
+    if (!(await Promise.all(unsaved.get(id).files.map(f => f.done ?? true))).every(Boolean)) return;       // it says which one failed
+    const d = unsaved.get(id); if (!d || (id && map !== mapId)) return sayContext("");
+    if (d.files.some(f => !f.id)) return sayContext("A file is still being added. Save again in a moment.");
+    const files = d.files.map(f => f.id), text = d.text;
+    await (id ? api(`maps/${map}/box`, { box: id, context: text, files }) : api("context", { text, files }));
+    const saved = { text: text.trim(), files: d.files.map(({ key, done, ...f }) => f) };
+    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = saved.text; b.files = saved.files; showBox(b); } } else everyChat = saved;
+    if (unsaved.get(id) === d) unsaved.delete(id);
     const n = nodes.filter(n => busy(n) && (!id || boxFor(n)?.id === id)).length;
-    $("context-said").textContent = `Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`;
-  } catch (e) { $("context-said").textContent = e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`; }
+    sayContext(`Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`);
+  } catch (e) { sayContext(e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`); }
+  finally { savingContext = false; showContext(); }
 };
 
 // Dragging out an area, either over the canvas (to select cards or make a box) or by a corner of a box. A card
@@ -1660,7 +1864,8 @@ function endDrag(done) {
   }
   if (!done) return;
   if (make) { setDrawing(false); return boxUp(list); }
-  picked = extraFor = list[0] || null; extra = list.slice(1); paint();
+  const all = [...new Set([...selected(), ...list])]; if (!all.length) return;      // adds to what was selected, which may be far away
+  picked = extraFor = all[0]; extra = all.slice(1); paint();
 }
 addEventListener("pointermove", e => {
   if (e.pointerId !== area?.id) return;
@@ -1683,21 +1888,21 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
 const AGAIN = 700;
 let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
-function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  ↑↓←→ move") {
+function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  n note  t to-do  ↑↓←→ move") {
   clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
 }
 addEventListener("keydown", e => {
   if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
   const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a", again = moving > 0;
   const move = !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
-  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !e.target.matches("textarea,input")))) setPrefix(false);
+  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !(e.target.matches("textarea,input") || e.target.isContentEditable)))) setPrefix(false);
   if (!prefixed) {
     if (!start || area || drawing || document.querySelector("dialog[open]")) return;
     e.preventDefault(); e.stopPropagation(); return setPrefix(true);
   }
   setPrefix(false);
   if (start) return;
-  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext());
+  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext()) || (key === "n" || key === "t") && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => { if (view === "read") setView("map"); Notes.add(key === "n" ? "note" : "todo"); });
   if (e.metaKey && !command) return;                         // such as Cmd+R
   e.preventDefault(); e.stopPropagation(); if (command) command();
   if (move) { setPrefix(true, "↑↓←→ move"); moving = setTimeout(() => setPrefix(false), AGAIN); }
@@ -1735,14 +1940,17 @@ function go(way) {
   }
   if (to) visit(to);
 }
+// A camera that shows a place. It keeps the zoom, and moves the map only if the place is not wholly in view.
+function panTo({ x, y, w, h }) {
+  const c = camTo || cam, X = c.x + x * c.k, Y = c.y + y * c.k;
+  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= room() - SIDE && Y + h * c.k <= innerHeight - FOOT;
+  return fits ? { ...c } : { k: c.k, x: room() / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k };
+}
 function visit(s) {
   if (view === "read") return setFocus(s);
   const card = s.turns && !archived(s), hidden = s.o < 0.01; picked = card ? s : null; stop = card ? null : s;
   layout(); paint(); untouched = false;
-  // Keeps the zoom, and moves the map only if the stop is not wholly in view.
-  const c = camTo || cam, { x, y, w, h } = s.to, X = c.x + x * c.k, Y = c.y + y * c.k;
-  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= room() - SIDE && Y + h * c.k <= innerHeight - FOOT;
-  animate({ camera: fits ? { ...c } : { k: c.k, x: room() / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k }, pin: null, instant: hidden });
+  animate({ camera: panTo(s.to), pin: null, instant: hidden });
   (!card ? s.lid || s.el.querySelector(".mini") : s.opened ? s.input : s.el.querySelector(".open"))?.focus({ preventScroll: true }); look();
 }
 
@@ -1862,7 +2070,7 @@ $("flow").addEventListener("click", e => {
 stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
-  if (!n) { if (picked) pick(null); return; }
+  if (!n) { if (picked && !e.shiftKey && !e.metaKey) pick(null); return; }      // a Shift-click that misses keeps the selection
   if (hit(".mini")) { putAway([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
   if (!hit(".fold")) see([n]);
   if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
@@ -1894,13 +2102,20 @@ stage.addEventListener("dblclick", e => {
 // Same as Figma: scroll pans, pinch or ctrl/cmd + scroll zooms. Over an open chat, scrolling reads the chat.
 stage.addEventListener("wheel", e => {
   const zoom = e.ctrlKey || e.metaKey, chat = e.target.closest(".chat");
-  if (!zoom && (e.target.closest("textarea") || (chat && chat.scrollHeight > chat.clientHeight + 1))) return;
+  const note = e.target.closest(".note");
+  if (!zoom && ((note ? Notes.scrolls(note) : e.target.closest("textarea")) || (chat && chat.scrollHeight > chat.clientHeight + 1))) return;
   e.preventDefault();
   const u = e.deltaMode ? 16 : 1;
   if (zoom) return zoomAt(cam.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * u)) * 0.008), e.clientX, e.clientY);
   moved();
   const side = e.shiftKey && !e.deltaX;
   cam.x -= (side ? e.deltaY : e.deltaX) * u; cam.y -= (side ? 0 : e.deltaY) * u; draw();
+}, { passive: false });
+
+// Safari and the desktop app on a Mac report a pinch as a gesture and not as a wheel.
+let pinch = 1;
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) stage.addEventListener(type, e => {
+  e.preventDefault(); if (type === "gesturestart") pinch = cam.k; else if (type === "gesturechange") zoomAt(pinch * e.scale, e.clientX, e.clientY);
 }, { passive: false });
 
 // Tabbing to a card that is off screen brings it into view.
@@ -1915,8 +2130,9 @@ addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (area || drawing) { if (area) endDrag(false); return setDrawing(false); }
   if (document.querySelector("dialog[open]")) return;
+  if (!$("status-list").hidden) { openStatus(false); return $("status-top").focus({ preventScroll: true }); }
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
-  if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
+  if (e.target.matches("textarea,input") || e.target.isContentEditable) e.target.blur(); else if (view === "map" && picked) pick(null);
 });
 $("zoom-in").onclick = () => zoomBy(1.3);
 $("zoom-out").onclick = () => zoomBy(1 / 1.3);
@@ -1939,6 +2155,10 @@ async function start() {
   } catch { live = false; }
   document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
   if (live) {
+    Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing,
+      tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },
+      beside: () => { const a = here(); return a ? { of: a.to } : { x: (room() / 2 - cam.x) / cam.k, y: (innerHeight / 2 - cam.y) / cam.k }; },
+      reveal: s => { untouched = false; animate({ camera: panTo(s.to), pin: null }); } });
     Guide.start({ api, notice, store, page: PAGE_ID, models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
       resized: () => { if (!nodes.length) return; for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
     return listMaps();

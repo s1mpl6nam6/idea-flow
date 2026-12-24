@@ -148,4 +148,10 @@ function agents(id, only) {
   return out;
 }
 
-module.exports = { agents, alias, call, files, lastSpent, list, parsed, read, recount, spent, step, outcome };
+// Chats kept for one folder. Claude Code names the place after the folder, with every other character as "-".
+const kept = folder => {
+  const dir = path.join(ROOT(), fs.realpathSync(folder).replace(/[^a-zA-Z0-9]/g, "-"));
+  try { return fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")).map(f => f.slice(0, -6)); } catch { return []; }
+};
+
+module.exports = { agents, alias, call, files, kept, lastSpent, list, parsed, read, recount, spent, step, outcome };

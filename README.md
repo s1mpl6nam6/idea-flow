@@ -1,8 +1,45 @@
 # Idea flow
 
-Branching chats with Claude. It runs on your computer and sends prompts through the Claude Code CLI you are signed in to, so it uses your Claude plan and not an API key.
+Branching chats with Claude and GPT. It runs on your computer and sends prompts through the Claude Code CLI and OpenAI's Codex, as you are signed in to them, so it uses your Claude and ChatGPT plans. API keys are optional.
 
-## Start
+## The desktop app
+
+Bluetree also comes as an app with a window of its own. It has its server, written in Rust (a programming language that compiles to one program), inside, so it needs no Node and no browser. It does need [Claude Code](https://code.claude.com/docs), signed in, and Codex for GPT models.
+
+To build it you need [Rust](https://rustup.rs) and Tauri's build tool. Tauri makes desktop apps that show their page in the system's own web view, here WebKit.
+
+    cargo install tauri-cli --version '^2' --locked
+    ./install-mac.sh
+
+That puts Bluetree in your Applications folder. Use the script once to install a version with the update menu. After that, choose **Bluetree → Install New Version…**, pick the Bluetree source repository, and confirm the build. It builds the committed local `main` branch while you work. Merge your changes into `main` first. Rust and Tauri's build tool are still needed on the Mac that builds the update.
+
+When **New Version Ready. Restart…** appears, restart from the prompt or the menu. If work is running, choose **Wait and Restart** to restart when it finishes, **Stop and Restart** to stop it now, or **Cancel** to decide later. The replacement opens with your existing maps. If a build fails, the prompt gives the build log location. **Bluetree → Restore Previous Version…** swaps back to the previous installed app using the same restart options.
+
+- **First start:** it asks for the `data` folder of the version in the browser and copies your maps. The old ones stay where they are. From then on the two are separate. To do this later, press "Import" and choose the folder under "Maps from another Bluetree". Maps the app has already are left as they are, and the shared context comes along if the app has none.
+- **Your data** is in `~/Library/Application Support/Bluetree`. "Show Data Folder" in the View menu opens it. Wherever this file says `data/`, the app uses that folder.
+- **New chats** work in your home folder until you choose another one under "Options".
+- **Closing the window** leaves chats running, and the Dock icon brings it back. Quitting stops them, and asks first.
+- **While chats work,** the Mac does not go to sleep by itself. The number on the icon counts chats that wait for you or that you have not viewed yet. You get a notification when one finishes or needs you while you are in another app.
+- **Links** open in your browser, and attached pictures and PDFs in a window. Other files go to your Downloads folder.
+- **"Skip all checks"** needs `open -a Bluetree --args --allow-skip-permissions`.
+
+So far it has been tried on macOS only.
+
+### Working on it
+
+    cd crates/desktop && cargo tauri dev
+
+This opens "Bluetree Dev", an app of its own with its own maps in `~/Library/Application Support/Bluetree Dev`, so the installed one stays open and unchanged.
+
+- **The page** (`public/`) is read from this folder every time: save, then press Cmd+R.
+- **Rust code** (`crates/`): save, and it recompiles and starts again by itself. That stops chats running in it.
+- **In a browser:** `cargo run -- ~/some/project` starts only the server, at http://localhost:4141. It uses the same maps as Bluetree Dev, so not both at once. `cargo run --release` uses those of the installed app. `--data` or `IDEA_FLOW_DATA` names another folder.
+- **Tests:** `npm run test:rust` runs the same tests as `npm test`, against the Rust server.
+
+The Node server below still works and both save maps in the same form. A change to one has to be made in the other too, until the Node version is taken out.
+
+## Start with Node
+
 
 You need Node 20 or newer and [Claude Code](https://code.claude.com/docs). Run `claude` once and sign in with your plan. Then, from this folder:
 
@@ -18,7 +55,40 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 - "Join into one" shows a line of cards as a single chat, including a chat and a branch that follows from it. If the first chat also went on another way, that part gets its own card.
 - "Reset" goes back to one card per chat for the chats you selected.
 
-This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
+Selected cards can be anywhere on the map: scroll or zoom between clicks and the selection stays. Click the empty canvas to clear it.
+
+This only changes how the map looks. The Rust server remembers it in `data/page/`, the Node one leaves that to your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
+
+## GPT models through Codex
+
+Codex is OpenAI's coding agent. If it is installed and signed in, its models are in the model list under "Options", next to Claude's.
+
+    npm install -g @openai/codex
+    codex login
+
+- **Which models:** the ones Codex offers your account. New ones need a recent Codex, so if one is missing, run the install line again and press Refresh. If Codex is installed twice, by itself and in its app, the newest is used.
+- **Switching in the middle of a chat** works both ways. The new model gets the prompts and replies so far as text, without the steps and files of the other one. The prompt box says so before you send. Coming back to a model that was in the chat before keeps what it knew and adds what was said since.
+- **Branches, stopping, attachments, worktrees, shared context, boxes and usage** work as with Claude. Codex cannot be shown PDFs and gets their path. It does not move to another worktree by itself.
+- **Your instructions:** Codex also gets `~/.claude/CLAUDE.md`, and the project's `CLAUDE.md` if there is no `AGENTS.md`.
+- **Commands:** `/` lists your Claude Code skills and commands, plugins included. Their text is sent to Codex filled in. Those written for tools that only Claude Code has say so and may not work fully. `/compact` and `/review` are Codex's own, unless you have one with that name.
+- **MCP servers** are those set up in Codex, with `codex mcp add`.
+- **Agents that Codex starts** show as steps and get no cards of their own.
+- **In the Codex app** each chat is one conversation, and so is each branch.
+
+| Permissions | What Codex does |
+| --- | --- |
+| Ask first | Looks around freely. Asks before it edits, runs something that changes files, or goes online |
+| Accept edits | Edits and runs commands in the folder without asking. Asks before going outside it or online |
+| Plan first | Writes a plan and changes nothing. Then choose another mode and tell it to go ahead |
+| Auto | As Accept edits, but a second OpenAI model answers most requests |
+
+The guide and "Summarize them first" always use Claude.
+
+## API keys
+
+Under "Options" you can add a key from Anthropic or OpenAI. Its models then appear in groups of their own in the model list. Only chats that use those are billed to the key, and they say "API key" next to the model. Nothing changes from a plan to a key by itself, also not when a plan runs out.
+
+A key is checked with the company, then kept in your Mac's keychain, where macOS stores passwords. The page only ever gets its last four characters. Claude Code passes its key on to the commands it runs, as it does in a terminal. Codex does not.
 
 ## The guide
 
@@ -28,6 +98,7 @@ The Guide uses its own model and sees every chat on every map and how they branc
 - "Move all conversations where I talked about taxes into a box named Taxes." It makes the box or uses the one with that name. A box holds chats of one map, so if chats on several maps fit, each map gets its own.
 - "What did I decide about the database?" It answers with links to the chats.
 - "Which worktrees are not merged yet?" It lists the ones with commits or uncommitted changes that the main branch does not have, whether merging would conflict, and the chats that worked there.
+- "What is left on my to-do lists?" It reads your [notes and to-do lists](#notes-and-to-do-lists) on every map, but cannot write in them.
 
 What to know about it:
 
@@ -45,14 +116,16 @@ What to know about it:
 
 ## Shared context
 
-Write down once what your chats should know: facts, decisions, how you like answers. Press "Context", or Ctrl+A and then `c`.
+Write down once what your chats should know: facts, decisions, how you like answers. Press "Context", or Ctrl+A and then `c`. It can hold text and up to 20 files: use the button, paste, or drop them on the window.
 
-- **Every chat, on every map** is one text that all chats get.
+- **Every chat, on every map** is what all chats get.
 - **A box** can have its own, for the chats in it, on top of the first. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
 
 After a change, each chat gets the new version with its next prompt, including old and imported chats and agents you write to. It replaces the version the chat had, and clearing it tells the chat that it is gone. The same happens when a chat is moved into, out of or between boxes with context. A chat that is working when you save gets it with your next prompt there.
 
-The text is sent only when it changed for that chat, so it does not cost anything again on every prompt. It is sent once more after a chat was summarised to free up space, and after a `/` command, which may not pass it on. "Sent with your shared context" above a prompt shows what went along.
+It is sent only when it changed for that chat, not with every prompt. A chat is shown each file once: after a change to the text it is only reminded of the files it has. Every chat that gets an image or PDF pays for it in tokens once, so large ones add up over many chats. It is sent once more after a chat was summarised to free up space, and after a `/` command, which may not pass it on. "Sent with your shared context" above a prompt shows what went along.
+
+Claude sees files as it does [attachments](#attachments): images, PDFs up to 10 MB and text files up to 60 kB directly, and the path for anything else. An agent that is at work gets the paths. Files are copied, so to update one, remove it and add the new version. They are kept in `data/files/shared/`, and once no chat refers to one any more, it is deleted when the server starts, at the earliest a day after it was added.
 
 Removing a box deletes its context, and so does taking out its last chat. The guide does not get shared context. The text for every chat is in `data/context.md`; change it in the app, because the file is read only when the server starts.
 
@@ -65,7 +138,11 @@ On the map, a label under a card shows where it stands:
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
 
+The bottom left corner counts the chats on all your maps that are running and those that finished or failed and that you have not viewed yet. Chats that wait for you are counted there too. Click it for the list, and click a chat to go to it, also on another map. "Mark all as viewed" clears the finished ones. Agents are left out, unless one waits for you or you wrote to it yourself.
+
 ## Usage
+
+How much of your Claude plan and your ChatGPT plan is used, of the last 5 hours and of the week, is shown for both at once: under the prompt box, and on the map in the bottom left corner. It is looked up when you open the page, every 4 minutes and after each reply, so it includes what you use outside of this app. Looking it up uses no tokens. A plan you are not signed in to is left out.
 
 Select one or more cards on the map and a score card in the bottom right corner shows what they used. If other cards follow from them, a second column adds every branch and agent underneath. It updates while Claude works. Click its title to shrink it to one line.
 
@@ -76,13 +153,15 @@ Select one or more cards on the map and a score card in the bottom right corner 
 | Tokens in | Everything sent to Claude, split into new and from cache (sent before and remembered). Each call sends the whole context again, so this grows much faster than the context |
 | Tokens out | Everything Claude wrote, thinking included |
 | Calls | How often Claude was called. Every round of tool use is another call |
-| At API prices | What it would cost with an API key. Your plan covers it. Agents are counted with the chat that started them, so an agent's own card shows "–" |
+| At API prices | What it costs with an API key. With a plan it is covered. For GPT models it is worked out from OpenAI's price list of December 2026, in `engines/codex.js`. Agents are counted with the chat that started them, so an agent's own card shows "–" |
 
 Tries that failed or were stopped count too, as far as Claude Code reported them. For turns from before this was added, the tokens are looked up in Claude Code's saved chats, without a price ("over $1.20" means some turns have none). Turns it has already deleted are listed as "without a record".
 
 ## Combining chats
 
 Select two or more cards (Shift-click) and press **Combine**. A new chat appears that knows all of them. The chats you combine stay as they are.
+
+They can be anywhere on the same map. The button is gray, and the text beside it says why, while one of them is still working, or when one follows from all the others: a chat already knows everything above it, so carry on in that one.
 
 Claude Code can only carry on one session, so the new chat carries on from one of them and keeps everything in it, also the files Claude read. It gets the prompts and replies of the others as text, without the steps Claude took. It starts with the chat that has the most context, because that one would lose the most as text. **Carries on from** picks another.
 
@@ -96,7 +175,7 @@ Dotted lines on the map lead from the other chats to the combined one. **Combine
 
 A box is a named frame around cards on the map.
 
-- **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box.
+- **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box, and adds to the ones already selected.
 - **The two dots,** shown when you point at the box, color its frame and its name.
 - **Change what is in it:** drag a corner. Cards that would join are outlined and cards that would leave fade. When you let go, the box fits itself to its cards and moves the others outside. "Take out of box" does the same for selected cards.
 - **It follows its cards.** Opening, closing or adding chats resizes it. New prompts and branches from a chat in a box start in the same box.
@@ -104,6 +183,17 @@ A box is a named frame around cards on the map.
 - **Remove box** leaves the chats alone.
 
 A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them, except for the [shared context](#shared-context) you give a box.
+
+## Notes and to-do lists
+
+At the left edge of the map are two post-its, "Note" and "To-do". Drag one onto the map and write. A click on one puts it in the nearest free space next to the selected card, and so does Ctrl+A and then `n` or `t`, also from the full page.
+
+- **Move and resize:** drag it anywhere but in words you are editing. Drag the folded corner to resize it. The words grow and shrink with the paper; what does not fit scrolls.
+- **It stays with what it lies next to.** A note belongs to the nearest card or box, outlined while you drag, and moves along when the map rearranges itself. It is hidden while that card is folded away, archived or in a minimized box. A note far from everything stays where it is. If its chat is deleted, the note stays; only deleting the whole map deletes its notes.
+- **To-do lists:** Enter starts the next item, and Backspace in an empty one removes it. Pasting several lines makes several items. The number shows how many are done.
+- **Color and delete** (×) show when you point at a note. Deleting one with words in it asks once more, and cannot be undone.
+
+[The guide](#the-guide) can read them: ask it what is left to do, or to take you to a note. Chats do not see them. They are saved with the map.
 
 ## Keyboard commands
 
@@ -117,7 +207,7 @@ Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal pr
 | ↓ or `j` | a chat that branched from this one: the one you came up from, or else the leftmost |
 | ← or `h`, → or `l` | the next chat on the same level |
 
-`g` opens and closes [the guide](#the-guide). `c` opens the [shared context](#shared-context).
+`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context).
 
 After a move you can keep pressing these keys without Ctrl+A, as long as you do not pause (0.7 seconds). In a text field only the arrow keys do this, so you can start typing.
 
@@ -151,7 +241,7 @@ A move with a plain `cd` to another worktree is not noticed. Chats you import st
 
 Select one or more cards on the map and press "Archive". Each card and everything under it shrinks to one small button with its title and the number of cards tucked inside. Click the button to bring them back. Its dot shows if something inside is working, needs you, or finished without being looked at.
 
-Archiving only changes the map. The chats keep running and Claude's context stays the same. The browser remembers what is archived, so another browser shows every card.
+Archiving only changes the map. The chats keep running and Claude's context stays the same. With the Node server, only the browser remembers what is archived, so another browser shows every card.
 
 ## Attachments
 
@@ -178,13 +268,13 @@ Chats begun before this was added show these too, but Claude has not been told a
 - **Cards:** on the map, click a card, or shift-click several, and press "Color". New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
 - **Text:** select part of a prompt or a reply and pick a color. Click a highlight to change its color or remove it. Where a highlight overlaps a passage you branched from, clicking opens the branch, so select the text to change the highlight there.
 
-The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered in your browser.
+The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered too.
 
 Both are saved with the map. Claude does not see them. Running a reply again with "Try again" removes the highlights on the old reply.
 
 ## Command line
 
-`--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code, set `CLAUDE_BIN` to its full path.
+`--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code or Codex, set `CLAUDE_BIN` or `CODEX_BIN` to its full path.
 
 ## Everything from Claude Code
 
@@ -210,6 +300,16 @@ Chats that work in the same folder can overwrite each other's changes to a file.
 
 "Import" lists the chats Claude Code has saved on this computer. The one you pick is copied into a new map as a single card, and the original is never changed. Branching from an earlier message gives Claude the real transcript up to that point, including files it had read. Messages you had rewound are left out. Imported chats keep working in the folder they came from.
 
+### From the cloud
+
+"Import" can also copy a chat from claude.ai/code. Paste its link, or leave that empty to pick from a list. If the chat worked on a git project, give the folder of your copy of it. If it had no project, leave the folder empty to use your home folder. Bluetree runs `claude --teleport` there and shows its terminal, so you answer its questions yourself. Once the chat has been copied, "Open as a map" appears.
+
+- In a git project, Claude Code only lists cloud chats of that project, and the chat's branch has to be on GitHub.
+- In a git project this happens in a new worktree by default, because it switches branches.
+- Replies in the map work in the folder you gave, so without one they work in your home folder. Claude Code asks whether to trust the home folder every time.
+- Replies in the map run on this computer. The secrets and settings of the cloud environment do not come along, and the chat in the cloud stays as it was.
+- This works on macOS and Linux.
+
 ## Overhead
 
 Measured with Sonnet, Claude Code 2.1.357, no CLAUDE.md or MCP servers. Your own CLAUDE.md files and MCP servers add to these. Each agent Claude starts has a context of its own and uses your plan as well.
@@ -230,19 +330,29 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 
 ## Files
 
-- `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
+- `server.js`: saves maps to `data/`, works out what each prompt needs, only answers pages opened from this computer
+- `engines/claude.js`: runs prompts through Claude Code
+- `engines/codex.js`: runs prompts through Codex, and has the prices of GPT models
+- `commands.js`: finds your Claude Code skills and commands and fills them in for Codex
+- `keys.js`: keeps API keys in the Mac's keychain
 - `files.js`: keeps attached files and what Claude shows, and turns attachments into what Claude is given
 - `worktrees.js`: finds, makes and tells apart git worktrees
 - `combine.js`: collects or summarizes the chats that are combined into one
 - `context.js`: works out which shared context a chat has yet to be given
 - `guide.js`: the guide and its tools for finding chats and changing boxes. Its talk is kept in `data/guide/`
+- `notes.js`: notes and to-do lists
 - `project.js`: what the guide can read of a project: unmerged worktrees and files
 - `sessions.js`: finds and reads saved Claude Code chats
+- `teleport.js`: runs `claude --teleport` in a terminal for the page
+- `crates/server/`: the server in Rust. Its files have the names of the ones above, except: `state.rs` (what is loaded and saved, live updates), `run.rs` (starts prompts), `actions.rs` (what the person does to a map), `http.rs` (addresses and who may use them), `model.rs` (the form of a map), `trees.rs` (worktrees), `guide.md` and `guide-tools.json` (what the guide is told)
+- `crates/desktop/`: the app around it: window, menus, links, downloads, first start
+- `install-mac.sh`: builds the app and installs it
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes
 - `public/guide.js`: the guide's panel
+- `public/notes.js`: notes and to-do lists on the map
 - `public/show.js`: pictures, drawings and pages in replies
 - `public/frame.html`: where pages Claude made run, walled off from the rest
 - `public/sample.js`: what you see when `public/index.html` is opened without the server
-- `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, Instrument Sans
-- `npm test`: server tests, using a stand-in for Claude
+- `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, xterm.js 5.5.0, Instrument Sans
+- `npm test`: server tests, using stand-ins for Claude, Codex and the keychain

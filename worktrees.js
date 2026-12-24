@@ -73,4 +73,8 @@ async function add({ from, branch, existing, copy }) {
   return fs.existsSync(same) ? same : made;
 }
 
-module.exports = { git, where, list, changes, add, hide };
+// Undoes `add`. Git refuses when that would lose anything: changed files, or commits that are nowhere else.
+async function remove(from, folder) { await git(from, ["worktree", "remove", where(folder).root]); }
+const dropBranch = (from, branch) => git(from, ["branch", "-d", branch]);
+
+module.exports = { git, where, list, changes, add, hide, remove, dropBranch };

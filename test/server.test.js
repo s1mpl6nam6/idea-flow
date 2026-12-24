@@ -1,11 +1,13 @@
 const { test, before, after } = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn, execFileSync } = require("child_process");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d");
+// The server to test: the one named by BLUETREE_SERVER, or the Node version.
+const [PROGRAM, ...START] = process.env.BLUETREE_SERVER ? [path.resolve(process.env.BLUETREE_SERVER)] : [process.execPath, path.join(__dirname, "../server.js")];
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d"), home = path.join(tmp, "home");
 let server, base;
 before(async () => {
-  fs.mkdirSync(sessions);
-  server = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env,
-    CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
+  fs.mkdirSync(sessions); fs.mkdirSync(home);
+  server = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env,
+    CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, HOME: home, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
   base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
 });
 after(() => { server.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -239,7 +241,7 @@ test("usage: every call is counted once, agents apart, retries added, and older 
   // A map from before usage was counted: started afresh on a copy of the data, so the server reads it from disk.
   const copy = path.join(tmp, "d2"); fs.cpSync(data, copy, { recursive: true }); const f = path.join(copy, old + ".json"), m = JSON.parse(fs.readFileSync(f)); for (const t of m.nodes[0].turns) delete t.spent;
   m.nodes.push({ id: "z", parent: null, from: null, turns: [{ ...m.nodes[0].turns[0], id: "z1", cut: undefined, session: "used-chat" }, { ...m.nodes[0].turns[0], id: "z2", cut: undefined }] }); fs.writeFileSync(f, JSON.stringify(m));
-  const s2 = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env, IDEA_FLOW_DATA: copy, CLAUDE_CONFIG_DIR: tmp } });
+  const s2 = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env, IDEA_FLOW_DATA: copy, CLAUDE_CONFIG_DIR: tmp } });
   try {
     const at = await new Promise(r => s2.stdout.on("data", d => { const x = /http:\S+/.exec(d); if (x) r(x[0]); })), stop = new AbortController();
     await fetch(`${at}/api/maps/${old}/events`, { signal: stop.signal }); let got;
@@ -281,6 +283,24 @@ test("a finished turn is unseen until the person looks at it or replies", async 
   await ask(id, "a", "FAIL"); assert.deepEqual(unseen(), [false, true], "replying counts as having read the last one, and failures show too");
   await post(`maps/${id}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await post(`maps/${id}/stop`, { node: "a" }); await settle(id, "a");
   assert.deepEqual(unseen(), [false, false, false], "stopping it yourself is not news"); assert.equal((await post(`maps/${id}/seen`, {})).code, 400);
+});
+test("every page hears which chats on all maps are running, waiting or not viewed yet", async () => {
+  const one = (await post("maps")).id, two = (await post("maps")).id, stop = new AbortController();
+  const res = await fetch(`${base}/api/maps/${one}/events`, { signal: stop.signal }); let chats, buffer = "";
+  (async () => { const text = new TextDecoder(); for await (const c of res.body) { buffer += text.decode(c, { stream: true }); const parts = buffer.split("\n\n"); buffer = parts.pop();
+    for (const p of parts) if (p.startsWith("data: ")) { const e = JSON.parse(p.slice(6)); if (e.chats) chats = e.chats; } } })().catch(() => {});
+  const states = () => (chats || []).filter(c => c.map === two).map(c => `${c.title}|${c.latest}|${c.state}`).sort();
+  const until = async want => { for (let i = 0; i < 60; i++) { if (JSON.stringify(states()) === JSON.stringify(want)) return; await new Promise(r => setTimeout(r, 50)); } assert.deepEqual(states(), want); };
+  const a = await ask(two, "a", "first  thing"); await until(["first thing||done"]);
+  await post(`maps/${two}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await until(["first thing|SLOW|working"]);
+  await post(`maps/${two}/stop`, { node: "a" }); await until([]);
+  const b = await ask(two, "b", "FAIL", { parent: "a", from: a.id }); await until(["FAIL||failed"]);
+  await post(`maps/${two}/seen`, { turns: [b.id] }); await until([]);
+  await post(`maps/${two}/prompt`, { node: "c", prompt: "BASH", model: "haiku" }); await until(["BASH||needs"]);
+  await post(`maps/${two}/stop`, { node: "c" }); await until([]);
+  await post(`maps/${two}/prompt`, { node: "d", prompt: "AGENT", model: "haiku" }); await until(["AGENT||working"]);
+  await post(`maps/${two}/delete`, { node: "a" }); await post(`maps/${two}/delete`, { node: "c" }); await post(`maps/${two}/delete`, { node: "d" }); await until([]);
+  stop.abort();
 });
 test("boxes: branches and new turns start in the box of the turn they follow, and empty boxes go away", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "one"), box = more => post(`maps/${id}/box`, { box: "x", ...more });
@@ -343,6 +363,25 @@ test("shared context reaches every chat with its next prompt, once, and boxes ad
   assert.match(note(await ask(id, "a", "seven")), /feet/, "again when the session was lost");
   await every(""); assert.match(note(await ask(id, "a", "/cmd")), /<for_every_chat>\(empty\)/); assert.match(note(await ask(id, "a", "eight")), /\(empty\)/, "again after a command"); assert.equal(note(await ask(id, "a", "nine")), undefined);
   assert.equal((await every("x".repeat(50001))).code, 413); assert.equal((await every(5)).code, 400); assert.equal((await post("context", { text: "x" }, { origin: "https://evil.example" })).code, 403);
+});
+test("shared context can hold files, and each chat is shown them once", async () => {
+  const { id } = await post("maps"), png = Buffer.from("\x89PNG\r\n\x1a\n1234", "latin1");
+  const up = async (name, body) => (await fetch(`${base}/api/maps/shared/files?name=${name}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body })).json();
+  const logo = await up("logo.png", png), facts = await up("facts.md", "# the sky is green"), zip = await up("x.zip", Buffer.from([80, 75, 0, 255])), note = t => t.got.blocks?.find(b => b.text?.startsWith("<shared_context>"))?.text;
+  const kinds = t => (t.got.blocks || []).map(b => b.type);
+  assert.equal((await post("context", { text: "", files: [logo.id, facts.id] })).code, 200);
+  const one = await ask(id, "a", "one"); assert.deepEqual(kinds(one), ["image", "text", "text", "text"]); assert.equal(one.got.blocks[0].source.data, png.toString("base64")); assert.match(one.got.blocks[1].text, /sky is green/);
+  assert.match(note(one), /<for_every_chat>\nFiles:\n- .*logo\.png \(shown above\)\n- .*facts\.md \(shown above\)/); assert.deepEqual(one.told.everyFiles.map(f => f.name), ["logo.png", "facts.md"]);
+  assert.equal(one.got.dir, path.join(data, "files/shared", logo.id), "it may open these files, and no others from there");
+  assert.equal(note(await ask(id, "a", "two")), undefined, "sent once");
+  await post("context", { text: "Hi" }); const three = await ask(id, "a", "three"); assert.deepEqual(kinds(three), ["text", "text"], "new text does not send the files again"); assert.match(note(three), /Hi\n\nFiles:\n- .*logo\.png \(you have this/);
+  await post(`maps/${id}/box`, { box: "x", add: [three.id], files: [zip.id] }); const four = await ask(id, "a", "four"); assert.match(note(four), /<for_this_group>\nFiles:\n- .*x\.zip \(open it/); assert.equal(saved(id).boxes[0].files[0].name, "x.zip");
+  await post("context", { text: "", files: [facts.id] }); const five = await ask(id, "a", "five"); assert.doesNotMatch(note(five), /logo/); assert.deepEqual(kinds(five), ["text", "text"]);
+  for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.match((await ask(id, "a", "six")).got.blocks[0].text, /sky is green/, "again when the session was lost");
+  const got = await fetch(`${base}/api/maps/shared/files/${logo.id}`); assert.equal(got.headers.get("content-type"), "image/png"); assert.equal((await fetch(`${base}/api/maps/shared/events`)).status, 404);
+  for (const bad of [["nope"], ["../" + logo.id], "x", Array.from({ length: 21 }, (_, i) => "f" + i)]) assert.equal((await post("context", { text: "", files: bad })).code, 400);
+  await post("context", { text: "", files: [] }); assert.match(note(await ask(id, "a", "seven")), /<for_every_chat>\(empty\)/);
 });
 test("shared context reaches an agent at work", async () => {
   const { id } = await post("maps"); await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "opus" });
@@ -493,4 +532,89 @@ test("Ollama and GPT run Guide tools and carry the conversation across providers
     { role: "user", content: "Find my map" }, { role: "assistant", content: "Found the map." },
   ]);
   assert.equal(broadcasts.filter(event => event.type === "guideDelta").length, 2);
+});
+
+
+test("a cloud chat is copied through a terminal in the page, into a worktree, and opened as a map", async () => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "cloud-"))), git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+  git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "one");
+  // Follows the terminal until `want` is in what it said.
+  const watch = async (id, want) => {
+    const stop = new AbortController(), late = setTimeout(() => stop.abort(), 8000); let said = "", raw = "";
+    const res = await fetch(`${base}/api/teleport/${id}/events`, { signal: stop.signal });
+    for await (const c of res.body.pipeThrough(new TextDecoderStream())) {
+      raw += c; const parts = raw.split("\n\n"); raw = parts.pop();
+      for (const p of parts) if (p.startsWith("data: ")) { const e = JSON.parse(p.slice(6)); said += e.type === "out" ? Buffer.from(e.data, "base64") : `<${e.type}>`; }
+      if (said.includes(want)) { clearTimeout(late); return said; }                 // leaving the loop closes the stream
+    }
+    throw Error("never saw " + want + " in " + said);
+  };
+  assert.equal((await post("teleport", { folder: repo, session: "$(touch x)" })).code, 400);
+  assert.equal((await post("teleport", { folder: path.join(tmp, "nowhere"), session: "" })).code, 400);
+
+  const t = await post("teleport", { folder: repo, session: "claude --teleport session_01AbC", tree: true, cols: 90, rows: 20 });
+  assert.equal(t.code, 200, t.error); assert.match(t.folder, /\.claude\/worktrees\/cloud-/);
+  assert.match(await watch(t.id, "PICK"), /PICK session_01AbC 90x20/);
+  assert.equal((await post(`teleport/${t.id}/import`)).code, 409, "nothing copied yet");
+  await post(`teleport/${t.id}/input`, { data: "\r" });
+  assert.match(await watch(t.id, "<found>"), /COPIED/);
+  const { id } = await post(`teleport/${t.id}/import`), map = saved(id);
+  assert.deepEqual(map.nodes[0].turns.map(x => [x.prompt, x.reply]), [["from the cloud", "cloud reply"], ["second", "more"]]);
+  assert.equal(map.folder, t.folder, "it works in the copy here and not in the cloud's folder");
+  const b = await ask(id, "b", "branch", { parent: map.nodes[0].id, from: map.nodes[0].turns[0].id });
+  assert.deepEqual(b.got.seen, ["from the cloud", "branch"]); assert.equal(b.got.cwd, t.folder);
+  assert.equal((await post(`teleport/${t.id}/input`, { data: "x" })).code, 404, "the terminal is gone");
+
+  // Quitting without choosing a chat leaves nothing behind.
+  const q = await post("teleport", { folder: repo, session: "", tree: true });
+  await watch(q.id, "PICK any"); await post(`teleport/${q.id}/input`, { data: "q\r" }); await watch(q.id, "<end>");
+  await post(`teleport/${q.id}/close`);
+  assert.ok(!fs.existsSync(q.folder)); assert.ok(!git("branch").includes(path.basename(q.folder)));
+
+  // A chat without a project is copied into the home folder, or any other folder, without a worktree.
+  for (const [folder, want] of [["", home], [sessions, sessions]]) {
+    const n = await post("teleport", { folder, session: "", tree: true });
+    assert.equal(n.code, 200, n.error); assert.equal(n.folder, want);
+    await watch(n.id, "PICK any"); await post(`teleport/${n.id}/input`, { data: "\r" }); await watch(n.id, "<found>");
+    const { id } = await post(`teleport/${n.id}/import`), map = saved(id); assert.equal(map.folder, want);
+    const r = await ask(id, map.nodes[0].id, "go on"); assert.equal(r.got.cwd, fs.realpathSync(want));
+  }
+});
+
+test("notes and to-do lists are saved with the map, and the guide can find and read them", async () => {
+  const { id } = await post("maps"), one = await ask(id, "nt-chat", "Plan the garden"), note = b => post(`maps/${id}/note`, { page: "p9", ...b });
+  assert.equal((await note({ note: "nope", text: "x" })).code, 404); assert.equal((await note({ note: "../x", kind: "note" })).code, 400); assert.equal((await note({ note: "n1", kind: "note", x: "1" })).code, 400);
+  assert.equal(saved(id).notes?.length || 0, 0, "refused ones leave nothing");
+  assert.equal((await note({ note: "note-one", kind: "note", text: "Ask about  tulips\n", x: 5.4, y: 1, w: 1, h: 200, by: { turn: one.id, sx: 1, sy: 0, dx: 24, dy: 0 } })).code, 200);
+  assert.equal((await note({ note: "todo-one", kind: "todo", title: "Spring", items: [{ id: "i1", text: "Buy soil", done: true }, { id: "i2", text: "Dig\nbeds" }] })).code, 200);
+  const [a, b] = saved(id).notes; assert.deepEqual([a.text, a.x, a.w, a.by], ["Ask about  tulips\n", 5, 100, { turn: one.id, sx: 1, sy: 0, dx: 24, dy: 0 }]); assert.deepEqual(b.items, [{ id: "i1", text: "Buy soil", done: true }, { id: "i2", text: "Dig beds", done: false }]);
+  await note({ note: "note-one", color: "#12ab9f", w: 300 }); assert.deepEqual([saved(id).notes[0].text, saved(id).notes[0].color], ["Ask about  tulips\n", "#12ab9f"]); assert.equal((await note({ note: "note-one", color: "red;" })).code, 400);
+  const guide = async (...calls) => {
+    await post("guide/clear"); assert.equal((await post("guide/ask", { prompt: calls.map(c => "CALL " + JSON.stringify(c)).join("\n"), page: "p9", map: id, chat: "none", model: "haiku" })).code, 200);
+    for (let i = 0; i < 200; i++) { const t = JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns[0]; if (t.status !== "running") { assert.equal(t.status, "done", t.error); return JSON.parse(t.reply).got.slice(2); } await new Promise(r => setTimeout(r, 30)); }
+  };
+  const [all, todos, hit, tree, full, change] = await guide(["notes", {}], ["notes", { map: id, kind: "todo" }], ["search", { words: ["TULIP"] }], ["outline", { map: id }], ["read", { ids: ["todo-one"] }], ["unbox", { chats: ["note-one"] }]);
+  assert.match(all, /Ask about {2}tulips/); assert.match(all, /next to chat "Plan the garden"/); assert.match(todos, /^1 found[\s\S]*1 of 2 still to do[\s\S]*\[x\] Buy soil\n\[ \] Dig beds/);
+  assert.match(hit, /^No chat matches[\s\S]*1 notes[\s\S]*tulips/); assert.match(tree, /To-do list "Spring", 1 of 2/); assert.match(full, /on its own/); assert.match(change, /^ERROR/);
+  await post("guide/clear"); await note({ note: "note-one", gone: true }); assert.deepEqual(saved(id).notes.map(n => n.id), ["todo-one"]);
+});
+test("the page's settings are kept by the server", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
+  assert.equal((await post("saved", { values: { score: "closed", "cards:x": "[]" } })).code, 200);
+  assert.equal((await post("saved", { values: { score: 1 } })).code, 400);
+  const r = await fetch(base + "/saved.js"), window = {}; new Function("window", await r.text())(window);
+  assert.deepEqual(window.saved, { score: "closed", "cards:x": "[]" }); assert.equal(r.headers.get("cross-origin-resource-policy"), "same-origin");
+  assert.ok(!(await fetch(base + "/api/maps").then(r => r.json())).maps.some(m => !m.id), "its file is not taken for a map");
+  assert.equal((await post("pick", {})).code, 404, "only the desktop app can open a window to choose a folder");
+});
+test("maps are brought along from another data folder, once, with their files", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
+  const old = path.join(tmp, "old/data"), id = "0ld-map"; fs.mkdirSync(path.join(old, "files", id, "f1"), { recursive: true }); fs.mkdirSync(path.join(old, "imports"));
+  const turn = { id: "t1", prompt: "old one", reply: "yes", model: "haiku", status: "running", session: "s-old", tools: [], asks: [], files: [{ id: "f1", name: "a.txt", type: "", size: 2, view: false }] };
+  fs.writeFileSync(path.join(old, id + ".json"), JSON.stringify({ id, title: "Old", updated: 5, nodes: [{ id: "n", parent: null, from: null, turns: [turn] }] }));
+  fs.writeFileSync(path.join(old, "empty.json"), JSON.stringify({ id: "empty", title: "New chat", updated: 9, nodes: [] }));
+  fs.writeFileSync(path.join(old, "files", id, "f1/a.txt"), "hi"); fs.writeFileSync(path.join(old, "imports", id + ".jsonl"), "{}\n"); const was = fs.readFileSync(path.join(old, id + ".json"), "utf8");
+  const r = await post("bring", { folder: path.dirname(old) }); assert.equal(r.brought, 1, r.error); assert.equal(r.latest, id);
+  assert.equal(saved(id).nodes[0].turns[0].status, "stopped"); assert.ok(fs.existsSync(path.join(data, "imports", id + ".jsonl")));
+  assert.equal(await (await fetch(`${base}/api/maps/${id}/files/f1`)).text(), "hi"); assert.equal(fs.readFileSync(path.join(old, id + ".json"), "utf8"), was);
+  assert.deepEqual((({ brought, here }) => [brought, here])(await post("bring", { folder: old })), [0, 1]);
+  assert.equal((await post("bring", { folder: sessions })).code, 400); assert.ok(!fs.existsSync(path.join(data, "empty.json")));
 });
