@@ -250,6 +250,7 @@ function showShape() {
   $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
   const ends = live ? endsOf(list, at) : [], working = ends.filter(busy).length;
   const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
+  $("shape-info").classList.toggle("hint-only", list.length === 1);
   $("shape-info").textContent = !list.length ? "" : list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("combine").hidden = !live || list.length < 2; $("combine").disabled = !!why;
   showSwatch(list);
@@ -303,10 +304,12 @@ $("combine").onclick = () => {
 // The bar stands in the middle of the right side. If the usage card reaches that far up it moves above it, and in a low
 // window the card gets shorter and scrolls.
 function placeShape() {
-  const bar = $("shape"), body = $("score-body"), min = 76; if (bar.hidden) return;
+  const bar = $("shape"), body = $("score-body");
+  if (bar.hidden) return;
+  const min = $("zoom").getBoundingClientRect().bottom + 10;
   body.style.maxHeight = "";
   const h = bar.offsetHeight, over = () => $("corner").getBoundingClientRect().top - 12 - h;
-  if (over() < min && !body.hidden) body.style.maxHeight = Math.max(60, body.offsetHeight - (min - over())) + "px";
+  if (over() < min && !body.hidden) body.style.maxHeight = Math.max(32, body.offsetHeight - (min - over())) + "px";
   bar.style.top = Math.max(min, Math.min((innerHeight - h) / 2, over())) + "px";
 }
 const shapeSizes = new ResizeObserver(placeShape); shapeSizes.observe($("shape")); shapeSizes.observe($("corner"));
@@ -553,8 +556,14 @@ function suggest(box) {
 function drawHits() {
   const list = $("slash"), r = slashBox.getBoundingClientRect();
   list.innerHTML = hits.map((c, i) => `<li role="option" data-i="${i}" aria-selected="${i === hit0}"><b>/${esc(c.name)}</b> ${esc(c.description || "")}</li>`).join("");
-  const w = Math.min(560, innerWidth - 24); list.style.width = w + "px";
-  list.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left)) + "px"; list.style.bottom = innerHeight - r.top + 8 + "px";
+  const width = Math.min(560, room() - 24);
+  list.style.width = width + "px";
+  list.style.left = Math.max(12, Math.min(room() - width - 12, r.left)) + "px";
+  const above = r.top >= innerHeight - r.bottom;
+  list.style.bottom = above ? innerHeight - r.top + 8 + "px" : "auto";
+  list.style.top = above ? "auto" : r.bottom + 8 + "px";
+  list.style.maxHeight = Math.max(0, (above ? r.top : innerHeight - r.bottom) - 20) + "px";
+  list.children[hit0].scrollIntoView({ block: "nearest" });
 }
 function take(i) { slashBox.value = `/${hits[i].name} `; $("slash").hidden = true; slashBox.dispatchEvent(new Event("input")); slashBox.focus({ preventScroll: true }); }
 function pickSuggestion(e) {
@@ -756,7 +765,10 @@ function setFocus(n, to = "last") {
 function frameDock() {
   const d = $("dock"), p = d.querySelector(".frame path"); if (!p || !d.offsetWidth) return;
   p.setAttribute("d", outline(d.offsetWidth, d.offsetHeight));
-  const stick = flowEnd(); $("flow").style.paddingBottom = d.offsetHeight + 56 + "px"; if (stick) $("flow").scrollTop = 1e9;
+  const flow = $("flow"), stick = flowEnd();
+  // Include the footer below the composer and the fade above it.
+  flow.style.paddingBottom = flow.clientHeight - d.getBoundingClientRect().top + 36 + "px";
+  if (stick) flow.scrollTop = flow.scrollHeight;
 }
 new ResizeObserver(frameDock).observe($("dock"));
 function setView(v) {
@@ -1049,9 +1061,10 @@ function frameOn(list, max = 1) {
   if (!list.length) return { ...cam };
   const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w));
   const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + HANG));
-  const w = room() - SIDE * 2, h = innerHeight - TOP - FOOT;
+  const top = Math.max(TOP, $("zoom").getBoundingClientRect().bottom + 10);
+  const w = room() - SIDE * 2, h = innerHeight - top - FOOT;
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
-  return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
+  return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: top + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
 const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o), ...Notes.targets()];
 // Whole tree if it stays readable, otherwise the given card at a comfortable size.
@@ -1065,7 +1078,7 @@ function home(n) {
 // Leaves the view alone if the card will be fully readable where it is, so chats can sit side by side.
 function reveal(n) {
   const x = n.x + (n.w - n.to.w) / 2, y = n.y, X = cam.x + x * cam.k, Y = cam.y + y * cam.k;
-  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < room() && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
+  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > $("zoom").getBoundingClientRect().bottom && X + n.to.w * cam.k < room() && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
   untouched = false;
   animate(fits ? { camera: null, pin: n } : { camera: frameOn([n]), pin: null });
 }
@@ -1118,10 +1131,14 @@ function addUp(cards) {
   }
   return all;
 }
-const scoreOpen = () => (store.get("score") || (innerWidth < 700 ? "closed" : "open")) === "open";
+// Keep the compact layout independent of the preference for a wide map.
+const compactScore = () => room() < 1180 || innerHeight < 660;
+const scoreKey = () => compactScore() ? "score-compact" : "score";
+const scoreOpen = () => (store.get(scoreKey()) || (compactScore() ? "closed" : "open")) === "open";
 function showScore() {
   const list = view === "map" ? selected() : [], box = $("score"); box.hidden = !list.length; if (!list.length) return;
   const more = [...new Set(list.flatMap(n => [n, ...below(n)]))].filter(n => n.turns.length), one = addUp(list), all = more.length > list.length && addUp(more);
+  $("corner").classList.toggle("compact", compactScore());
   const open = scoreOpen(), total = s => s.fresh + s.read + s.write;
   $("score-top").setAttribute("aria-expanded", open); $("score-body").hidden = !open;
   $("score-top").querySelector("span").textContent = open ? `${list.length > 1 ? `${list.length} cards, ` : ""}${plural(one.turns, "turn")}` : `${short(total(one))} in, ${short(one.out)} out`;
@@ -1141,7 +1158,7 @@ function showScore() {
     + row("At API prices", "What this costs with an API key. With a plan it is covered. Agents are counted with the chat that started them.", price)
     + `</tbody></table>${missing ? `<p class="gap">${plural(missing, "turn")} without a record, not counted</p>` : ""}`;
 }
-$("score-top").onclick = () => { store.set("score", scoreOpen() ? "closed" : "open"); showScore(); };
+$("score-top").onclick = () => { store.set(scoreKey(), scoreOpen() ? "closed" : "open"); showScore(); };
 
 function pick(n) { picked = n; paint(); }
 function setOpen(n, on) {
@@ -1289,7 +1306,21 @@ function arrive() {
   }
   if (to.note) { goToNote(to.note); return back(); }
   const n = to.turn && byTurn(to.turn); if (!n) return back();
-  goTo(n); n.fresh = false; back(); if (to.plain && to.turn === last(n).id) return;
+  goTo(n); n.fresh = false; back();
+  if (to.plain && to.turn === last(n).id) {
+    const scroller = view === "read" ? $("flow") : n.chat;
+    if (scroller) {
+      scroller.scrollTop = scroller.scrollHeight;
+      // Branch links can fill the space below a running reply in short windows.
+      const activity = scroller.querySelector(`[data-turn="${to.turn}"] .wait.on`);
+      if (activity) {
+        const top = view === "read" ? $("top").getBoundingClientRect().bottom + 8 : scroller.getBoundingClientRect().top;
+        const scale = view === "read" ? 1 : scroller.getBoundingClientRect().height / scroller.offsetHeight;
+        if (scale > 0) scroller.scrollTop += Math.min(0, activity.getBoundingClientRect().top - top) / scale;
+      }
+    }
+    return;
+  }
   const el = (view === "read" ? $("column") : n.chat)?.querySelector(`[data-turn="${to.turn}"]`); if (!el) return;
   for (const box of to.quote ? [el.querySelector(".reply"), el.querySelector(".you")] : []) if (!el.querySelector("mark[data-found]")) Text.mark(box, to.quote.replace(/\*\*|`/g, ""), { found: "" });
   const marks = [...el.querySelectorAll("mark[data-found]")];
@@ -2247,13 +2278,18 @@ $("flow").addEventListener("click", e => {
   const n = e.target.closest(".fresh") ? focus : byId(e.target.closest(".turn")?.dataset.node); if (n) inChat(e, n);
 });
 
+function togglesCard(e) {
+  return (e.shiftKey || e.metaKey) && e.target.closest(".node") &&
+    !e.target.closest(".compose,a,input,select,textarea,summary,[contenteditable],button:not(.ask,.quote,.open)");
+}
+
 stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
   if (!n) { if (picked && !e.shiftKey && !e.metaKey) pick(null); return; }      // a Shift-click that misses keeps the selection
   if (hit(".mini")) { archiveCards([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
   if (!hit(".fold")) see([n]);
-  if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
+  if (togglesCard(e)) {
     if (!n.turns.length) return;
     const list = selected(), had = list.includes(n), rest = list.filter(x => x !== n);
     picked = extraFor = had ? rest[0] || null : n; extra = rest.filter(x => x !== picked); return paint();
@@ -2273,7 +2309,7 @@ stage.addEventListener("click", e => {
   if (n.opened) { if (picked !== n) pick(n); return; }
   pick(n === picked ? null : n);
 });
-stage.addEventListener("mousedown", e => { if (e.shiftKey && !e.target.closest(".chat,.compose")) e.preventDefault(); });   // no text selection
+stage.addEventListener("mousedown", e => { if (togglesCard(e) || (e.shiftKey && !e.target.closest(".node,.box input"))) e.preventDefault(); });   // no text selection
 stage.addEventListener("dblclick", e => {
   const n = byId(e.target.closest(".node")?.dataset.id);
   if (n && !n.opened && !e.target.closest(".open,.fold,.mini")) toggleOpen(n);
@@ -2319,6 +2355,7 @@ $("zoom-out").onclick = () => zoomBy(1 / 1.3);
 $("fit").onclick = () => { animate({ camera: frameOn(visible()), pin: null }); untouched = true; };
 addEventListener("resize", () => {
   if (!nodes.length) return;
+  frameDock(); showScore();
   for (const n of nodes) measure(n);
   layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null, instant: true });
 });
@@ -2340,7 +2377,7 @@ async function start() {
       beside: () => { const a = here(); return a ? { of: a.to } : { x: (room() / 2 - cam.x) / cam.k, y: (innerHeight / 2 - cam.y) / cam.k }; },
       reveal: s => { untouched = false; animate({ camera: panTo(s.to), pin: null }); } });
     Guide.start({ api, notice, store, page: PAGE_ID, codexModels: () => modelGroups().filter(([label]) => label.startsWith("Codex") || label === "OpenAI, API key").map(([label, models]) => [label, models.map(([id, name]) => [id.replace(/^openai:/, "codex-api:"), name])]), models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
-      resized: () => { if (!nodes.length) return; for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
+      resized: () => { if (!nodes.length) return; showScore(); for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
     return listMaps();
   }
   $("title").textContent = window.SAMPLE.title;

@@ -59,7 +59,7 @@ The buttons are icons in the bar on the right side of the map. Point at one to s
 - "Join into one" shows a line of cards as a single chat, including a chat and a branch that follows from it. If the first chat also went on another way, that part gets its own card.
 - "Reset" goes back to one card per chat for the chats you selected.
 
-Selected cards can be anywhere on the map: scroll or zoom between clicks and the selection stays. Click the empty canvas to clear it.
+Shift-click or Command-click a prompt or reply to toggle an open card in the selection. Selected cards can be anywhere on the map: scroll or zoom between clicks and the selection stays. Click the empty canvas to clear it.
 
 This only changes how the map looks. The Rust server remembers it in `data/page/`, the Node one leaves that to your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
@@ -146,13 +146,13 @@ On the map, a label under a card shows where it stands:
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
 
-The bottom left corner counts the chats on all your maps that are running and those that finished or failed and that you have not viewed yet. Chats that wait for you are counted there too. Click it for the list, and click a chat to go to it, also on another map. "Mark all as viewed" clears the finished ones. Agents are left out, unless one waits for you or you wrote to it yourself.
+The bottom left corner counts the chats on all your maps that are running and those that finished or failed and that you have not viewed yet. Chats that wait for you are counted there too. Click it for the list. Choose a chat to see its latest activity, even on another map. "Mark all as viewed" clears the finished ones. Agents are left out, unless one waits for you or you wrote to it yourself.
 
 ## Usage
 
 How much of your Claude plan and your ChatGPT plan is used, of the last 5 hours and of the week, is shown for both at once: under the prompt box, and on the map in the bottom left corner. It is looked up when you open the page, every 4 minutes and after each reply, so it includes what you use outside of this app. Looking it up uses no tokens. A plan you are not signed in to is left out.
 
-Select one or more cards on the map and a score card in the bottom right corner shows what they used. If other cards follow from them, a second column adds every branch and agent underneath. It updates while Claude works. Click its title to shrink it to one line.
+Select one or more cards on the map and a score card in the bottom right corner shows what they used. If other cards follow from them, a second column adds every branch and agent underneath. It updates while Claude works. Click its title to expand or collapse it. Bluetree remembers this choice separately for compact and large map views.
 
 | Line | What it counts |
 | --- | --- |
