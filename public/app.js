@@ -2219,7 +2219,7 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("manage-maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("manage-maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = $("to-search").hidden = !live;
   if (live) {
     Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing,
       tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },
@@ -2234,8 +2234,6 @@ async function start() {
 }
 // Formula fonts load after their first use, and change what fits in a card.
 document.fonts.addEventListener("loadingdone", () => { for (const n of nodes) if (!n.opened) fillBrief(n); });
-start();
-}
 
 /* ---------- keyword search ---------- */
 
@@ -2272,3 +2270,6 @@ $("search-form").onsubmit = async event => {
     if (request === searchRequest) searchStatus.textContent = err.message;
   }
 };
+
+start();
+}
