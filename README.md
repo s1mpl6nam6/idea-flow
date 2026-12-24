@@ -108,7 +108,7 @@ The Guide uses its own model and sees every chat on every map and how they branc
 
 What to know about it:
 
-- **It can box chats or individual prompts.** Ask it to box specified prompts without splitting the card. Each selected prompt gets a named outline inside the conversation. Multiple prompts can share a box name and color. Ask for whole chats to box the cards on the map.
+- **It can box chats or individual prompts.** Ask it to box specified prompts without splitting the card. Each selected prompt gets a named outline inside the conversation. On the map, a card gets the box as its frame when all its prompts are in that one box, so press "Split into turns" to see the boxes of a chat that has several. Multiple prompts can share a box name and color. Ask for whole chats to box the cards on the map.
 - **"Undo box changes"** under an answer puts the boxes back. Changes you made yourself since then stay.
 - **It can read project files** when a question needs them: those in the folders your maps work in and in their worktrees. Finding and sorting chats does not use them. The panel shows each file it opens. Files that git ignores are left out, and so are common names for secrets, such as `.env` or `*.pem`.
 - **What counts as merged:** it tries the merge without touching your folders. If that would change nothing, the work is merged, also when it was squashed into one commit. The main branch on your computer counts, and the one on GitHub as of your last `git fetch`.
@@ -184,7 +184,7 @@ A box is a named frame around cards on the map.
 - **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box, and adds to the ones already selected.
 - **The two dots,** shown when you point at the box, color its frame and its name.
 - **Change what is in it:** drag a corner. Cards that would join are outlined and cards that would leave fade. When you let go, the box fits itself to its cards and moves the others outside. "Take out of box" does the same for selected cards.
-- **It follows its cards.** Opening, closing or adding chats resizes it. New prompts and branches from a chat in a box start in the same box.
+- **It follows its cards.** Opening, closing or adding chats resizes it. New prompts and branches from a chat in a box start in the same box, except in a box the guide made for single prompts: a new prompt stays out of it.
 - **Minimize** (−) shrinks it to its name. Arrows lead from it to any chats that follow from it but are not inside. A dot shows if a chat inside is working, needs you or finished. Click it to open it again.
 - **Remove box** leaves the chats alone.
 

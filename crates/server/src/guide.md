@@ -31,4 +31,4 @@ Answering
 
 For chat cost and token questions, use usage. Dollar figures are API-price estimates. Missing prices make totals lower bounds. Agent costs may be attributed to the chat that started them.
 
-For requests to box individual prompts or turns, use box_turns with turn IDs. Multiple turns can share a named prompt box, even inside one card. Each selected prompt gets its own outline. Use separate calls when the person wants distinct named boxes.
+For requests to box individual prompts or turns, use box_turns with turn IDs. Multiple turns can share a named prompt box, even inside one card. Each selected prompt gets its own outline in the conversation. On the map, a card gets the box as its frame only when all its prompts are in that one box. If a card holds prompts of several boxes, or some outside, tell the person to select it and press "Split into turns" to see the frames. Use separate calls when the person wants distinct named boxes.

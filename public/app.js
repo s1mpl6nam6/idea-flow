@@ -45,14 +45,15 @@ let extra = [], extraFor = null;                           // cards selected alo
 let archive = new Set();
 const archived = n => archive.has(n.turns?.[0]?.id);
 // Named boxes around cards: { id, title, color, ink, small }, drawn like cards. Turns know which box they are in, so a
-// card is in the box of its first turn, and a draft in the box of the turn it follows from.
+// card is in the box of its first turn, and a draft in the box of the turn it follows from. The guide also makes boxes
+// for single prompts (turnsOnly). Such a box holds a card when every turn of the card is in it. New turns stay out of it.
 let boxes = [];
 const PAD = 32, HEAD = 64, LID_W = 300, LID_H = 60, TAG = 56;         // room around the cards in a box, its title bar, a minimized box, room for the name of a worktree area
 const promptBox = t => t?.box && boxes.find(b => b.id === t.box && b.turnsOnly);
 const boxFor = n => {
-  const turns = n.turns.length ? n.turns : [n.up?.turns.find(t => t.id === n.from)];
-  const id = turns.find(t => t && !promptBox(t))?.box;
-  return id && boxes.find(b => b.id === id && !b.turnsOnly) || null;
+  const turns = n.turns.length ? n.turns : [n.up?.turns.find(t => t.id === n.from)], first = turns.find(t => t && !promptBox(t));
+  if (first) return first.box && boxes.find(b => b.id === first.box) || null;
+  return n.turns.length && n.turns.every(t => t.box === n.turns[0].box) ? promptBox(n.turns[0]) : null;
 };
 // Where a prompt works: { folder, branch, tree }. tree = the top folder of its git worktree, unless that is where the map
 // itself is. A card shows one place only, so a chat that moves goes on in a new card.
@@ -1206,7 +1207,7 @@ function arrive() {
   const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
   if (to.box) {
     const b = boxes.find(b => b.id === to.box);
-    if (b?.turnsOnly) to.turn = nodes.flatMap(n => n.turns).find(t => t.box === b.id)?.id;
+    if (b?.turnsOnly && !inBox(b).length) to.turn = nodes.flatMap(n => n.turns).find(t => t.box === b.id)?.id;
     else { if (b) goToBox(b); return back(); }
   }
   if (to.note) { goToNote(to.note); return back(); }
@@ -1833,6 +1834,7 @@ function newBox(id) {
 function showBox(b) {
   const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
   set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
+  b.el.querySelector("[data-do=context]").hidden = !!b.turnsOnly;
   b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", hasContext(b)); if (document.activeElement !== b.name) b.name.value = b.title;
   showLid(b);
 }
@@ -1874,10 +1876,10 @@ function editContext(id, change) {
 const sayContext = s => $("context-said").textContent = s;
 function openContext(id = "") { fillContext(id); sayContext(""); if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
 function fillContext(id) {
-  if (id && !boxes.some(b => b.id === id)) id = "";
+  if (id && !boxes.some(b => b.id === id && !b.turnsOnly)) id = "";     // new prompts never start in a prompt box, so its context would reach nobody
   const filled = x => { const c = savedContext(x); return c.text || c.files.length; };
   const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : filled(x) ? " ✓" : ""}</option>`;
-  $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
+  $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.filter(b => !b.turnsOnly).map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
   $("context-for").value = id; const { text, files } = nowContext(id); if ($("context-text").value !== text) $("context-text").value = text;
   drawChips($("context-files"), files);
   $("context-text").placeholder = id ? "What should the chats in this box know?" : "What should all your chats know? Facts, decisions, how you like answers…";
@@ -2075,7 +2077,7 @@ $("switcher").onkeydown = e => {
 $("switcher").onclick = e => { if (e.target === $("switcher")) $("switcher").close(); };       // beside the list
 function goToBox(b) {
   $("switcher").close();
-  if (b.turnsOnly) { going = { map: mapId, box: b.id }; return arrive(); }
+  if (b.turnsOnly && !inBox(b).length) { going = { map: mapId, box: b.id }; return arrive(); }
   const list = inBox(b), before = picked && boxFor(picked) === b ? picked : null; if (!list.length) return;
   if (view === "read") setView("map");
   if (!list.some(reached)) {                                 // folded or archived away, or later than the replay has come
