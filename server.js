@@ -45,7 +45,7 @@ const SHARED = " Other chats may be working in this folder too, so to work on an
 
 /* ---------- saved maps ---------- */
 // map  { id, title, updated, folder, nodes: [node], boxes: [box] }
-// box  { id, title, color, ink, small, context }  a named frame around cards: color = outline, ink = title, small = minimized, context = what its chats should know
+// box  { id, title, color, ink, small, context, files }  a named frame around cards: color = outline, ink = title, small = minimized, context and files = what its chats should know
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
 // turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, window, spent, color, box, unseen, marks, files, began, before, place, shown }
 //      place = where it works { folder, branch, tree }, kept up to date while it runs, so also where the next prompt starts
@@ -55,7 +55,7 @@ const SHARED = " Other chats may be working in this folder too, so to work on an
 //      unseen = it finished or failed and the person has not looked at it yet
 //      files = attachments { id, name, type, size, view }, kept in data/files
 //      shown = copies of the files the reply shows, by the path it gives. A step's `pics` are pictures its tool gave back
-//      knows = which shared context the chat has after this turn, told = the text of it if this turn brought it. See context.js
+//      knows = which shared context the chat has after this turn, told = the text and files of it if this turn brought it. See context.js
 //      by = "claude" if Claude wrote the prompt, as it does for the agents it starts
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
 //      with = other chats combined into this one { from, title, turns, text, files, brief, done }: from = the turn each was
@@ -84,14 +84,23 @@ const importOf = m => path.join(IMPORTS, m.id + ".jsonl");
 // Sessions made by this app, so the import list can leave them out.
 const own = new Set(fs.existsSync(OWN) ? fs.readFileSync(OWN, "utf8").split("\n") : []);
 for (const m of maps.values()) for (const n of m.nodes) for (const t of n.turns) if (t.session) own.add(t.session);
+const SHELF = "shared";                              // where the files of shared context are kept, in place of a map id
 const Files = openFiles(path.join(DATA, "files"));
-Files.sweep(maps, id => fs.existsSync(path.join(DATA, id + ".json")));
+Files.sweep(maps, id => id === SHELF || fs.existsSync(path.join(DATA, id + ".json")));
 const CONTEXT = path.join(DATA, "context.md");        // what every chat on every map should know
-let everyChat = ""; try { everyChat = fs.readFileSync(CONTEXT, "utf8"); } catch {}
-const newsFor = (m, turn, knows) => news(knows, everyChat, (m.boxes || []).find(b => b.id === turn.box));
+const CONTEXT_FILES = path.join(DATA, "context-files.jsonl");
+let everyChat = { text: "", files: [] };
+try { everyChat.text = fs.readFileSync(CONTEXT, "utf8"); } catch {}
+try { everyChat.files = fs.readFileSync(CONTEXT_FILES, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch {}
+const newsFor = (m, turn, knows, show) => news(knows, everyChat, (m.boxes || []).find(b => b.id === turn.box), (fresh, had) =>
+  new Map([...show(fresh).map((line, i) => [fresh[i].id, line]), ...had.map(f => [f.id, `- ${Files.find(SHELF, f.id)?.file || f.name} (you have this from earlier in this chat)`])]));
+const toldFiles = t => [...(t.told?.everyFiles || []), ...(t.told?.boxFiles || [])];
+// Files taken out of the shared context stay while a chat still shows that it got them. If a map could not be read, it may need them.
+if (fs.readdirSync(DATA).filter(f => f.endsWith(".json")).length === maps.size) Files.clean(SHELF, new Set([...everyChat.files,
+  ...[...maps.values()].flatMap(m => [...(m.boxes || []).flatMap(b => b.files || []), ...m.nodes.flatMap(n => n.turns.flatMap(toldFiles))])].map(f => f.id)));
 const fileOf = m => path.join(DATA, m.id + ".json");
 function save(m, quiet) {                            // quiet = not a reason to move it up the list
-  if (!maps.has(m.id)) return;
+  if (!maps.has(m.id)) return; tellStatus();
   if (!quiet) m.updated = Date.now();
   const tmp = fileOf(m) + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(m, null, 1)); fs.renameSync(tmp, fileOf(m));
@@ -102,7 +111,29 @@ function save(m, quiet) {                            // quiet = not a reason to 
 const listeners = new Map();                       // map id -> open event streams
 let usage = null;
 const write = (res, data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
-const tell = (m, data) => listeners.get(m.id)?.forEach(res => write(res, data));
+const tell = (m, data) => { listeners.get(m.id)?.forEach(res => write(res, data)); if (data.type !== "delta") tellStatus(); };
+
+// The chats on every map that are at work, wait for the person, or ended without the person having looked. Agents are
+// left out while only Claude talks to them, since the chat that started them stands for them, unless they wait for the person.
+function statusList() {
+  const line = s => s.replace(/\s+/g, " ").trim().slice(0, 160), out = [];
+  for (const m of maps.values()) for (const n of m.nodes) {
+    const t = n.turns.at(-1); if (!t) continue;
+    const works = t.status === "running", asks = works && t.asks?.length > 0; if (!works && !t.unseen) continue;
+    if (n.sub && !asks && (t.by === "claude" || n.turns.length === 1)) continue;
+    out.push({ map: m.id, on: m.title, turn: t.id, title: line(n.sub?.title || n.turns[0].prompt), latest: n.turns.length > 1 ? line(t.prompt) : "", at: t.at || 0,
+      state: asks ? "needs" : works ? "working" : t.status === "failed" ? "failed" : "done" });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+// Goes to every open page, a moment later, so that a chat the person has in front of them is marked as seen before it is counted.
+let statusTimer = null, statusSent = "";
+function tellStatus() {
+  statusTimer ||= setTimeout(() => {
+    statusTimer = null; const chats = statusList(), now = JSON.stringify(chats); if (now === statusSent) return; statusSent = now;
+    for (const list of listeners.values()) for (const res of list) write(res, { type: "chats", chats });
+  }, 200);
+}
 
 function see(m, turns) {
   turns = turns.filter(t => t.unseen); if (!turns.length) return;
@@ -254,10 +285,12 @@ function run(m, node, turn) {
   for (const f of Files.filesOf({ ...turn, files: [] })) Files.remove(m.id, f.id);
   Object.assign(turn, { status: "running", reply: "", shown: undefined, error: null, session: null, file: null, sent: null, unseen: false, tools: [], asks: [],
     marks: (turn.marks || []).filter(h => h.part === "prompt") });          // the reply they were on is being replaced
-  const { note, ...fresh } = newsFor(m, turn, base?.knows); turn.told = undefined; Object.assign(turn, fresh);
+  const mine = files.length ? Files.blocks(m.id, files, pathsOnly) : { out: [] }; let shared = [];
+  const { note, ...fresh } = newsFor(m, turn, base?.knows, list => { const g = Files.given(SHELF, list, pathsOnly, mine.room); shared = g.out; return g.notes; }); turn.told = undefined; Object.assign(turn, fresh);
   if (note && prompt.startsWith("/")) turn.knows = base?.knows;                // a command may not pass it on to Claude, so it comes again
+  const dirs = [...(any ? [Files.dir(m.id)] : []), ...new Set([...history(m, node, turn), turn].flatMap(toldFiles).map(f => path.join(Files.dir(SHELF), f.id)).filter(d => fs.existsSync(d)))];
   const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
-    ...(any ? ["--add-dir", Files.dir(m.id)] : []), "--append-system-prompt", STYLE + (Trees.where(turn.began).repo && (turn.toolset || "full") === "full" ? SHARED : ""), ...TOOLS[turn.toolset || "full"]];
+    ...(dirs.length ? ["--add-dir", ...dirs] : []), "--append-system-prompt", STYLE + (Trees.where(turn.began).repo && (turn.toolset || "full") === "full" ? SHARED : ""), ...TOOLS[turn.toolset || "full"]];
   if (turn.agent) argv.push("--agent", turn.agent);
   if (turn.effort) argv.push("--effort", turn.effort);
   if (SKIP) argv.push("--allow-dangerously-skip-permissions");
@@ -364,7 +397,7 @@ function run(m, node, turn) {
   job.message = (node, prompt, files) => {
     const [task, s] = [...job.subs].find(([, s]) => s.node === node), was = s.turn;
     was.status = "done"; running.delete(was.id); tell(m, { type: "turn", node: node.id, turn: was });
-    const { note, ...fresh } = newsFor(m, was, was.knows);
+    const { note, ...fresh } = newsFor(m, was, was.knows, list => Files.given(SHELF, list, true).notes); fresh.knows.files = was.knows?.files || [];   // it only gets the paths
     newTurn(s, prompt, { sent: "waiting", model: was.model, files, ...fresh }); tell(m, { type: "turn", node: node.id, turn: s.turn });
     // An agent that Claude is waiting for has to move to the background first, or Claude cannot read this until it ends.
     if (node.sub.tool) send({ type: "control_request", request_id: "back" + s.turn.id, request: { subtype: "background_tasks", tool_use_id: node.sub.tool } });
@@ -450,7 +483,7 @@ function run(m, node, turn) {
   child.stderr.setEncoding("utf8"); child.stderr.on("data", d => problem = (problem + d).slice(-4000));
   child.stdin.on("error", () => {});
   send({ type: "control_request", request_id: "start", request: { subtype: "initialize" } });
-  const more = [...(files.length ? Files.blocks(m.id, files, pathsOnly) : []), ...(moved ? [{ type: "text", text: moved }] : []), ...(note ? [{ type: "text", text: note }] : [])];
+  const more = [...shared, ...(note ? [{ type: "text", text: note }] : []), ...mine.out, ...(moved ? [{ type: "text", text: moved }] : [])];
   send({ type: "user", message: { role: "user", content: more.length ? [...more, { type: "text", text: prompt }] : prompt } });
 
   const finish = failure => {
@@ -543,6 +576,10 @@ function goodFolder(m, folder) {
 }
 
 const goodContext = s => { need(s.length <= 50000, "Context can be up to 50,000 characters.", 413); return s.trim(); };
+function goodShared(ids) {
+  need(Array.isArray(ids), "Expected files."); ids = [...new Set(ids)]; need(ids.length <= 20, "Context can have up to 20 files.");
+  return ids.map(id => ({ ...Files.info(need(goodId(id) && Files.find(SHELF, id), "A file is missing. Add it again.")), shared: true }));
+}
 
 function tellBoxes(m) {
   const turns = m.nodes.flatMap(n => n.turns).filter(t => t.box);
@@ -700,12 +737,14 @@ const actions = {
   "POST box"(m, b) {
     need(goodId(b.box), "Bad box id."); for (const k of ["color", "ink"]) need(!b[k] || goodColor(b[k]), "Unknown color.");
     const turns = m.nodes.flatMap(n => n.turns), pick = list => turns.filter(t => Array.isArray(list) && list.includes(t.id)), add = pick(b.add);
+    const context = typeof b.context === "string" ? goodContext(b.context) : null, files = b.files && goodShared(b.files);
     let box = (m.boxes ||= []).find(x => x.id === b.box);
     if (!box) { need(add.length, "That box no longer exists.", 404); m.boxes.push(box = { id: b.box, title: "", color: null, ink: null, small: false }); }
     if (typeof b.title === "string") box.title = text(b.title, 200);
     for (const k of ["color", "ink"]) if (k in b) box[k] = b[k] || null;
     if (typeof b.small === "boolean") box.small = b.small;
-    if (typeof b.context === "string") box.context = goodContext(b.context) || undefined;
+    if (context != null) box.context = context || undefined;
+    if (files) box.files = files.length ? files : undefined;
     for (const t of add) t.box = box.id;
     for (const t of b.gone ? turns : pick(b.out)) if (t.box === box.id) t.box = null;
     tellBoxes(m); save(m); return { ok: true };
@@ -781,9 +820,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (kind === "sessions" && req.method === "GET") return json(200, { sessions: Sessions.list(own) });
     if (kind === "context" && req.method === "POST") {
-      const { text } = await body(req); need(typeof text === "string", "Expected text."); everyChat = goodContext(text);
-      fs.writeFileSync(CONTEXT + ".tmp", everyChat); fs.renameSync(CONTEXT + ".tmp", CONTEXT);
-      for (const list of listeners.values()) for (const res of list) write(res, { type: "context", text: everyChat });
+      const b = await body(req); need(typeof b.text === "string", "Expected text.");
+      everyChat = { text: goodContext(b.text), files: b.files ? goodShared(b.files) : everyChat.files };
+      for (const [file, s] of [[CONTEXT, everyChat.text], [CONTEXT_FILES, everyChat.files.map(f => JSON.stringify(f)).join("\n")]]) { fs.writeFileSync(file + ".tmp", s); fs.renameSync(file + ".tmp", file); }
+      for (const list of listeners.values()) for (const res of list) write(res, { type: "context", ...everyChat });
       return json(200, { ok: true });
     }
     if (kind === "guide") { const act = need(req.method === "POST" && Object.hasOwn(guideActions, id || "") && guideActions[id], "Not found.", 404); act(await body(req)); return json(200, { ok: true }); }
@@ -794,12 +834,12 @@ const server = http.createServer(async (req, res) => {
       return json(200, { folder: FOLDER, modes: MODES, usage,
         maps: [...maps.values()].sort((a, b) => b.updated - a.updated).map(({ id, title }) => ({ id, title })) });
     }
-    const m = need(maps.get(id), "That map no longer exists.", 404);
+    const m = id === SHELF && action === "files" ? null : need(maps.get(id), "That map no longer exists.", 404);
     if (req.method === "GET" && action === "events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       if (!listeners.has(id)) listeners.set(id, new Set());
       res.page = url.searchParams.get("page");
-      listeners.get(id).add(res); write(res, { type: "map", map: m, home: homeOf(m), usage, guide: Guide.state(), context: everyChat });
+      listeners.get(id).add(res); write(res, { type: "map", map: m, home: homeOf(m), usage, guide: Guide.state(), context: everyChat.text, contextFiles: everyChat.files, chats: statusList() });
       recall(m).catch(e => console.error("Could not look up usage: " + e.message));
       const beat = setInterval(() => res.write(": hi\n\n"), 25000);
       return req.on("close", () => { clearInterval(beat); listeners.get(id).delete(res); });

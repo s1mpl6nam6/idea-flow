@@ -282,6 +282,24 @@ test("a finished turn is unseen until the person looks at it or replies", async 
   await post(`maps/${id}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await post(`maps/${id}/stop`, { node: "a" }); await settle(id, "a");
   assert.deepEqual(unseen(), [false, false, false], "stopping it yourself is not news"); assert.equal((await post(`maps/${id}/seen`, {})).code, 400);
 });
+test("every page hears which chats on all maps are running, waiting or not viewed yet", async () => {
+  const one = (await post("maps")).id, two = (await post("maps")).id, stop = new AbortController();
+  const res = await fetch(`${base}/api/maps/${one}/events`, { signal: stop.signal }); let chats, buffer = "";
+  (async () => { const text = new TextDecoder(); for await (const c of res.body) { buffer += text.decode(c, { stream: true }); const parts = buffer.split("\n\n"); buffer = parts.pop();
+    for (const p of parts) if (p.startsWith("data: ")) { const e = JSON.parse(p.slice(6)); if (e.chats) chats = e.chats; } } })().catch(() => {});
+  const states = () => (chats || []).filter(c => c.map === two).map(c => `${c.title}|${c.latest}|${c.state}`).sort();
+  const until = async want => { for (let i = 0; i < 60; i++) { if (JSON.stringify(states()) === JSON.stringify(want)) return; await new Promise(r => setTimeout(r, 50)); } assert.deepEqual(states(), want); };
+  const a = await ask(two, "a", "first  thing"); await until(["first thing||done"]);
+  await post(`maps/${two}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await until(["first thing|SLOW|working"]);
+  await post(`maps/${two}/stop`, { node: "a" }); await until([]);
+  const b = await ask(two, "b", "FAIL", { parent: "a", from: a.id }); await until(["FAIL||failed"]);
+  await post(`maps/${two}/seen`, { turns: [b.id] }); await until([]);
+  await post(`maps/${two}/prompt`, { node: "c", prompt: "BASH", model: "haiku" }); await until(["BASH||needs"]);
+  await post(`maps/${two}/stop`, { node: "c" }); await until([]);
+  await post(`maps/${two}/prompt`, { node: "d", prompt: "AGENT", model: "haiku" }); await until(["AGENT||working"]);
+  await post(`maps/${two}/delete`, { node: "a" }); await post(`maps/${two}/delete`, { node: "c" }); await post(`maps/${two}/delete`, { node: "d" }); await until([]);
+  stop.abort();
+});
 test("boxes: branches and new turns start in the box of the turn they follow, and empty boxes go away", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "one"), box = more => post(`maps/${id}/box`, { box: "x", ...more });
   const where = () => Object.fromEntries(saved(id).nodes.flatMap(n => n.turns).map(t => [t.prompt, t.box || null]));
@@ -343,6 +361,25 @@ test("shared context reaches every chat with its next prompt, once, and boxes ad
   assert.match(note(await ask(id, "a", "seven")), /feet/, "again when the session was lost");
   await every(""); assert.match(note(await ask(id, "a", "/cmd")), /<for_every_chat>\(empty\)/); assert.match(note(await ask(id, "a", "eight")), /\(empty\)/, "again after a command"); assert.equal(note(await ask(id, "a", "nine")), undefined);
   assert.equal((await every("x".repeat(50001))).code, 413); assert.equal((await every(5)).code, 400); assert.equal((await post("context", { text: "x" }, { origin: "https://evil.example" })).code, 403);
+});
+test("shared context can hold files, and each chat is shown them once", async () => {
+  const { id } = await post("maps"), png = Buffer.from("\x89PNG\r\n\x1a\n1234", "latin1");
+  const up = async (name, body) => (await fetch(`${base}/api/maps/shared/files?name=${name}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body })).json();
+  const logo = await up("logo.png", png), facts = await up("facts.md", "# the sky is green"), zip = await up("x.zip", Buffer.from([80, 75, 0, 255])), note = t => t.got.blocks?.find(b => b.text?.startsWith("<shared_context>"))?.text;
+  const kinds = t => (t.got.blocks || []).map(b => b.type);
+  assert.equal((await post("context", { text: "", files: [logo.id, facts.id] })).code, 200);
+  const one = await ask(id, "a", "one"); assert.deepEqual(kinds(one), ["image", "text", "text", "text"]); assert.equal(one.got.blocks[0].source.data, png.toString("base64")); assert.match(one.got.blocks[1].text, /sky is green/);
+  assert.match(note(one), /<for_every_chat>\nFiles:\n- .*logo\.png \(shown above\)\n- .*facts\.md \(shown above\)/); assert.deepEqual(one.told.everyFiles.map(f => f.name), ["logo.png", "facts.md"]);
+  assert.equal(one.got.dir, path.join(data, "files/shared", logo.id), "it may open these files, and no others from there");
+  assert.equal(note(await ask(id, "a", "two")), undefined, "sent once");
+  await post("context", { text: "Hi" }); const three = await ask(id, "a", "three"); assert.deepEqual(kinds(three), ["text", "text"], "new text does not send the files again"); assert.match(note(three), /Hi\n\nFiles:\n- .*logo\.png \(you have this/);
+  await post(`maps/${id}/box`, { box: "x", add: [three.id], files: [zip.id] }); const four = await ask(id, "a", "four"); assert.match(note(four), /<for_this_group>\nFiles:\n- .*x\.zip \(open it/); assert.equal(saved(id).boxes[0].files[0].name, "x.zip");
+  await post("context", { text: "", files: [facts.id] }); const five = await ask(id, "a", "five"); assert.doesNotMatch(note(five), /logo/); assert.deepEqual(kinds(five), ["text", "text"]);
+  for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.match((await ask(id, "a", "six")).got.blocks[0].text, /sky is green/, "again when the session was lost");
+  const got = await fetch(`${base}/api/maps/shared/files/${logo.id}`); assert.equal(got.headers.get("content-type"), "image/png"); assert.equal((await fetch(`${base}/api/maps/shared/events`)).status, 404);
+  for (const bad of [["nope"], ["../" + logo.id], "x", Array.from({ length: 21 }, (_, i) => "f" + i)]) assert.equal((await post("context", { text: "", files: bad })).code, 400);
+  await post("context", { text: "", files: [] }); assert.match(note(await ask(id, "a", "seven")), /<for_every_chat>\(empty\)/);
 });
 test("shared context reaches an agent at work", async () => {
   const { id } = await post("maps"); await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "opus" });

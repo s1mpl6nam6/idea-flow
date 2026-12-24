@@ -211,8 +211,10 @@ function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
   $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
-  $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
-  const ends = live ? endsOf(list, at) : []; $("combine").hidden = ends.length < 2; $("combine").disabled = ends.some(busy);
+  const ends = live ? endsOf(list, at) : [], working = ends.filter(busy).length;
+  const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
+  $("shape-info").textContent = list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  $("combine").hidden = !live || list.length < 2; $("combine").disabled = !!why;
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
 
@@ -306,8 +308,7 @@ function composer(n) {
   pickFiles.onchange = () => { attach(n, pickFiles.files); pickFiles.value = ""; };
   box.onpaste = e => {
     const list = [...e.clipboardData.files];
-    // Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
-    if (!list.length || (list.length === 1 && list[0].name === "image.png" && e.clipboardData.getData("text/plain").trim())) return;
+    if (!list.length || onlyLooks(e, list)) return;
     e.preventDefault(); attach(n, list);
   };
   f.querySelector(".chips").onclick = e => { const b = e.target.closest("button"); if (b) { n.files = n.files.filter(x => x.key !== b.dataset.key); showChips(n); } };
@@ -399,17 +400,22 @@ $("places").onclose = () => { placing = null; };
 // n.files = what is attached to the prompt being written: { key, name, size, done } and, once saved, what the server says about it
 const bytes = b => b < 1000 ? `${b} B` : b < 1e6 ? `${Math.round(b / 1000)} kB` : `${(b / 1e6).toFixed(1)} MB`;
 const isImage = f => !!f.view || !!f.type?.startsWith("image/") || /\.svg$/i.test(f.name);
-const fileUrl = (f, view) => `/api/maps/${mapId}/files/${f.id}${view ? "?view" : ""}`;
+const fileUrl = (f, view) => `/api/maps/${f.shared ? "shared" : mapId}/files/${f.id}${view ? "?view" : ""}`;
 const picture = f => `<img src="${esc(fileUrl(f, true))}" alt="${esc(f.name)}" draggable="false">`;
 function fillChips(form, n) {
-  const box = form.querySelector(".chips"), list = n.files || []; box.hidden = !list.length;
-  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}<b>${esc(f.name)}</b><span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${f.key}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
+  drawChips(form.querySelector(".chips"), n.files || []);
+}
+function drawChips(box, list) {
+  box.hidden = !list.length;
+  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}${f.id && f.shared ? `<a href="${esc(fileUrl(f))}" target="_blank" rel="noreferrer" title="${esc(f.name)}">${esc(f.name)}</a>` : `<b>${esc(f.name)}</b>`}<span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${esc(f.key || f.id)}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
 }
 function showChips(n) {
   for (const f of forms(n)) fillChips(f, n);
   if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
 }
 const fileLinks = list => list.map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+// Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
+const onlyLooks = (e, list) => list.length === 1 && list[0].name === "image.png" && !!e.clipboardData.getData("text/plain").trim();
 const looked = s => s.name === "Read" && !!s.pics?.length;
 async function upload(url, data) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data }), out = await res.json();
@@ -425,23 +431,26 @@ async function smaller(file) {
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
 }
+async function storeFile(file, map) {
+  if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
+  const base = `/api/maps/${map}/files`, saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file), view = await smaller(file);
+  return view ? upload(`${base}/${saved.id}`, view) : saved;
+}
+const whyNot = (file, e) => `Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`;
 function attach(n, list) {
   if (!live || !list.length) return;
   n.files ||= [];
   const room = 20 - n.files.length; if (list.length > room) notice("You can attach up to 20 files at once.");
-  const base = `/api/maps/${mapId}/files`;
+  const map = mapId;
   for (const file of [...list].slice(0, room)) {
     const f = { key: newId(), name: file.name, size: file.size }; n.files.push(f);
     // The card may be rebuilt while this runs, so look up who has the file now.
     const holders = () => nodes.filter(x => x.files?.includes(f));
     f.done = (async () => {
       try {
-        if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
-        let saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file);
-        const view = await smaller(file); if (view) saved = await upload(`${base}/${saved.id}`, view);
-        Object.assign(f, saved); holders().forEach(showChips); return true;
+        Object.assign(f, await storeFile(file, map)); holders().forEach(showChips); return true;
       } catch (e) {
-        notice(`Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`);
+        notice(whyNot(file, e));
         for (const x of holders()) { x.files = x.files.filter(y => y !== f); showChips(x); }
         return false;
       }
@@ -456,12 +465,14 @@ let dropMark = null;
 function markDrop(el) { if (el === dropMark) return; dropMark?.classList.remove("dropping"); dropMark = el; el?.classList.add("dropping"); }
 addEventListener("dragover", e => {
   if (!hasFiles(e)) return; e.preventDefault();
+  if ($("context").open) { e.dataTransfer.dropEffect = "copy"; return markDrop($("context")); }
   const n = document.querySelector("dialog[open]") ? null : dropOn(e); e.dataTransfer.dropEffect = n ? "copy" : "none";
   markDrop(n ? (view === "read" ? $("dock") : n.el) : null);
 });
 addEventListener("dragleave", e => { if (!e.relatedTarget) markDrop(null); });
 addEventListener("drop", e => {
   if (!hasFiles(e)) return; e.preventDefault(); markDrop(null);
+  if ($("context").open) return attachContext(e.dataTransfer.files);
   const n = document.querySelector("dialog[open]") ? null : dropOn(e); if (!n) return;
   const list = [...e.dataTransfer.files]; if (view === "map" && !n.opened) toggleOpen(n);
   attach(n, list);
@@ -521,7 +532,7 @@ function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
-  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
     <div class="who">${n.sub ? esc(agentName(n)) : "Claude"}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
@@ -538,16 +549,16 @@ function fillTurn(el, n, t) {
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
   part("told", t.told ? JSON.stringify(t.told) : "-", box => {
-    box.hidden = !t.told; if (!t.told) return; const { every, box: inside, title } = t.told;
-    box.querySelector("summary").textContent = every || inside ? "Sent with your shared context" : "Told that the shared context is gone";
-    box.querySelector("div").innerHTML = [["Every chat", every], [title ? `Box “${title}”` : "Its box", inside]].filter(x => x[1]).map(([who, s]) => `<b>${esc(who)}</b><pre>${esc(s)}</pre>`).join("");
+    box.hidden = !t.told; if (!t.told) return; const { every, everyFiles = [], box: inside, boxFiles = [], title } = t.told;
+    box.querySelector("summary").textContent = every || inside || everyFiles.length || boxFiles.length ? "Sent with your shared context" : "Told that the shared context is gone";
+    box.querySelector("div").innerHTML = [["Every chat", every, everyFiles], [title ? `Box “${title}”` : "Its box", inside, boxFiles]].filter(x => x[1] || x[2].length).map(([who, s, files]) => `<b>${esc(who)}</b>${s ? `<pre>${esc(s)}</pre>` : ""}<div class="files">${fileLinks(files)}</div>`).join("");
   });
   part("joined", (t.with || []).map(w => w.from + !!w.done + !!byTurn(w.from)).join() || "-", box => {
     box.hidden = !t.with?.length; if (box.hidden) return;
     box.querySelector("summary").textContent = `Combined with ${plural(t.with.length, "other chat")}`;
     box.querySelector("div").innerHTML = t.with.map(w => { const c = byTurn(w.from); return `<b>${esc(cardName(w.from, w.title))}</b>${w.done ? " (summary)" : ""}${c ? ` <button class="link goto" data-to="${esc(c.id)}">Go to it</button>` : ""}<pre>${esc(w.text)}</pre>`; }).join("");
   });
-  part("files", (t.files || []).map(x => x.id).join() || "-", box => {
+  part("sent-files", (t.files || []).map(x => x.id).join() || "-", box => {
     box.innerHTML = fileLinks(t.files || []);
   });
   part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "") + (s.pics?.length || "")).join() + t.status, box => {
@@ -1137,13 +1148,49 @@ function arrive() {
   const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
   if (to.box) { const b = boxes.find(b => b.id === to.box); if (b) goToBox(b); return back(); }
   const n = to.turn && byTurn(to.turn); if (!n) return back();
-  goTo(n); n.fresh = false; back();
+  goTo(n); n.fresh = false; back(); if (to.plain && to.turn === last(n).id) return;
   const el = (view === "read" ? $("column") : n.chat)?.querySelector(`[data-turn="${to.turn}"]`); if (!el) return;
   for (const box of to.quote ? [el.querySelector(".reply"), el.querySelector(".you")] : []) if (!el.querySelector("mark[data-found]")) Text.mark(box, to.quote.replace(/\*\*|`/g, ""), { found: "" });
   const marks = [...el.querySelectorAll("mark[data-found]")];
   (marks[0] || el).scrollIntoView({ block: marks.length ? "center" : "start" }); stage.scrollTo(0, 0); el.classList.toggle("found", !marks.length);
   setTimeout(() => { el.classList.remove("found"); for (const m of marks) { const up = m.parentNode; m.replaceWith(...m.childNodes); up?.normalize(); } }, 6000);
 }
+
+/* ---------- chats at work and not looked at yet, on every map ---------- */
+
+let chatsNow = [];
+const GROUPS = [["needs", "Waiting for you", ["needs"]], ["working", "Running", ["working"]], ["done", "Finished, not viewed", ["done", "failed"]]];
+const inGroup = states => chatsNow.filter(c => states.includes(c.state));
+function showChats(list) {
+  chatsNow = list; $("status").hidden = false;
+  const [needs, working, ended] = GROUPS.map(g => inGroup(g[2]).length);
+  const html = (needs ? `<span data-state="needs"><i></i>${needs} waiting</span>` : "") + `<span data-state="${working ? "working" : ""}"><i></i>${working} running</span><span data-state="${ended ? "done" : ""}"><i></i>${ended} unviewed</span>`;
+  if ($("status-top").dataset.now !== html) { $("status-top").innerHTML = html; $("status-top").dataset.now = html; }
+  document.body.style.setProperty("--status", $("status-top").offsetWidth + "px");
+  if (!$("status-list").hidden) listChats();
+}
+function listChats() {
+  const box = $("status-list"), at = box.contains(document.activeElement) ? document.activeElement.dataset.turn || "" : null, y = box.scrollTop;
+  box.innerHTML = GROUPS.map(([kind, label, states]) => {
+    const list = inGroup(states); if (!list.length) return "";
+    return `<section><div><h2>${label}</h2>${kind === "done" ? `<button class="link" data-all>Mark all as viewed</button>` : ""}</div>` + list.map(c => {
+      const more = [c.state === "failed" && "Failed", c.map !== mapId && c.on, c.latest].filter(Boolean).join(" · ");
+      return `<button class="to" data-turn="${esc(c.turn)}" data-state="${c.state}"><i></i><b>${esc(c.title)}</b>${more ? `<span>${esc(more)}</span>` : ""}</button>`;
+    }).join("") + "</section>";
+  }).join("") || "<p>No chat is running, and you have seen every reply.</p>";
+  box.scrollTop = y;
+  if (at !== null) ([...box.querySelectorAll(".to")].find(b => b.dataset.turn === at) || box.querySelector(".to") || $("status-top")).focus({ preventScroll: true });
+}
+function openStatus(on) { $("status-list").hidden = !on; $("status-top").setAttribute("aria-expanded", on); if (on) { hideSelection(); listChats(); } }
+const viewed = list => { for (const map of new Set(list.map(c => c.map))) api(`maps/${map}/seen`, { turns: list.filter(c => c.map === map).map(c => c.turn) }).catch(e => notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message)); };
+$("status-top").onclick = () => openStatus($("status-list").hidden);
+$("status-list").onclick = e => {
+  if (e.target.closest("[data-all]")) return viewed(inGroup(["done", "failed"]));
+  const c = chatsNow.find(c => c.turn === e.target.closest(".to")?.dataset.turn); if (!c) return;
+  openStatus(false); if (c.state === "done" || c.state === "failed") viewed([c]);
+  onEvent.guideGo({ map: c.map, turn: c.turn, plain: true });
+};
+addEventListener("pointerdown", e => { if (!$("status-list").hidden && !$("status").contains(e.target)) openStatus(false); }, true);
 
 /* ---------- talking to the server ---------- */
 
@@ -1233,8 +1280,9 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = e.context || ""; showContext(); arrive(); },
-  context({ text }) { everyChat = text; showContext(); },
+  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
+  chats(e) { showChats(e.chats); },
+  context({ text, files }) { everyChat = { text, files }; showContext(); },
   ...Guide.on,
   guideGo(e) {
     going = e; if (e.map === mapId) return arrive();
@@ -1346,7 +1394,8 @@ function load(map, smooth = false) {
   untouched = !same || untouched;
   const latest = nodes.filter(n => !n.sub).reduce((a, n) => (last(n)?.at || 0) >= (last(a)?.at || 0) ? n : a);
   const sel = [picked, extra];
-  setFocus(find(focusWas) || latest); if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
+  setFocus((going?.map === map.id && going.turn && byTurn(going.turn)) || find(focusWas) || latest);   // on the way to a chat, no other counts as seen
+  if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
   if (same) $("flow").scrollTop = flowAt; else loadCatalog();
   if (view === "map") paint();
 }
@@ -1539,7 +1588,7 @@ const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n)
 
 function fillBoxes(list) {
   for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
-  boxes = list.map(({ id, title, color, ink, small, context }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context }));
+  boxes = list.map(({ id, title, color, ink, small, context, files }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context, files }));
   boxes.forEach(showBox); showContext(); if ($("switcher").open) listBoxes();
 }
 function newBox(id) {
@@ -1558,7 +1607,7 @@ function newBox(id) {
     if (what === "small" || what === "open") { minimize(b, what === "small"); if (!e.detail) (b.small ? b.lid : el.querySelector("[data-do=small]")).focus({ preventScroll: true }); }
     else if (what === "context") openContext(b.id);
     else if (what === "gone") {
-      if (!b.context || button.dataset.sure) return send({ gone: true });
+      if (!hasContext(b) || button.dataset.sure) return send({ gone: true });
       button.dataset.sure = 1; button.textContent = "Delete its context too?"; setTimeout(() => { delete button.dataset.sure; button.textContent = "Remove box"; }, 4000);
     }
     else {
@@ -1572,12 +1621,12 @@ function newBox(id) {
 function showBox(b) {
   const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
   set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
-  b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", !!b.context); if (document.activeElement !== b.name) b.name.value = b.title;
+  b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", hasContext(b)); if (document.activeElement !== b.name) b.name.value = b.title;
   showLid(b);
 }
 function boxFacts(b) {
   const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (b.context ? " + context" : ""), kind, label };
+  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (hasContext(b) ? " + context" : ""), kind, label };
 }
 function showLid(b) {
   const { title, count, kind, label } = boxFacts(b);
@@ -1600,42 +1649,70 @@ function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed
 
 /* ---------- shared context: what every chat, or every chat in a box, should know ---------- */
 
-let everyChat = "";
-const unsaved = new Map();                                 // "" for every chat, or a box id -> text not saved yet, kept when the window is closed
-const savedContext = id => id ? boxes.find(b => b.id === id)?.context || "" : everyChat;
-function openContext(id = "") { fillContext(id); $("context-said").textContent = ""; if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
+let everyChat = { text: "", files: [] };
+const unsaved = new Map();                                 // "" for every chat, or a box id -> { text, files } not saved yet, kept when the window is closed
+const hasContext = b => !!(b.context || b.files?.length);
+const savedContext = id => { if (!id) return everyChat; const b = boxes.find(b => b.id === id); return { text: b?.context || "", files: b?.files || [] }; };
+const nowContext = id => unsaved.get(id) || savedContext(id);
+function editContext(id, change) {
+  const d = { ...nowContext(id), ...change }, was = savedContext(id), ids = list => list.map(f => f.id || f.key).join();
+  d.text === was.text && ids(d.files) === ids(was.files) ? unsaved.delete(id) : unsaved.set(id, d);
+  if ($("context").open) fillContext($("context-for").value);
+}
+const sayContext = s => $("context-said").textContent = s;
+function openContext(id = "") { fillContext(id); sayContext(""); if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
 function fillContext(id) {
   if (id && !boxes.some(b => b.id === id)) id = "";
-  const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : savedContext(x) ? " ✓" : ""}</option>`;
+  const filled = x => { const c = savedContext(x); return c.text || c.files.length; };
+  const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : filled(x) ? " ✓" : ""}</option>`;
   $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
-  $("context-for").value = id; const text = unsaved.get(id) ?? savedContext(id); if ($("context-text").value !== text) $("context-text").value = text;
+  $("context-for").value = id; const { text, files } = nowContext(id); if ($("context-text").value !== text) $("context-text").value = text;
+  drawChips($("context-files"), files);
   $("context-text").placeholder = id ? "What should the chats in this box know?" : "What should all your chats know? Facts, decisions, how you like answers…";
   $("context-why").textContent = `${id ? "Chats in this box get this on top of what every chat gets." : "Every chat gets this."} They see a change with their next prompt.`;
-  $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id);
+  $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id) || savingContext;
 }
 function showContext() {
-  $("to-context").classList.toggle("knows", !!everyChat || boxes.some(b => b.context));
+  $("to-context").classList.toggle("knows", !!everyChat.text || !!everyChat.files.length || boxes.some(hasContext));
   for (const id of unsaved.keys()) if (id && !boxes.some(b => b.id === id)) unsaved.delete(id);
   if ($("context").open) fillContext($("context-for").value);
 }
+function attachContext(list) {
+  const id = $("context-for").value, room = 20 - nowContext(id).files.length; list = [...list]; sayContext(list.length > room ? "Context can have up to 20 files." : "");
+  for (const file of list.slice(0, Math.max(0, room))) {
+    const f = { key: newId(), name: file.name, size: file.size }, holders = () => [...unsaved].filter(([, d]) => d.files.includes(f)).map(([id]) => id);
+    f.done = storeFile(file, "shared").then(saved => { Object.assign(f, saved, { shared: true }); holders().forEach(id => editContext(id, {})); return true; },
+      e => { sayContext(whyNot(file, e)); holders().forEach(id => editContext(id, { files: nowContext(id).files.filter(x => x !== f) })); return false; });
+    editContext(id, { files: [...nowContext(id).files, f] });
+  }
+}
 $("to-context").onclick = () => openContext(view === "map" && picked && boxFor(picked)?.id || "");
 $("context-close").onclick = () => $("context").close();
-$("context-for").onchange = e => { $("context-said").textContent = ""; fillContext(e.target.value); };
-$("context-text").oninput = e => {
-  const id = $("context-for").value, text = e.target.value; text === savedContext(id) ? unsaved.delete(id) : unsaved.set(id, text);
-  $("context-said").textContent = ""; fillContext(id);
-};
+$("context-for").onchange = e => { sayContext(""); fillContext(e.target.value); };
+$("context-text").oninput = e => { sayContext(""); editContext($("context-for").value, { text: e.target.value }); };
 $("context-text").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("context").querySelector("form").requestSubmit(); } };
-$("context-undo").onclick = () => { const id = $("context-for").value; unsaved.delete(id); fillContext(id); $("context-text").focus(); };
+$("context").addEventListener("paste", e => { const list = [...e.clipboardData.files]; if (!list.length || onlyLooks(e, list)) return; e.preventDefault(); attachContext(list); });
+$("context-add").onclick = () => $("context-pick").click();
+$("context-pick").onchange = e => { attachContext(e.target.files); e.target.value = ""; };
+$("context-files").onclick = e => { const key = e.target.closest("button")?.dataset.key, id = $("context-for").value; if (key) { sayContext(""); editContext(id, { files: nowContext(id).files.filter(f => (f.key || f.id) !== key) }); $("context-add").focus(); } };
+$("context-undo").onclick = () => { const id = $("context-for").value; unsaved.delete(id); sayContext(""); fillContext(id); $("context-text").focus(); };
+let savingContext = false;
 $("context").querySelector("form").onsubmit = async e => {
-  e.preventDefault(); const id = $("context-for").value, text = unsaved.get(id); if (text == null) return;
+  e.preventDefault(); const id = $("context-for").value, map = mapId; if (!unsaved.has(id) || savingContext) return;
+  savingContext = true; sayContext("Saving…"); fillContext(id);
   try {
-    await (id ? api(`maps/${mapId}/box`, { box: id, context: text }) : api("context", { text }));
-    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = text.trim(); showBox(b); } } else everyChat = text.trim();
-    if (unsaved.get(id) === text) unsaved.delete(id); showContext();
+    if (!(await Promise.all(unsaved.get(id).files.map(f => f.done ?? true))).every(Boolean)) return;       // it says which one failed
+    const d = unsaved.get(id); if (!d || (id && map !== mapId)) return sayContext("");
+    if (d.files.some(f => !f.id)) return sayContext("A file is still being added. Save again in a moment.");
+    const files = d.files.map(f => f.id), text = d.text;
+    await (id ? api(`maps/${map}/box`, { box: id, context: text, files }) : api("context", { text, files }));
+    const saved = { text: text.trim(), files: d.files.map(({ key, done, ...f }) => f) };
+    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = saved.text; b.files = saved.files; showBox(b); } } else everyChat = saved;
+    if (unsaved.get(id) === d) unsaved.delete(id);
     const n = nodes.filter(n => busy(n) && (!id || boxFor(n)?.id === id)).length;
-    $("context-said").textContent = `Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`;
-  } catch (e) { $("context-said").textContent = e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`; }
+    sayContext(`Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`);
+  } catch (e) { sayContext(e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`); }
+  finally { savingContext = false; showContext(); }
 };
 
 // Dragging out an area, either over the canvas (to select cards or make a box) or by a corner of a box. A card
@@ -1660,7 +1737,8 @@ function endDrag(done) {
   }
   if (!done) return;
   if (make) { setDrawing(false); return boxUp(list); }
-  picked = extraFor = list[0] || null; extra = list.slice(1); paint();
+  const all = [...new Set([...selected(), ...list])]; if (!all.length) return;      // adds to what was selected, which may be far away
+  picked = extraFor = all[0]; extra = all.slice(1); paint();
 }
 addEventListener("pointermove", e => {
   if (e.pointerId !== area?.id) return;
@@ -1862,7 +1940,7 @@ $("flow").addEventListener("click", e => {
 stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
-  if (!n) { if (picked) pick(null); return; }
+  if (!n) { if (picked && !e.shiftKey && !e.metaKey) pick(null); return; }      // a Shift-click that misses keeps the selection
   if (hit(".mini")) { putAway([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
   if (!hit(".fold")) see([n]);
   if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
@@ -1915,6 +1993,7 @@ addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (area || drawing) { if (area) endDrag(false); return setDrawing(false); }
   if (document.querySelector("dialog[open]")) return;
+  if (!$("status-list").hidden) { openStatus(false); return $("status-top").focus({ preventScroll: true }); }
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
   if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
 });

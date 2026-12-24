@@ -18,6 +18,8 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 - "Join into one" shows a line of cards as a single chat, including a chat and a branch that follows from it. If the first chat also went on another way, that part gets its own card.
 - "Reset" goes back to one card per chat for the chats you selected.
 
+Selected cards can be anywhere on the map: scroll or zoom between clicks and the selection stays. Click the empty canvas to clear it.
+
 This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
 ## The guide
@@ -42,14 +44,16 @@ What to know about it:
 
 ## Shared context
 
-Write down once what your chats should know: facts, decisions, how you like answers. Press "Context", or Ctrl+A and then `c`.
+Write down once what your chats should know: facts, decisions, how you like answers. Press "Context", or Ctrl+A and then `c`. It can hold text and up to 20 files: use the button, paste, or drop them on the window.
 
-- **Every chat, on every map** is one text that all chats get.
+- **Every chat, on every map** is what all chats get.
 - **A box** can have its own, for the chats in it, on top of the first. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
 
 After a change, each chat gets the new version with its next prompt, including old and imported chats and agents you write to. It replaces the version the chat had, and clearing it tells the chat that it is gone. The same happens when a chat is moved into, out of or between boxes with context. A chat that is working when you save gets it with your next prompt there.
 
-The text is sent only when it changed for that chat, so it does not cost anything again on every prompt. It is sent once more after a chat was summarised to free up space, and after a `/` command, which may not pass it on. "Sent with your shared context" above a prompt shows what went along.
+It is sent only when it changed for that chat, not with every prompt. A chat is shown each file once: after a change to the text it is only reminded of the files it has. Every chat that gets an image or PDF pays for it in tokens once, so large ones add up over many chats. It is sent once more after a chat was summarised to free up space, and after a `/` command, which may not pass it on. "Sent with your shared context" above a prompt shows what went along.
+
+Claude sees files as it does [attachments](#attachments): images, PDFs up to 10 MB and text files up to 60 kB directly, and the path for anything else. An agent that is at work gets the paths. Files are copied, so to update one, remove it and add the new version. They are kept in `data/files/shared/`, and once no chat refers to one any more, it is deleted when the server starts, at the earliest a day after it was added.
 
 Removing a box deletes its context, and so does taking out its last chat. The guide does not get shared context. The text for every chat is in `data/context.md`; change it in the app, because the file is read only when the server starts.
 
@@ -61,6 +65,8 @@ On the map, a label under a card shows where it stands:
 - **Waiting for you:** it needs an answer or your permission.
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
+
+The bottom left corner counts the chats on all your maps that are running and those that finished or failed and that you have not viewed yet. Chats that wait for you are counted there too. Click it for the list, and click a chat to go to it, also on another map. "Mark all as viewed" clears the finished ones. Agents are left out, unless one waits for you or you wrote to it yourself.
 
 ## Usage
 
@@ -81,6 +87,8 @@ Tries that failed or were stopped count too, as far as Claude Code reported them
 
 Select two or more cards (Shift-click) and press **Combine**. A new chat appears that knows all of them. The chats you combine stay as they are.
 
+They can be anywhere on the same map. The button is gray, and the text beside it says why, while one of them is still working, or when one follows from all the others: a chat already knows everything above it, so carry on in that one.
+
 Claude Code can only carry on one session, so the new chat carries on from one of them and keeps everything in it, also the files Claude read. It gets the prompts and replies of the others as text, without the steps Claude took. It starts with the chat that has the most context, because that one would lose the most as text. **Carries on from** picks another.
 
 Before you send, the card shows how many tokens the others add. History the chats share is not sent twice. The text goes along with the first prompt and stays in the context, like anything else in a chat.
@@ -93,7 +101,7 @@ Dotted lines on the map lead from the other chats to the combined one. **Combine
 
 A box is a named frame around cards on the map.
 
-- **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box.
+- **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box, and adds to the ones already selected.
 - **The two dots,** shown when you point at the box, color its frame and its name.
 - **Change what is in it:** drag a corner. Cards that would join are outlined and cards that would leave fade. When you let go, the box fits itself to its cards and moves the others outside. "Take out of box" does the same for selected cards.
 - **It follows its cards.** Opening, closing or adding chats resizes it. New prompts and branches from a chat in a box start in the same box.

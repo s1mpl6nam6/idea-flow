@@ -272,6 +272,7 @@ a mark[data-h]{color:#fff}
 .chips li{display:flex;align-items:center;gap:8px;max-width:260px;height:48px;padding:0 4px 0 10px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);font-size:14px}
 .chips img{width:36px;height:36px;margin-left:-5px;border-radius:var(--r);object-fit:cover}
 .chips b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--link);font-weight:600}
 .chips span{flex:none;color:var(--quiet)}
 .chips button{flex:none;width:32px;height:40px;font-size:20px;border-radius:var(--r)}
 .chips button:hover{background:var(--hover)}
@@ -423,7 +424,7 @@ a mark[data-h]{color:#fff}
 /* Claude at work: a spark that opens and closes, next to words with light passing over them.
    The spark is one picture with 8 frames side by side, used as a mask so that it takes any color. */
 :root{--spark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 24'%3E%3Cpath d='M12 12L12 11.6M12 12L12.2 11.7M12 12L12.4 11.8M12 12L12.4 12.1M12 12L12.3 12.3M12 12L12.1 12.4M12 12L11.9 12.4M12 12L11.7 12.3M12 12L11.6 12.1M12 12L11.6 11.8M12 12L11.8 11.7M36 12L36.1 10.4M36 12L36.9 10.7M36 12L37.5 11.4M36 12L37.7 12.3M36 12L37.3 13.2M36 12L36.4 13.6M36 12L35.5 13.5M36 12L34.8 13M36 12L34.2 12.2M36 12L34.4 11.2M36 12L35.1 10.5M60 12L60.2 8.9M60 12L61.8 9.6M60 12L62.8 11M60 12L62.6 12.6M60 12L62 14M60 12L60.7 15.1M60 12L58.9 15M60 12L57.6 13.8M60 12L57.1 12.2M60 12L57.5 10.6M60 12L58.6 9.5M84 12L84.5 7.9M84 12L86.4 9M84 12L88.4 10.6M84 12L88.1 13.1M84 12L87.1 15.4M84 12L84.7 15.9M84 12L82.4 15.9M84 12L80.8 14.2M84 12L79.5 12.1M84 12L80.4 9.8M84 12L82.1 8.2M108 12L108.9 6M108 12L111.6 7.9M108 12L113.3 10.5M108 12L112.8 13.4M108 12L111.7 16.3M108 12L108.8 17.5M108 12L105.6 17.1M108 12L103.6 14.8M108 12L102.5 12M108 12L103.7 9.2M108 12L105.6 6.7M132 12L133.3 4.9M132 12L136.3 7.4M132 12L139 10.3M132 12L137.9 14M132 12L136.6 17.7M132 12L132.6 18.3M132 12L129 18M132 12L126.4 15.3M132 12L124.6 11.7M132 12L126.5 8.2M132 12L129.5 5.8M156 12L157.9 3.3M156 12L161.4 6.7M156 12L164.2 10.3M156 12L162.6 14.5M156 12L161.3 19.2M156 12L156.5 19.9M156 12L151.9 19.3M156 12L149.6 15.5M156 12L147.4 11.3M156 12L149.9 7.4M156 12L153.2 4.3M180 12L182.6 1.9M180 12L186.3 6.2M180 12L189.8 10.3M180 12L187.6 15.2M180 12L185.9 20.6M180 12L180.3 21M180 12L175 20.2M180 12L172.5 15.7M180 12L169.9 10.8M180 12L173.2 6.4M180 12L177.1 3.1' stroke='%23000' stroke-width='2.1' stroke-linecap='round'/%3E%3C/svg%3E")}
-.wait.on::before,.agents .on i,.state[data-state=working]::before,.mini[data-state=working] i,.lid[data-state=working] i{content:"";flex:none;width:18px;height:18px;border-radius:0;background:var(--link);-webkit-mask:var(--spark) 100% 0/800% 100% no-repeat;mask:var(--spark) 100% 0/800% 100% no-repeat;animation:spark .8s steps(8,jump-none) infinite alternate}
+.wait.on::before,.agents .on i,#status [data-state=working] i,.state[data-state=working]::before,.mini[data-state=working] i,.lid[data-state=working] i{content:"";flex:none;width:18px;height:18px;border-radius:0;background:var(--link);-webkit-mask:var(--spark) 100% 0/800% 100% no-repeat;mask:var(--spark) 100% 0/800% 100% no-repeat;animation:spark .8s steps(8,jump-none) infinite alternate}
 @keyframes spark{from{-webkit-mask-position:0 0;mask-position:0 0}}
 .wait.on span,.agents .on span,.state[data-state=working] span{color:transparent;background:linear-gradient(100deg,var(--link) 40%,#fff 50%,var(--link) 60%) 100% 0/250% 100%;-webkit-background-clip:text;background-clip:text;animation:shimmer 2s linear infinite}
 @keyframes shimmer{to{background-position:0 0}}
@@ -432,7 +433,7 @@ a mark[data-h]{color:#fff}
 .agents .on{border-color:var(--link)}
 .agents .on span{font-weight:600}
 .state[data-state=working]{height:32px;padding:0 13px 0 9px;font-size:14px;background:color-mix(in oklch,var(--link) 14%,var(--canvas))}
-@media(prefers-reduced-motion:reduce){.wait.on::before,.wait.on span,.agents .on :is(i,span),.state::before,.state span,.mini i,.lid i{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.wait.on::before,.wait.on span,.agents .on :is(i,span),.state::before,.state span,.mini i,.lid i,#status i{animation:none!important}}
 
 /* Pictures, drawings and pages in replies. On white, which is what most of them are made for. */
 .show{margin:14px 0;color:var(--quiet);font-size:14px;line-height:20px}
@@ -499,6 +500,8 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #context select{height:44px;padding:0 10px}
 #context textarea{line-height:22px;resize:vertical;min-height:120px}
 #context p,#context-said{margin:0;color:var(--quiet);font-size:14px}
+#context .chips{margin:0;max-height:168px}
+#context.dropping{border-color:var(--lit)}
 #context-said{flex:1;min-width:0}
 #context .send:disabled{opacity:.45;cursor:default}
 .told,.joined{margin-bottom:6px;color:var(--quiet);font-size:13px;line-height:18px}
@@ -540,3 +543,34 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 .combine ul{margin:10px 0;padding:0;list-style:none}
 .combine li{display:flex;justify-content:space-between;gap:14px;padding:6px 0;border-top:1px solid var(--rule)}
 .combine li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}.combine li small{flex:none}
+.told .files{margin:4px 0 10px}.told .files:empty{display:none}.told .files img{height:90px}
+
+/* Chats at work and not looked at yet, bottom left on both views. On the full page it shares the line under the prompt box. */
+#status{position:fixed;z-index:4;left:20px;bottom:9px}
+#status[hidden],#status-list[hidden]{display:none}
+#status-top{position:relative;display:flex;align-items:center;gap:14px;height:28px;padding:0 10px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button);color:var(--quiet);font:12px/16px var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+#status-top::after{content:"";position:absolute;inset:-8px}
+#status-top:hover,#status-top[aria-expanded=true]{background:var(--hover)}
+#status-top span{display:flex;align-items:center;gap:7px}
+#status-top [data-state=working]{color:var(--link)}#status-top [data-state=needs]{color:var(--lit)}#status-top [data-state=done]{color:var(--good)}
+#status i{flex:none;width:9px;height:9px;border-radius:50%;background:currentColor}
+#status [data-state=""] i{background:none;border:1.5px solid}
+#status-top [data-state=working] i{width:16px;height:16px}
+#status-list{position:absolute;left:0;bottom:calc(100% + 8px);width:min(380px,calc(100vw - 40px));max-height:min(460px,calc(100vh - 190px));overflow-y:auto;padding:6px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);box-shadow:0 6px 30px #0009;scrollbar-color:var(--rule) transparent}
+#status-list section+section{margin-top:6px;padding-top:6px;border-top:1px solid var(--rule)}
+#status-list section>div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 10px}
+#status-list h2{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--quiet)}
+#status-list .link{font-size:14px}
+#status-list p{margin:0;padding:10px;color:var(--quiet);font-size:14px}
+.to{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:10px;align-items:center;width:100%;padding:8px 10px;border-radius:var(--r);text-align:start;font-size:15px;line-height:20px}
+.to:hover{background:var(--hover)}
+.to b,.to span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.to b{font-weight:600}
+.to span{grid-column:2;color:var(--quiet);font-size:13px;line-height:18px}
+#status .to i{justify-self:center}
+.to[data-state=needs] i{color:var(--lit)}.to[data-state=done] i{color:var(--good)}.to[data-state=failed] i{color:var(--bad)}
+#usage{bottom:26px}
+#info{--left:max(20px,(100vw - 760px)/2);padding-left:max(0px,var(--status,0px) + 34px - var(--left))}
+@media(min-width:1001px){.guided #info{--left:max(20px,(100vw - 1140px)/2)}}
+@media(max-width:1080px){[data-view=map] #status{bottom:84px}#usage{bottom:120px}}
+@media(max-width:700px){[data-view=map]:has(#score:not([hidden])) #status{bottom:140px}}

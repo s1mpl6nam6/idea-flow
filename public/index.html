@@ -70,6 +70,10 @@
 
 <div id="sweep" hidden></div>
 <p id="usage" hidden></p>
+<div id="status" hidden>
+  <button id="status-top" aria-expanded="false" aria-controls="status-list" title="Chats on all maps"></button>
+  <div id="status-list" role="group" aria-label="Chats on all maps" hidden></div>
+</div>
 <div id="tray" role="group" aria-label="Color" hidden>
   <div id="tools"><button id="from-selection">Branch from this</button><span id="swatches" class="dots" role="group" aria-label="Recent colors"></span><button id="mix" aria-expanded="false" aria-controls="mixer">More</button><button id="uncolor">Remove</button></div>
   <div id="mixer" hidden>
@@ -105,9 +109,10 @@
   <div><h2 id="context-title">Shared context</h2><button id="context-close" class="link">Close</button></div>
   <form>
     <label for="context-for">For</label><select id="context-for"></select>
-    <textarea id="context-text" rows="14" maxlength="50000" aria-label="Context" aria-describedby="context-why"></textarea>
+    <textarea id="context-text" rows="11" maxlength="50000" aria-label="Context" aria-describedby="context-why"></textarea>
+    <ul id="context-files" class="chips" aria-label="Files in this context" hidden></ul>
     <p id="context-why"></p>
-    <div><span id="context-said" role="status"></span><button type="button" id="context-undo" class="plain">Discard changes</button><button class="send">Save</button></div>
+    <div><button type="button" id="context-add" class="plain">Add files or images</button><input type="file" id="context-pick" multiple hidden><span id="context-said" role="status"></span><button type="button" id="context-undo" class="plain">Discard changes</button><button class="send">Save</button></div>
   </form>
 </dialog>
 <dialog id="places" aria-labelledby="places-title">
