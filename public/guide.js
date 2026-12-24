@@ -2,7 +2,7 @@
 const Guide = (() => {
   const $ = id => document.getElementById(id), { esc } = Text, WIDTH = 380;
   const EXAMPLES = ["Take me to where I learned about ", "Put all chats about  in a box", "What have I been working on lately?", "What is left on my to-do lists?", "Which worktrees are not merged yet?"];
-  const DID = { usage: "Checked chat usage", outline: "Looked at the tree", search: "Searched for", notes: "Looked at the notes", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
+  const DID = { box_turns: "Boxed prompts in", usage: "Checked chat usage", outline: "Looked at the tree", search: "Searched for", notes: "Looked at the notes", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
     worktrees: "Checked the worktrees", changes: "Looked at the changes", find_files: "Looked for files", read_file: "Read the file" };
   let turns = [], app = null;                          // app = { api, notice, page, at, store, models, resized }
   const panel = $("guide"), log = $("guide-log"), form = panel.querySelector("form"), input = form.querySelector("textarea"), model = form.querySelector("select"), send = form.querySelector(".send");

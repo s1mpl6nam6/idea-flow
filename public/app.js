@@ -48,7 +48,12 @@ const archived = n => archive.has(n.turns?.[0]?.id);
 // card is in the box of its first turn, and a draft in the box of the turn it follows from.
 let boxes = [];
 const PAD = 32, HEAD = 64, LID_W = 300, LID_H = 60, TAG = 56;         // room around the cards in a box, its title bar, a minimized box, room for the name of a worktree area
-const boxFor = n => { const id = n.turns.length ? n.turns[0].box : n.up?.turns.find(t => t.id === n.from)?.box; return id && boxes.find(b => b.id === id) || null; };
+const promptBox = t => t?.box && boxes.find(b => b.id === t.box && b.turnsOnly);
+const boxFor = n => {
+  const turns = n.turns.length ? n.turns : [n.up?.turns.find(t => t.id === n.from)];
+  const id = turns.find(t => t && !promptBox(t))?.box;
+  return id && boxes.find(b => b.id === id && !b.turnsOnly) || null;
+};
 // Where a prompt works: { folder, branch, tree }. tree = the top folder of its git worktree, unless that is where the map
 // itself is. A card shows one place only, so a chat that moves goes on in a new card.
 let homePlace = { folder: "", branch: null, git: false };
@@ -570,7 +575,7 @@ function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
-  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="prompt-box-name" hidden></div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
     <div class="who">${n.sub ? esc(agentName(n)) : esc(whoIs(t))}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
@@ -580,6 +585,11 @@ const inPrompt = h => ({ ...h, text: h.at ? h.text : h.text.replace(/^>\s*/, "")
 // Redraws only the parts that changed, so open details, selections and half-typed answers survive streaming.
 function fillTurn(el, n, t) {
   const f = s => el.querySelector(s), part = (name, key, draw) => { if (el.keys[name] !== key) { if (draw(f("." + name)) !== false) el.keys[name] = key; } };
+  const box = promptBox(t), said = f(".said"), label = f(".prompt-box-name");
+  said.classList.toggle("in-prompt-box", !!box);
+  label.hidden = !box;
+  label.textContent = box ? box.title || "Unnamed box" : "";
+  said.style.setProperty("--prompt-box-color", box?.color ? toHex(box.color) : "");
   const crew = agentsOf(n, t), kids = n.kids.filter(k => !starts(k) && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
 
   const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
@@ -1194,7 +1204,11 @@ function arrive() {
   const to = going; if (!to || to.map !== mapId) return; going = null;
   if (Guide.covers()) Guide.open(false);
   const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
-  if (to.box) { const b = boxes.find(b => b.id === to.box); if (b) goToBox(b); return back(); }
+  if (to.box) {
+    const b = boxes.find(b => b.id === to.box);
+    if (b?.turnsOnly) to.turn = nodes.flatMap(n => n.turns).find(t => t.box === b.id)?.id;
+    else { if (b) goToBox(b); return back(); }
+  }
   if (to.note) { goToNote(to.note); return back(); }
   const n = to.turn && byTurn(to.turn); if (!n) return back();
   goTo(n); n.fresh = false; back(); if (to.plain && to.turn === last(n).id) return;
@@ -1339,7 +1353,12 @@ const onEvent = {
   },
   boxes({ boxes: list, inside }) {
     for (const n of nodes) for (const t of n.turns) t.box = inside[t.id] || null;
-    fillBoxes(list); if (picked && !shown(picked)) picked = null;
+    fillBoxes(list);
+    for (const el of document.querySelectorAll(".turn[data-turn]")) {
+      const n = byTurn(el.dataset.turn), t = n?.turns.find(t => t.id === el.dataset.turn);
+      if (t) fillTurn(el, n, t);
+    }
+    if (picked && !shown(picked)) picked = null;
     layout(); paint(); animate();
     const b = boxes.find(b => b.id === naming); if (b) { naming = null; b.name.focus({ preventScroll: true }); }
   },
@@ -1781,7 +1800,7 @@ const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n)
 
 function fillBoxes(list) {
   for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
-  boxes = list.map(({ id, title, color, ink, small, context, files }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context, files }));
+  boxes = list.map(({ id, title, color, ink, small, context, files, turnsOnly }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context, files, turnsOnly }));
   boxes.forEach(showBox); showContext(); if ($("switcher").open) listBoxes();
 }
 function newBox(id) {
@@ -1819,7 +1838,7 @@ function showBox(b) {
 }
 function boxFacts(b) {
   const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (hasContext(b) ? " + context" : ""), kind, label };
+  return { title: b.title || "Unnamed box", count: (b.turnsOnly ? plural(nodes.flatMap(n => n.turns).filter(t => t.box === b.id).length, "prompt") : plural(list.length, "card")) + (hasContext(b) ? " + context" : ""), kind, label };
 }
 function showLid(b) {
   const { title, count, kind, label } = boxFacts(b);
@@ -2056,6 +2075,7 @@ $("switcher").onkeydown = e => {
 $("switcher").onclick = e => { if (e.target === $("switcher")) $("switcher").close(); };       // beside the list
 function goToBox(b) {
   $("switcher").close();
+  if (b.turnsOnly) { going = { map: mapId, box: b.id }; return arrive(); }
   const list = inBox(b), before = picked && boxFor(picked) === b ? picked : null; if (!list.length) return;
   if (view === "read") setView("map");
   if (!list.some(reached)) {                                 // folded or archived away, or later than the replay has come

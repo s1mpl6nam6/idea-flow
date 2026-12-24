@@ -113,7 +113,7 @@ fn gone(what: &str, id: &str) -> String { format!("There is no {what} with ID {i
 fn must<'a>(st: &'a State, id: &str) -> Result<Hit<'a>, String> { find(st, id).ok_or_else(|| gone("such thing", id)) }
 fn must_node<'a>(st: &'a State, id: &str) -> Result<(&'a Map, &'a Node, Option<&'a Turn>), String> { find(st, id).and_then(|h| Some((h.m, h.node?, h.turn))).ok_or_else(|| gone("chat", id)) }
 fn title_of(n: &Node) -> String { flat(n.title(), 90) }
-fn box_of<'a>(m: &'a Map, n: &Node) -> Option<&'a Frame> { m.frame(n.turns.first()?.frame.as_deref()) }
+fn box_of<'a>(m: &'a Map, n: &Node) -> Option<&'a Frame> { m.frame(n.turns.first()?.frame.as_deref()).filter(|b| !b.turns_only) }
 fn box_name(b: &Frame) -> String { format!("\"{}\"", if b.title.is_empty() { "Unnamed" } else { &b.title }) }
 fn days(at: Option<i64>) -> String { day(at.unwrap_or(0)) }
 fn part(text: &str, start: i64) -> String {
@@ -167,7 +167,7 @@ fn outline(st: &State, a: &Value) -> Result<String, String> {
         let pad = "  ".repeat(depth);
         out.push(format!("{pad}- \"{}\" (chat {}), {} turns, {}{}{}{}", title_of(n), short(&n.id), n.turns.len(), days(n.turns.last().and_then(|t| t.at)), if n.sub.is_some() { ", an agent Claude started" } else { "" },
             box_of(m, n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(), n.from.as_ref().map(|f| format!(", follows turn {}", short(f))).unwrap_or_default()));
-        if !brief { for t in &n.turns { out.push(format!("{pad}    turn {}: {}", short(&t.id), flat(&t.prompt, 110))); } }
+        if !brief { for t in &n.turns { out.push(format!("{pad}    turn {}: {}", short(&t.id), flat(&t.prompt, 110)) + &m.frame(t.frame.as_deref()).filter(|b| b.turns_only).map(|b| format!(" in prompt box {}", box_name(b))).unwrap_or_default()); } }
         for k in m.nodes.iter().filter(|k| k.parent.as_ref() == Some(&n.id)) { add(m, k, depth + 1, brief, out); }
     }
     for n in m.nodes.iter().filter(|n| n.parent.is_none()) { add(m, n, 0, brief, &mut out); }
@@ -418,7 +418,7 @@ fn by_map(st: &State, a: &Value) -> Result<IndexMap<String, Vec<String>>, String
     for id in strings(&a["chats"]) {
         let (m, n, _) = must_node(st, &id)?;
         let l = out.entry(m.id.clone()).or_default();
-        if !l.contains(&n.id) { l.push(n.id.clone()); }
+        for t in &n.turns { if !l.contains(&t.id) { l.push(t.id.clone()); } }
     }
     if out.is_empty() { Err("Name at least one chat.".into()) } else { Ok(out) }
 }
@@ -427,24 +427,38 @@ fn color(a: &Value) -> Result<Option<String>, String> {
     if c.is_empty() { return Ok(None) }
     if re!(r"^#[0-9a-f]{6}$").is_match(&c) { Ok(Some(c)) } else { Err("Give the color as # and six digits.".into()) }
 }
-fn put_in(m: &mut Map, nodes: &[String], frame: Option<&str>) { for t in m.nodes.iter_mut().filter(|n| nodes.contains(&n.id)).flat_map(|n| &mut n.turns) { t.frame = frame.map(str::to_string); } }
-fn make_box(app: &Shared, st: &mut State, a: &Value) -> Result<String, String> {
+fn put_in(m: &mut Map, turns: &[String], frame: Option<&str>) { for t in turns_mut(Some(m)).filter(|t| turns.contains(&t.id)) { t.frame = frame.map(str::to_string); } }
+fn make_box(app: &Shared, st: &mut State, a: &Value, turns_only: bool) -> Result<String, String> {
     let name = flat(s(a, "name"), 200);
     if name.is_empty() { return Err("The box needs a name.".into()) }
     let (color, mut said) = (color(a)?, vec![]);
-    for (map, list) in by_map(st, a)? {
+    let groups = if turns_only {
+        let mut groups: IndexMap<String, Vec<String>> = IndexMap::new();
+        for id in strings(&a["turns"]) {
+            let (m, _, t) = must_node(st, &id)?;
+            let t = t.ok_or_else(|| gone("turn", &id))?;
+            let ids = groups.entry(m.id.clone()).or_default();
+            if !ids.contains(&t.id) { ids.push(t.id.clone()); }
+        }
+        if groups.is_empty() { return Err("Name at least one turn.".into()) }
+        groups
+    } else { by_map(st, a)? };
+    for (map, list) in groups {
         let m = &st.maps[&map];
-        let old = m.boxes.iter().find(|b| plain(&b.title) == plain(&name)).cloned();
-        let from: Vec<String> = m.nodes.iter().filter(|n| list.contains(&n.id)).filter_map(|n| Some((n, box_of(m, n)?))).filter(|(_, x)| old.as_ref().is_none_or(|b| b.id != x.id)).map(|(n, x)| format!("\"{}\" from {}", flat(&title_of(n), 50), box_name(x))).collect();
+        let old = m.boxes.iter().find(|b| b.turns_only == turns_only && plain(&b.title) == plain(&name)).cloned();
+        let from: Vec<String> = m.turns().filter(|t| list.contains(&t.id))
+            .filter_map(|t| Some((t, m.frame(t.frame.as_deref())?)))
+            .filter(|(_, b)| old.as_ref().is_none_or(|old| old.id != b.id))
+            .map(|(t, b)| format!("\"{}\" from {}", flat(&t.prompt, 50), box_name(b))).collect();
         let title = flat(&m.title, 60);
         let new = old.is_none();
-        let b = old.unwrap_or_else(|| Frame { id: uuid(), title: name.clone(), ..Default::default() });
+        let b = old.unwrap_or_else(|| Frame { id: uuid(), turns_only, title: name.clone(), ..Default::default() });
         change(app, st, &map, |m| {
             if new { m.boxes.push(b.clone()); }
             if let Some(c) = &color && let Some(x) = m.boxes.iter_mut().find(|x| x.id == b.id) { x.color = Some(c.clone()); }
             put_in(m, &list, Some(&b.id));
         });
-        said.push(format!("Map \"{title}\": {} box {} (box {}), {} chats put in.{}", if new { "made" } else { "used the existing" }, box_name(&b), short(&b.id), list.len(), if from.is_empty() { String::new() } else { format!(" Taken out of another box: {}.", from.join("; ")) }));
+        said.push(format!("Map \"{title}\": {} box {} (box {}), {} turns put in.{}", if new { "made" } else { "used the existing" }, box_name(&b), short(&b.id), list.len(), if from.is_empty() { String::new() } else { format!(" Taken out of another box: {}.", from.join("; ")) }));
     }
     Ok(said.join("\n"))
 }
@@ -474,7 +488,8 @@ fn does(app: &Shared, name: &str, a: &Value) -> Option<Result<String, String>> {
         "notes" => show_notes(&app.state.lock(), a),
         "read" => read(&app.state.lock(), a),
         "go" => { let st = app.state.lock(); let page = st.guide.job.as_ref().map(|j| j.page.clone()).unwrap_or_default(); go(app, &st, &page, s(a, "id"), s(a, "quote")) }
-        "box" => make_box(app, &mut app.state.lock(), a),
+        "box" => make_box(app, &mut app.state.lock(), a, false),
+        "box_turns" => make_box(app, &mut app.state.lock(), a, true),
         "unbox" => unbox(app, &mut app.state.lock(), a),
         "change_box" => change_box(app, &mut app.state.lock(), a),
         "worktrees" => worktrees(app, a),
@@ -492,7 +507,7 @@ fn saying(st: &State, name: &str, a: &Value) -> String {
         "search" => strings(&a["words"]).join(", "),
         "read" => strings(&a["ids"]).iter().filter_map(|id| find(st, id)).filter_map(|h| h.node.map(title_of).or(h.note.map(named))).collect::<Vec<_>>().join(", "),
         "go" => find(st, s(a, "id")).map(|h| h.frame.map(|b| b.title.clone()).filter(|t| !t.is_empty()).or(h.note.map(named)).or(h.turn.map(|t| flat(&t.prompt, 90))).or(h.node.map(title_of)).unwrap_or_else(|| h.m.title.clone())).unwrap_or_default(),
-        "box" => s(a, "name").into(),
+        "box" | "box_turns" => s(a, "name").into(),
         "change_box" => some(a, "name").filter(|n| !n.is_empty()).or_else(|| Some(find(st, s(a, "box"))?.frame?.title.clone())).unwrap_or_default(),
         "outline" | "notes" => map(),
         "changes" => [s(a, "file"), s(a, "worktree")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" in "),

@@ -29,6 +29,7 @@ pub struct Map {
 /// A box: a named frame around cards. color = outline, ink = title, small = minimized, context and files = what its chats should know.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
+    #[serde(default, rename = "turnsOnly", skip_serializing_if = "off")] pub turns_only: bool,
     pub id: String,
     #[serde(default, deserialize_with = "nul")] pub title: String,
     #[serde(default)] pub color: Option<String>,

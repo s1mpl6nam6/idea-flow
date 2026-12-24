@@ -178,7 +178,7 @@ fn prompt(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     let turn = Turn {
         id: uuid(), began: Some(began), before: Some(before), place: Some(place), quote: Some(text(&b["quote"], 20000)).filter(|q| !q.is_empty()), model: model.into(),
         mode: Some(if mode.is_empty() { "default" } else { mode }.into()), agent: Some(if run::by_claude(model) { agent } else { "" }.into()), effort: Some(s(b, "effort").into()),
-        toolset: Some(if toolset.is_empty() { "full" } else { toolset }.into()), at: Some(now()), files, with, color: last.as_ref().and_then(|t| t.color.clone()), frame: prev.and_then(|t| t.frame), prompt, ..Default::default()
+        toolset: Some(if toolset.is_empty() { "full" } else { toolset }.into()), at: Some(now()), files, with, color: last.as_ref().and_then(|t| t.color.clone()), frame: prev.and_then(|t| t.frame).filter(|id| m.frame(Some(id)).is_some_and(|b| !b.turns_only)), prompt, ..Default::default()
     };
     let at = At { map: id.into(), node: node.into(), turn: turn.id.clone() };
     if let Some(t) = &last { app.see(st, id, std::slice::from_ref(&t.id)); } // replying to it means it was read

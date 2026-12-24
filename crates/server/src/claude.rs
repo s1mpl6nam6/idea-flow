@@ -258,7 +258,7 @@ impl ClaudeJob {
         let place = last.or(start).unwrap_or(&main).place.clone();
         let mut t = Turn { id: uuid(), prompt: prompt.into(), model: main.model.clone(), mode: main.mode.clone(), agent: Some(if sub.kind == "general-purpose" { String::new() } else { sub.kind.clone() }),
             effort: main.effort.clone(), toolset: main.toolset.clone(), at: Some(now()), status: "running".into(), rewrite: true, knows: last.and_then(|t| t.knows.clone()),
-            by: Some("claude".into()), began: place.as_ref().map(|p| p.folder.clone()), before: place.clone(), place, color: last.and_then(|t| t.color.clone()), frame: last.or(start).and_then(|t| t.frame.clone()), ..Default::default() };
+            by: Some("claude".into()), began: place.as_ref().map(|p| p.folder.clone()), before: place.clone(), place, color: last.and_then(|t| t.color.clone()), frame: last.or(start).and_then(|t| t.frame.clone()).filter(|id| m.frame(Some(id)).is_some_and(|b| !b.turns_only)), ..Default::default() };
         more(&mut t);
         sub.calls = Some(Calls::new());
         sub.turn = t.id.clone();

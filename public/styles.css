@@ -78,6 +78,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .turn+.turn{margin-top:28px}
 /* who is talking: your words are a filled block on the right, Claude's are plain text across the page */
 .said{display:flex;flex-direction:column;align-items:flex-end;margin:0 0 18px 15%}
+.said.in-prompt-box{outline:1px solid var(--prompt-box-color,var(--edge));outline-offset:4px;border-radius:var(--r)}
+.prompt-box-name{color:var(--prompt-box-color,var(--quiet));font:11px/1.4 ui-monospace,monospace;margin-bottom:4px}
 .words{max-width:100%;padding:10px 14px;border-radius:var(--r);background:color-mix(in srgb,var(--text) 15%,transparent)}
 .who{color:var(--quiet);font:12px/18px var(--mono)}
 .said .who{margin-bottom:4px}

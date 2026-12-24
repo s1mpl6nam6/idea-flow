@@ -108,7 +108,7 @@ The Guide uses its own model and sees every chat on every map and how they branc
 
 What to know about it:
 
-- **It moves whole chats.** If one turn in a long chat fits, the whole chat goes in the box. A chat is in one box at a time, so it leaves the one it was in.
+- **It can box chats or individual prompts.** Ask it to box specified prompts without splitting the card. Each selected prompt gets a named outline inside the conversation. Multiple prompts can share a box name and color. Ask for whole chats to box the cards on the map.
 - **"Undo box changes"** under an answer puts the boxes back. Changes you made yourself since then stay.
 - **It can read project files** when a question needs them: those in the folders your maps work in and in their worktrees. Finding and sorting chats does not use them. The panel shows each file it opens. Files that git ignores are left out, and so are common names for secrets, such as `.env` or `*.pem`.
 - **What counts as merged:** it tries the merge without touching your folders. If that would change nothing, the work is merged, also when it was squashed into one commit. The main branch on your computer counts, and the one on GitHub as of your last `git fetch`.

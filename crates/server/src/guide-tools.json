@@ -1,4 +1,5 @@
 [
+ {"name": "box_turns", "description": "Draws a named box around each selected prompt inside its existing card. Prompts given together share the box name and color. To give prompts separate named boxes, call once per box.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "turns": {"type": "array", "items": {"type": "string"}, "description": "Turn IDs, not chat IDs"}, "color": {"type": "string", "description": "Optional hex outline color"}}, "required": ["name", "turns"]}},
  {"name": "usage", "description": "Reports per-chat token counts and estimated USD at API prices, highest known cost first, with a total. Defaults to the open map.", "inputSchema": {"type": "object", "properties": {"map": {"type": "string", "description": "Map ID, or all for every map"}, "chats": {"type": "array", "description": "Specific chat IDs", "items": {"type": "string"}}, "descendants": {"type": "boolean", "description": "Include branches and agents beneath those chats"}, "start": {"type": "integer", "description": "Continue a truncated report at this position"}}}},
  {
   "name": "outline",

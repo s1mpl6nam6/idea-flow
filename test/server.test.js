@@ -378,6 +378,15 @@ test("the guide finds chats on every map, takes the page there, and boxes chats 
   assert.equal((await post("guide/go", { id: "go-gd-two", page: "p1" })).code, 200); assert.equal((await post("guide/go", { id: "gone", page: "p1" })).code, 404);
   assert.equal((await fetch(a.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404, "its tools work only while it does");
   assert.equal((await post("guide/ask", { prompt: "x", page: "p1", model: "--evil" })).code, 400);
+  if (process.env.BLUETREE_SERVER) {
+    const boxed = await guide(["box_turns", { name: "First prompts", turns: [one.id, two.id] }]);
+    const map = saved(m1), frame = map.boxes.find(b => b.title === "First prompts");
+    assert.equal(frame.turnsOnly, true);
+    assert.deepEqual(map.nodes.find(n => n.id === "gd-one").turns.map(t => t.box ?? null), [frame.id, null]);
+    assert.equal(map.nodes.find(n => n.id === "gd-two").turns[0].box, frame.id);
+    assert.equal((await post("guide/undo", { turn: boxed.turn.id })).code, 200);
+    assert.deepEqual(boxes(m1), { "gd-one": "", "gd-two": "Old" });
+  }
   await post("guide/clear"); assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns, []); ctl.abort();
 });
 
