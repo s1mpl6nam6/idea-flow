@@ -7,6 +7,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="vendor/katex.min.css">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="phone.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/phone.png">
+<meta name="theme-color" content="#1d2426">
 </head>
 <body>
 <main id="reader">
@@ -51,6 +55,7 @@
 
 <div id="zoom" role="group" aria-label="Map view">
   <button id="read">Back to chat</button>
+  <button id="touch-select" hidden aria-pressed="false">Select</button>
   <button id="draw-box" aria-pressed="false" title="Drag over cards to put them in a box you can name" hidden>Draw box</button>
   <button id="zoom-out" aria-label="Zoom out">−</button>
   <button id="fit">Fit</button>
@@ -198,6 +203,25 @@
 <script src="text.js"></script>
 <script src="guide.js"></script>
 <script src="notes.js"></script>
+<dialog id="phone-panel">
+  <form method="dialog"><strong>Use on phone</strong><button>Close</button></form>
+  <p id="phone-state" role="status"></p>
+  <section id="phone-setup">
+    <p>Sign into Tailscale on both devices. On your Mac, run this once in Terminal if port 8443 is free in Tailscale Serve.</p>
+    <code>tailscale serve --bg --https=8443 http://127.0.0.1:4149</code>
+    <label>Private address printed by Tailscale<input id="phone-host" placeholder="https://mac.example.ts.net:8443"></label>
+    <button id="phone-pair">Create pairing code</button>
+    <button id="phone-off" hidden>Turn off and forget phone</button>
+    <div id="phone-code" hidden>
+      <img alt="Scan to pair with Bluetree" width="232" height="232">
+      <code></code>
+      <p>Scan within five minutes. Anyone who pairs can run commands on this Mac. Pairing replaces the previous phone.</p>
+      <p>On your phone, choose Add to Home Screen from Share or the browser menu. If the icon asks for a code, create a fresh one here.</p>
+    </div>
+  </section>
+  <button id="phone-alerts" hidden>Enable notifications</button>
+</dialog>
 <script src="app.js"></script>
+<script src="phone.js"></script>
 </body>
 </html>

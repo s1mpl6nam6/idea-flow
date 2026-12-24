@@ -105,6 +105,7 @@ pub type Shared = Arc<App>;
 /// Gets the folder to begin in and gives the chosen one.
 pub type Picker = Box<dyn Fn(Option<PathBuf>) -> Option<PathBuf> + Send + Sync>;
 pub struct App {
+    pub(crate) phone: crate::phone::Phone,
     pub config: Config,
     pub files: Files,
     pub keys: Keys,
@@ -167,7 +168,7 @@ impl App {
             let used = st.every.files.iter().chain(st.maps.values().flat_map(|m| m.boxes.iter().flat_map(|b| b.files.iter()).chain(m.turns().flat_map(|t| t.told_files())))).map(|f| f.id.clone()).collect();
             files.clean(SHELF, &used);
         }
-        Ok(Arc::new(App { config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), teleports: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))
+        Ok(Arc::new(App { phone: Default::default(), config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), teleports: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))
     }
 
     pub fn hosts(&self) -> [String; 2] { let p = self.port.get().copied().unwrap_or(0); [format!("localhost:{p}"), format!("127.0.0.1:{p}")] }

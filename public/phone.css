@@ -1,0 +1,33 @@
+body.pair { margin: 0; background: #1d2426; color: #e6eeed; font: 16px/1.5 system-ui; }
+#pair, #phone-panel { width: min(400px, 84vw); overflow-wrap: anywhere; line-height: 1.5; }
+#pair { margin: 12vh auto; }
+#pair h1 { font-size: 24px; }
+#pair button, #pair input, #phone-panel input { font: inherit; color: inherit; background: #181f21; border: 1px solid #718d8f; padding: 10px; border-radius: 2px; }
+#pair input, #phone-panel input { display: block; box-sizing: border-box; width: 100%; margin: 8px 0 16px; }
+#pair button, #touch-select[aria-pressed=true] { background: #83d9e0; color: #181f21; }
+#phone-panel form { display: flex; align-items: center; justify-content: space-between; }
+#phone-panel code { display: block; user-select: text; padding: 10px; background: #181f21; margin-bottom: 12px; }
+#phone-code img { display: block; margin: 16px auto; max-width: 100%; height: auto; }
+#phone-panel button, #status-list > .link { min-height: 40px; }
+@media (pointer: coarse) {
+  body textarea, body input, body select { font-size: 16px !important; }
+  #zoom { max-width: 96vw; overflow-x: auto; }
+  #zoom button { flex-shrink: 0; }
+}
+#phone-panel {
+  padding: 20px;
+  max-height: 85dvh;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+}
+#phone-panel::backdrop { background: #0009; }
+#phone-panel button { padding-inline: 12px; }
+#phone-panel #phone-off { color: var(--bad); }
+@media (pointer: coarse) and (max-width: 700px) {
+  #top { overflow-x: auto; }
+  #top > * { flex-shrink: 0; }
+  #top #maps { min-width: 84px; }
+  #touch-select { padding-inline: 12px; }
+  #zoom { max-width: calc(100vw - 40px); }
+}

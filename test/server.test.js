@@ -732,3 +732,42 @@ test("keyword search finds literal prompt and reply matches across maps", { skip
   assert.deepEqual((await post("search", { query: "no-such-keyword-here" })).results, []);
   assert.equal((await post("search", { query: "   " })).code, 400);
 });
+
+test("phone pairing is single-use and isolated from desktop controls", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const host = "mac.example.ts.net:8443", origin = "https://" + host;
+  const manage = action => post("phone", { action, host }, { origin: new URL(base).origin });
+  const request = (path, cookie = "", body, source = origin) => new Promise((resolve, reject) => {
+    const req = http.request({
+      host: "127.0.0.1", port: 4149, path, method: body === undefined ? "GET" : "POST",
+      headers: { host, cookie, origin: source, "content-type": "application/json" }
+    }, res => {
+      let text = "";
+      res.on("data", chunk => text += chunk);
+      res.on("end", () => resolve({ status: res.statusCode, cookie: res.headers["set-cookie"]?.[0], text }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+  assert.equal((await post("phone", { action: "pair", host })).code, 403);
+  const pair = await manage("pair");
+  assert.ok(pair.qr, pair.error);
+  try {
+    assert.equal((await request("/api/maps")).status, 403);
+    assert.match((await request("/")).text, /Pair with Bluetree/);
+    assert.equal((await request("/pair", "", pair.code, "https://other.example")).status, 403);
+    const response = await request("/pair", "", pair.code);
+    assert.match(response.cookie, /Secure; HttpOnly/);
+    const session = response.cookie.split(";")[0];
+    assert.equal((await request("/pair", "", pair.code)).status, 403);
+    assert.equal((await request("/api/maps", session)).status, 200);
+    assert.equal((await request("/api/phone", session, "{}")).status, 403);
+    assert.equal((await request("/api/saved", session, "{}")).status, 403);
+    assert.ok(JSON.parse((await request("/api/push", session, "{}")).text).key);
+    const next = await manage("pair");
+    assert.equal((await request("/pair", "", next.code)).status, 200);
+    assert.equal((await request("/api/maps", session)).status, 403);
+  } finally {
+    await manage("off");
+    assert.ok(!fs.existsSync(path.join(data, ".phone-access")));
+  }
+});

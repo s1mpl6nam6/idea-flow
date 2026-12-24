@@ -92,7 +92,7 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let (name, kind) = (e.file_name(), e.file_type()?);
-        if name == ".lock" || name.to_string_lossy().ends_with(".tmp") { continue }
+        if name == ".lock" || name == ".phone-access" || name.to_string_lossy().ends_with(".tmp") { continue }
         if kind.is_dir() { copy(&e.path(), &to.join(name))?; } else if kind.is_file() { std::fs::copy(e.path(), to.join(name))?; }
     }
     Ok(())

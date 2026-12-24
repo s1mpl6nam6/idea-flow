@@ -24,7 +24,7 @@ const PAGE: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-sr
 const FRAME: &str = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com; font-src data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 
 type Reply = Result<Response, Refused>;
-fn reply(code: u16, headers: &[(&str, &str)], body: impl Into<Body>) -> Response {
+pub(crate) fn reply(code: u16, headers: &[(&str, &str)], body: impl Into<Body>) -> Response {
     let mut r = Response::builder().status(StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
     for (k, v) in headers { r = r.header(*k, *v); }
     r.body(body.into()).unwrap_or_else(|_| Response::new(Body::empty()))
@@ -72,6 +72,16 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     let (api, kind, id, action, part) = (part(), part(), part(), part(), part());
 
     // The guide's tools. Its Claude Code finds the secret address in a file only this user can read.
+    let mobile = req.extensions().get::<crate::phone::Remote>().is_some();
+    if mobile {
+        need_or(api != "mcp" && !matches!(kind.as_str(), "phone" | "pick" | "bring"), 403, "Use Bluetree on the Mac.")?;
+        if path == "/api/push" && post {
+            return good(crate::phone::push(&app, body(req).await?)?);
+        }
+    } else if path == "/api/phone" && post {
+        need_or(!origin.is_empty(), 403, "Use Bluetree on the Mac.")?;
+        return good(crate::phone::manage(&app, body(req).await?).await?);
+    }
     if api == "mcp" {
         need_or(post && origin.is_empty(), 405, "Not found.")?;
         let b = body(req).await?;
@@ -163,7 +173,7 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
         let mut maps: Vec<_> = st.maps.values().collect();
         maps.sort_by_key(|m| std::cmp::Reverse(m.updated));
         let maps: Vec<Value> = maps.into_iter().map(|m| json!({ "id": m.id, "title": m.title })).collect();
-        return good(json!({ "folder": show(&app.config.folder), "modes": actions::modes(&app), "usage": st.usage, "maps": maps, "picks": app.picker.get().is_some() }));
+        return good(json!({ "folder": show(&app.config.folder), "modes": actions::modes(&app), "usage": st.usage, "maps": maps, "picks": !mobile && app.picker.get().is_some() }));
     }
     if !(id == SHELF && action == "files") { actions::map(&app.state.lock(), &id)?; }
     match action.as_str() {
@@ -216,12 +226,12 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     }
 }
 
-fn page(path: &str) -> Reply {
+pub(crate) fn page(path: &str) -> Reply {
     let name = unescape(path).ok_or_else(missing)?;
     let name = if name == "/" { "index.html" } else { name.trim_start_matches('/') };
     need_or(!name.split(['/', '\\']).any(|p| p == ".."), 404, "Not found.")?;
     let file = Public::get(name).ok_or_else(missing)?;
-    let kind = match Path::new(name).extension().and_then(|x| x.to_str()) { Some("html") => "text/html; charset=utf-8", Some("css") => "text/css", Some("js") => "text/javascript", Some("svg") => "image/svg+xml", Some("woff2") => "font/woff2", _ => "application/octet-stream" };
+    let kind = match Path::new(name).extension().and_then(|x| x.to_str()) { Some("webmanifest") => "application/manifest+json", Some("png") => "image/png", Some("html") => "text/html; charset=utf-8", Some("css") => "text/css", Some("js") => "text/javascript", Some("svg") => "image/svg+xml", Some("woff2") => "font/woff2", _ => "application/octet-stream" };
     let data = match file.data { std::borrow::Cow::Borrowed(b) => Bytes::from_static(b), std::borrow::Cow::Owned(b) => b.into() };
     Ok(reply(200, &[("content-type", kind), ("cache-control", "no-cache"), ("x-content-type-options", "nosniff"), ("content-security-policy", if name == "frame.html" { FRAME } else { PAGE })], data))
 }

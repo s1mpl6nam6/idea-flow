@@ -1350,6 +1350,13 @@ function listChats() {
       return `<button class="to" data-turn="${esc(c.turn)}" data-state="${c.state}"><i></i><b>${esc(c.title)}</b>${more ? `<span>${esc(more)}</span>` : ""}</button>`;
     }).join("") + "</section>";
   }).join("") || "<p>No chat is running, and you have seen every reply.</p>";
+  if (live) {
+    const phone = document.createElement("button");
+    phone.className = "link";
+    phone.textContent = location.protocol === "https:" ? "Phone notifications" : "Use on phone…";
+    phone.onclick = () => { openStatus(false); window.openPhonePanel(api); };
+    box.append(phone);
+  }
   box.scrollTop = y;
   if (at !== null) ([...box.querySelectorAll(".to")].find(b => b.dataset.turn === at) || box.querySelector(".to") || $("status-top")).focus({ preventScroll: true });
 }
@@ -2279,7 +2286,7 @@ $("flow").addEventListener("click", e => {
 });
 
 function togglesCard(e) {
-  return (e.shiftKey || e.metaKey) && e.target.closest(".node") &&
+  return (e.shiftKey || e.metaKey || $("touch-select").ariaPressed === "true") && e.target.closest(".node") &&
     !e.target.closest(".compose,a,input,select,textarea,summary,[contenteditable],button:not(.ask,.quote,.open)");
 }
 

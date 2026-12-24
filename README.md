@@ -25,6 +25,17 @@ When **New Version Ready. Restart…** appears, restart from the prompt or the m
 
 So far it has been tried on macOS only.
 
+### Use Bluetree on a phone
+
+Leave Bluetree open on an awake Mac. Install [Tailscale](https://tailscale.com/download) on the Mac and phone and sign in to the same private network. Enable the Tailscale command-line tool on the Mac. Check `tailscale serve status` for an existing service on port 8443. If free, run this once and follow the link if Tailscale asks you to enable HTTPS.
+
+    tailscale serve --bg --https=8443 http://127.0.0.1:4149
+
+1. In Bluetree on the Mac, click the chat count at bottom left, then **Use on phone**. Paste the private address printed by Tailscale and choose **Create pairing code**. Phone access starts off. Only pair a trusted phone because it can use your plans and run commands through your chats.
+2. Scan the QR code within five minutes. In Safari use Share → Add to Home Screen. In Chrome use Install app or Add to Home screen. If the icon opens a pairing screen, generate a fresh code on the Mac and enter it there. Each successful pairing replaces the previous session.
+3. In the Home Screen app, tap the chat count → **Phone notifications** to opt in. Alerts say when a chat finishes, fails or needs an answer. On the map, tap **Select** to toggle several cards by touch. The phone keeps its own layout and uses the Mac's maps and project folders.
+4. On the Mac, **Turn off and forget phone** closes the phone listener and removes the saved session and notification subscription. To remove the separate [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) forwarding rule, run `tailscale serve --https=8443 off`. The rule persists across restarts and forwards to whichever program uses local port 4149. Reserve that port for Bluetree.
+
 ### Working on it
 
     cd crates/desktop && cargo tauri dev

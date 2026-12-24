@@ -18,6 +18,7 @@ mod http;
 mod keys;
 mod model;
 mod notes;
+mod phone;
 mod proc;
 mod project;
 mod run;
@@ -48,6 +49,7 @@ pub async fn start(config: Config, port: u16) -> Result<Shared, String> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| if e.kind() == std::io::ErrorKind::AddrInUse { format!("Port {port} is busy. Try --port {}", port.saturating_add(1)) } else { e.to_string() })?;
     let app = App::open(config)?;
     let _ = app.port.set(listener.local_addr().map_err(|e| e.to_string())?.port());
+    phone::resume(&app).await;
     let (web, clock) = (app.clone(), app.clone());
     let routes = axum::Router::new().fallback(move |req| http::serve(web.clone(), req));
     tokio::spawn(async move { if let Err(e) = axum::serve(listener, routes).await { eprintln!("The server stopped: {e}"); } });
