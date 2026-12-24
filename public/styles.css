@@ -391,3 +391,22 @@ a mark[data-h]{color:#fff}
 #tree-name{flex:1;min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:inherit;font:15px var(--mono)}
 #tree-dirty{display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer}
 #tree-copy{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:var(--lit)}
+
+/* Copying a chat from the cloud. */
+#picker h3{margin:0;font-size:15px;line-height:20px}
+#cloud{flex:none;display:grid;grid-template-columns:auto 1fr;gap:10px 12px;align-items:center;padding-bottom:16px;border-bottom:1px solid var(--rule)}
+#cloud :is(h3,p,#cloud-own){grid-column:1/-1}
+#cloud-hint{margin:0;font-size:14px;color:var(--quiet)}
+#cloud>input{min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:inherit;font:15px var(--mono)}
+#cloud-own{display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer}
+#cloud-tree{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:var(--lit)}
+#cloud-go{grid-column:1/-1;justify-self:start}
+#teleport{max-width:calc(100% - 24px);max-height:calc(100% - 24px);padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#teleport[open]{display:flex;flex-direction:column;gap:14px}
+#teleport::backdrop{background:#04141ab8}
+#teleport>div:not(#screen){display:flex;justify-content:space-between;align-items:center;gap:16px}
+#teleport h2{margin:0;font-size:20px;line-height:26px}
+#teleport p{margin:0;color:var(--quiet);font-size:14px}
+#teleport-open{flex:none}
+#screen{overflow:auto;padding:10px;background:var(--well);border:1px solid var(--rule)}
+@media(max-width:600px){#cloud{grid-template-columns:1fr}}

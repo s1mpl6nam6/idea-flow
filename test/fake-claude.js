@@ -4,6 +4,18 @@ const { execFileSync } = require("child_process"), git = (...args) => execFileSy
 const fs = require("fs"), path = require("path"), { randomUUID } = require("crypto");
 const dir = process.env.FAKE_SESSIONS, a = process.argv, get = f => a.includes(f) ? a[a.indexOf(f) + 1] : null;
 const from = get("--resume"), out = o => console.log(JSON.stringify(o)), id = randomUUID();
+if (a.includes("--teleport")) {                    // a picker that needs a terminal and a key press, then copies a chat
+  if (!process.stdin.isTTY || !process.stdout.isTTY) { console.error("requires an interactive terminal"); process.exit(1); }
+  console.log(`PICK ${get("--teleport") || "any"} ${process.stdout.columns}x${process.stdout.rows}`);
+  process.stdin.once("data", d => {
+    if (String(d).startsWith("q")) process.exit(0);
+    const d2 = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-")); fs.mkdirSync(d2, { recursive: true });
+    const line = (type, uuid, parentUuid, content) => JSON.stringify({ type, uuid, parentUuid, cwd: "/home/user/repo", message: { role: type, model: "claude-opus-9", content } });
+    fs.writeFileSync(path.join(d2, id + ".jsonl"), [line("user", "u1", null, "from the cloud"), line("assistant", "a1", "u1", [{ type: "text", text: "cloud reply" }]), line("user", "u2", "a1", "second"), line("assistant", "a2", "u2", [{ type: "text", text: "more" }])].join("\n") + "\n");
+    console.log("COPIED"); setInterval(() => {}, 1000);
+  });
+  return;
+}
 let seen = [];
 if (from?.endsWith(".jsonl")) seen = fs.readFileSync(from, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.type === "user").map(e => e.message.content);
 else if (from) {

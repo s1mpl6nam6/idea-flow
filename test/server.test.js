@@ -1,11 +1,11 @@
 const { test, before, after } = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn, execFileSync } = require("child_process");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d"), home = path.join(tmp, "home");
 let server, base;
 before(async () => {
-  fs.mkdirSync(sessions);
+  fs.mkdirSync(sessions); fs.mkdirSync(home);
   server = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env,
-    CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
+    CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, HOME: home, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
   base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
 });
 after(() => { server.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -293,4 +293,49 @@ test("worktrees: agents work where the chat that started them does, or in one of
   const last = saved(other).nodes.find(n => n.sub).turns.at(-1);
   assert.equal(last.status, "done"); assert.equal(last.place.tree, path.join(dir2, ".claude/worktrees/agent-task1"));
   assert.equal(saved(other).nodes[0].turns[0].place.branch, "main");
+});
+test("a cloud chat is copied through a terminal in the page, into a worktree, and opened as a map", async () => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "cloud-"))), git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+  git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "one");
+  // Follows the terminal until `want` is in what it said.
+  const watch = async (id, want) => {
+    const stop = new AbortController(), late = setTimeout(() => stop.abort(), 8000); let said = "", raw = "";
+    const res = await fetch(`${base}/api/teleport/${id}/events`, { signal: stop.signal });
+    for await (const c of res.body.pipeThrough(new TextDecoderStream())) {
+      raw += c; const parts = raw.split("\n\n"); raw = parts.pop();
+      for (const p of parts) if (p.startsWith("data: ")) { const e = JSON.parse(p.slice(6)); said += e.type === "out" ? Buffer.from(e.data, "base64") : `<${e.type}>`; }
+      if (said.includes(want)) { clearTimeout(late); return said; }                 // leaving the loop closes the stream
+    }
+    throw Error("never saw " + want + " in " + said);
+  };
+  assert.equal((await post("teleport", { folder: repo, session: "$(touch x)" })).code, 400);
+  assert.equal((await post("teleport", { folder: path.join(tmp, "nowhere"), session: "" })).code, 400);
+
+  const t = await post("teleport", { folder: repo, session: "claude --teleport session_01AbC", tree: true, cols: 90, rows: 20 });
+  assert.equal(t.code, 200, t.error); assert.match(t.folder, /\.claude\/worktrees\/cloud-/);
+  assert.match(await watch(t.id, "PICK"), /PICK session_01AbC 90x20/);
+  assert.equal((await post(`teleport/${t.id}/import`)).code, 409, "nothing copied yet");
+  await post(`teleport/${t.id}/input`, { data: "\r" });
+  assert.match(await watch(t.id, "<found>"), /COPIED/);
+  const { id } = await post(`teleport/${t.id}/import`), map = saved(id);
+  assert.deepEqual(map.nodes[0].turns.map(x => [x.prompt, x.reply]), [["from the cloud", "cloud reply"], ["second", "more"]]);
+  assert.equal(map.folder, t.folder, "it works in the copy here and not in the cloud's folder");
+  const b = await ask(id, "b", "branch", { parent: map.nodes[0].id, from: map.nodes[0].turns[0].id });
+  assert.deepEqual(b.got.seen, ["from the cloud", "branch"]); assert.equal(b.got.cwd, t.folder);
+  assert.equal((await post(`teleport/${t.id}/input`, { data: "x" })).code, 404, "the terminal is gone");
+
+  // Quitting without choosing a chat leaves nothing behind.
+  const q = await post("teleport", { folder: repo, session: "", tree: true });
+  await watch(q.id, "PICK any"); await post(`teleport/${q.id}/input`, { data: "q\r" }); await watch(q.id, "<end>");
+  await post(`teleport/${q.id}/close`);
+  assert.ok(!fs.existsSync(q.folder)); assert.ok(!git("branch").includes(path.basename(q.folder)));
+
+  // A chat without a project is copied into the home folder, or any other folder, without a worktree.
+  for (const [folder, want] of [["", home], [sessions, sessions]]) {
+    const n = await post("teleport", { folder, session: "", tree: true });
+    assert.equal(n.code, 200, n.error); assert.equal(n.folder, want);
+    await watch(n.id, "PICK any"); await post(`teleport/${n.id}/input`, { data: "\r" }); await watch(n.id, "<found>");
+    const { id } = await post(`teleport/${n.id}/import`), map = saved(id); assert.equal(map.folder, want);
+    const r = await ask(id, map.nodes[0].id, "go on"); assert.equal(r.got.cwd, fs.realpathSync(want));
+  }
 });

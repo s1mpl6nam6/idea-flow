@@ -66,8 +66,22 @@
 </div>
 <dialog id="picker" aria-labelledby="picker-title">
   <div><h2 id="picker-title">Import a Claude Code chat</h2><button id="picker-close" class="link">Close</button></div>
+  <form id="cloud">
+    <h3>From the cloud</h3>
+    <label for="cloud-link">Chat</label><input id="cloud-link" placeholder="claude.ai/code link, or empty to pick from a list" maxlength="2000" spellcheck="false" autocomplete="off">
+    <label for="cloud-folder">Folder</label><input id="cloud-folder" placeholder="empty for your home folder" title="If the chat worked on a git project, your copy of that project" aria-describedby="cloud-hint" spellcheck="false" autocomplete="off">
+    <p id="cloud-hint">If the chat worked on a git project, give the folder of your copy. If it had no project, leave this empty.</p>
+    <label id="cloud-own"><input type="checkbox" id="cloud-tree" checked><span>In a git project, use a new worktree, so the branch in that folder stays as it is</span></label>
+    <button id="cloud-go" class="send">Copy from cloud</button>
+  </form>
+  <h3>On this computer</h3>
   <input id="find" type="search" placeholder="Search by title or folder" aria-label="Search chats">
   <ul id="found"></ul>
+</dialog>
+<dialog id="teleport" aria-labelledby="teleport-title">
+  <div><h2 id="teleport-title">Copy a cloud chat</h2><button id="teleport-close" class="link">Close</button></div>
+  <div id="screen"></div>
+  <div><p id="teleport-say" role="status"></p><button id="teleport-open" class="send" disabled>Open as a map</button></div>
 </dialog>
 <dialog id="options" aria-labelledby="options-title">
   <div><h2 id="options-title">Options</h2><button id="options-close" class="link">Close</button></div>

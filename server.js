@@ -8,7 +8,7 @@
 // resumes the session of the turn it follows with --fork-session, which copies that history into a new
 // session. So each turn is a snapshot that any number of branches can start from, and branches never
 // see each other.
-const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js");
+const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js"), Teleport = require("./teleport.js");
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 const { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
 
@@ -437,11 +437,11 @@ const actions = {
     maps.set(m.id, m); save(m); return m;
   },
   // Copies a saved Claude Code chat into a new map, as one card.
-  "POST import"(b) {
+  "POST import"(b, folder) {                         // folder = where to work, if not where the chat was
     need(goodId(b.session), "Bad chat id.");
     const chat = need(Sessions.read(b.session), "That chat no longer exists.", 404);
     need(chat.turns.length, "There is nothing to show in that chat.");
-    const m = { id: randomUUID(), title: text(b.title, 60) || chat.turns[0].prompt.replace(/\s+/g, " ").slice(0, 60), updated: Date.now(), folder: chat.folder,
+    const m = { id: randomUUID(), title: text(b.title, 60) || chat.turns[0].prompt.replace(/\s+/g, " ").slice(0, 60), updated: Date.now(), folder: folder || chat.folder,
       nodes: [{ id: "n" + randomUUID(), parent: null, from: null, turns: chat.turns.map(t => ({ id: randomUUID(), ...t })) }] };
     fs.writeFileSync(importOf(m), chat.lines.join("\n") + "\n");
     // Agents it started become cards of their own, under the turn or the agent that started them.
@@ -606,6 +606,40 @@ const actions = {
   },
 };
 
+/* copying a chat from the cloud */
+
+const teleport = {
+  async open(b) {
+    need(Teleport.supported, "Copying from the cloud works on macOS and Linux only.");
+    const session = Teleport.idIn(text(b.session, 2000)); need(session !== null, "That does not look like a cloud chat. Paste its claude.ai/code link or its id.");
+    // Without a folder it runs in the home folder, where Claude Code lists chats that belong to no project.
+    let from = text(b.folder, 2000) || "~"; const home = from === "~"; if (/^~(?=$|\/)/.test(from)) from = path.join(require("node:os").homedir(), from.slice(1));
+    need(path.isAbsolute(from) && fs.existsSync(from) && fs.statSync(from).isDirectory(), "That folder does not exist.");
+    const size = (n, low, high) => Number.isInteger(n) ? Math.min(high, Math.max(low, n)) : low;
+    let folder = from, branch = null;
+    if (b.tree && !home && Trees.where(from).repo) {
+      branch = "cloud-" + randomUUID().slice(0, 8);
+      try { folder = await Trees.add({ from, branch }); } catch (e) { throw new Refused(409, "Could not make the worktree: " + e.message); }
+    }
+    const before = new Set(Sessions.kept(folder));
+    const find = () => Sessions.kept(folder).find(id => !before.has(id) && !own.has(id) && Sessions.read(id)?.turns.length);
+    // The worktree goes again if no chat came. If one did, only the branch made for it goes, now that it is on the chat's own.
+    const closed = async job => {
+      if (!branch) return;
+      if (!job.found) await Trees.remove(from, folder).catch(() => {});
+      await Trees.dropBranch(from, branch).catch(() => {});
+    };
+    const job = Teleport.open({ claude: CLAUDE, folder, session, cols: size(b.cols, 40, 300), rows: size(b.rows, 10, 100), env: childEnv(), find, closed });
+    return { id: job.id, folder };
+  },
+  input(b, job) { need(typeof b.data === "string" && b.data.length < 200000, "Too long."); job.input(b.data); return { ok: true }; },
+  async import(b, job) {
+    need(job.found, "No chat has been copied yet.", 409); await job.stop();      // so that all of it is saved
+    const made = actions["POST import"]({ session: job.found }, job.folder); await job.close(); return made;
+  },
+  async close(b, job) { await job.close(); return { ok: true }; },
+};
+
 async function body(req) {
   need(/^application\/json/.test(req.headers["content-type"] || ""), "Expected JSON.", 415);
   const parts = []; let size = 0;
@@ -635,6 +669,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (kind === "sessions" && req.method === "GET") return json(200, { sessions: Sessions.list(own) });
     if (kind === "import" && req.method === "POST") return json(200, actions["POST import"](await body(req)));
+    if (kind === "teleport") {
+      if (!id && req.method === "POST") return json(200, await teleport.open(await body(req)));
+      const job = need(Teleport.get(id), "That terminal is closed.", 404);
+      if (req.method === "GET" && action === "events") {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+        const beat = setInterval(() => res.write(": hi\n\n"), 25000), leave = job.watch(e => write(res, e));
+        return req.on("close", () => { clearInterval(beat); leave(); });
+      }
+      need(req.method === "POST" && ["input", "import", "close"].includes(action), "Not found.", 404);
+      return json(200, await teleport[action](await body(req), job));
+    }
     need(kind === "maps", "Not found.", 404);
     if (!id) {
       if (req.method === "POST") { await body(req); return json(200, actions["POST maps"]()); }
@@ -682,6 +727,7 @@ server.listen(PORT, "127.0.0.1", () => {
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => {
   for (const j of running.values()) j.child.kill();
+  Teleport.stopAll();
   for (const m of maps.values()) if (m.nodes.some(n => n.turns.at(-1)?.status === "running")) save(m);
   process.exit(0);
 });

@@ -109,6 +109,16 @@ Chats that work in the same folder can overwrite each other's changes to a file.
 
 "Import" lists the chats Claude Code has saved on this computer. The one you pick is copied into a new map as a single card, and the original is never changed. Branching from an earlier message gives Claude the real transcript up to that point, including files it had read. Messages you had rewound are left out. Imported chats keep working in the folder they came from.
 
+### From the cloud
+
+"Import" can also copy a chat from claude.ai/code. Paste its link, or leave that empty to pick from a list. If the chat worked on a git project, give the folder of your copy of it. If it had no project, leave the folder empty to use your home folder. Bluetree runs `claude --teleport` there and shows its terminal, so you answer its questions yourself. Once the chat has been copied, "Open as a map" appears.
+
+- In a git project, Claude Code only lists cloud chats of that project, and the chat's branch has to be on GitHub.
+- In a git project this happens in a new worktree by default, because it switches branches.
+- Replies in the map work in the folder you gave, so without one they work in your home folder. Claude Code asks whether to trust the home folder every time.
+- Replies in the map run on this computer. The secrets and settings of the cloud environment do not come along, and the chat in the cloud stays as it was.
+- This works on macOS and Linux.
+
 ## Overhead
 
 Measured with Sonnet, Claude Code 2.1.357, no CLAUDE.md or MCP servers. Your own CLAUDE.md files and MCP servers add to these. Each agent Claude starts has a context of its own and uses your plan as well.
@@ -133,8 +143,9 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `files.js`: keeps attached files and turns them into what Claude is given
 - `worktrees.js`: finds, makes and tells apart git worktrees
 - `sessions.js`: finds and reads saved Claude Code chats
+- `teleport.js`: runs `claude --teleport` in a terminal for the page
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes
 - `public/sample.js`: what you see when `public/index.html` is opened without the server
-- `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, Instrument Sans
+- `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, xterm.js 5.5.0, Instrument Sans
 - `npm test`: server tests, using a stand-in for Claude

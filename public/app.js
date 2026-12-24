@@ -1255,7 +1255,7 @@ function showSaved() {
 }
 $("import").onclick = async () => {
   try { saved = (await api("sessions")).sessions; } catch { return notice("Cannot reach the server. Is it still running?"); }
-  $("find").value = ""; showSaved(); $("picker").showModal();
+  $("find").value = ""; showSaved(); $("cloud-link").value = ""; $("cloud-folder").value = ""; $("picker").showModal();
 };
 $("find").oninput = showSaved;
 $("picker-close").onclick = () => $("picker").close();
@@ -1264,6 +1264,50 @@ $("found").onclick = async e => {
   $("picker").close();
   try { await listMaps((await api("import", { session: s.id, title: s.title })).id); }
   catch (err) { notice(err instanceof TypeError ? "Cannot reach the server. Is it still running?" : err.message); }
+};
+
+/* copying a chat from the cloud: Claude Code asks its questions in a terminal, shown here */
+
+let shell = null;                                    // { id, term, stream }
+const addTag = (name, props) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement(name), props, { onload: ok, onerror: no })));
+let xterm = null;                                    // loaded the first time it is needed
+const loadTerminal = () => xterm ||= Promise.all([addTag("link", { rel: "stylesheet", href: "vendor/xterm.css" }), addTag("script", { src: "vendor/xterm.js" })]).catch(e => { xterm = null; throw e; });
+const unreachable = e => e instanceof TypeError || !e.message ? "Cannot reach the server. Is it still running?" : e.message;
+$("cloud").onsubmit = async e => {
+  e.preventDefault(); if ($("cloud-go").disabled) return;
+  $("cloud-go").disabled = true; let term = null;
+  try {
+    await loadTerminal();
+    const look = getComputedStyle(document.documentElement), tone = k => look.getPropertyValue(k).trim();
+    const cols = Math.max(40, Math.min(100, Math.floor((innerWidth - 100) / 8))), rows = Math.max(12, Math.min(30, Math.floor((innerHeight - 260) / 17)));
+    term = new Terminal({ cols, rows, fontSize: 13, fontFamily: 'ui-monospace,"SF Mono",Menlo,Consolas,monospace', theme: { background: tone("--well"), foreground: tone("--text"), cursor: tone("--lit") } });
+    const { id } = await api("teleport", { session: $("cloud-link").value, folder: $("cloud-folder").value, tree: $("cloud-tree").checked, cols, rows });
+    $("picker").close(); $("teleport-open").disabled = true; $("screen").innerHTML = "";
+    $("teleport-say").textContent = "Answer Claude Code's questions above. Bluetree notices when the chat has been copied.";
+    $("teleport").showModal(); term.open($("screen")); term.focus();
+    let sent = Promise.resolve();                    // one after another, so that keys arrive in order
+    term.onData(data => sent = sent.then(() => api(`teleport/${id}/input`, { data })).catch(() => {}));
+    const stream = new EventSource(`/api/teleport/${id}/events`), now = shell = { id, term, stream, found: false };
+    stream.onmessage = ({ data }) => {
+      const d = JSON.parse(data);
+      if (d.type === "out") term.write(Uint8Array.from(atob(d.data), c => c.charCodeAt(0)));
+      if (d.type === "found") { now.found = true; $("teleport-open").disabled = false; $("teleport-say").textContent = "The chat is on this computer now."; }
+      if (d.type === "end") { stream.close(); if (!now.found) $("teleport-say").textContent = "Claude Code has ended without copying a chat."; }
+    };
+    stream.onerror = () => { if (stream.readyState === EventSource.CLOSED) $("teleport-say").textContent = "The connection to the terminal was lost. Close this and try again."; };
+  } catch (err) { term?.dispose(); notice(unreachable(err)); }
+  $("cloud-go").disabled = false;
+};
+$("teleport").oncancel = e => e.preventDefault();    // Esc belongs to Claude Code here
+$("teleport").onclose = () => {
+  if (!shell) return; const { id, term, stream, gone } = shell; shell = null;
+  stream.close(); term.dispose(); if (!gone) api(`teleport/${id}/close`, {}).catch(() => {});
+};
+$("teleport-close").onclick = () => $("teleport").close();
+$("teleport-open").onclick = async () => {
+  $("teleport-open").disabled = true; $("teleport-say").textContent = "Opening…";
+  try { const { id } = await api(`teleport/${shell.id}/import`, {}); shell.gone = true; $("teleport").close(); await listMaps(id); }
+  catch (err) { $("teleport-say").textContent = unreachable(err); $("teleport-open").disabled = false; }
 };
 
 /* ---------- the tray: branch from or highlight selected text, and color cards ---------- */
