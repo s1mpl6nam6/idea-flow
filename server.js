@@ -52,6 +52,7 @@ const SHARED = " Other chats may be working in this folder too, so to work on an
 //      box = the id of the box it is in. The next turn, branches and agents that follow from it start in the same one
 //      unseen = it finished or failed and the person has not looked at it yet
 //      files = attachments { id, name, type, size, view }, kept in data/files
+//      by = "claude" if Claude wrote the prompt, as it does for the agents it starts
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
 //      tools = the steps Claude took, asks = things it is waiting for the person to answer
 //      file = for an agent's turns: its transcript in data/imports, which the next prompt carries on from
@@ -205,7 +206,7 @@ function run(m, node, turn) {
   const settle = wait => { clearTimeout(closing); if (job.idle && (!working().length || job.stopped)) closing = setTimeout(() => { if (job.idle) child.stdin.end(); }, wait); };
   const newTurn = (s, prompt, more) => {
     s.turn = { id: randomUUID(), prompt, quote: null, reply: "", model: turn.model, mode: turn.mode, agent: s.node.sub.type === "general-purpose" ? "" : s.node.sub.type,
-      effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, ...more };
+      effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, by: more ? undefined : "claude", ...more };
     const from = s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from) || turn;
     s.turn.place = s.turn.before = { ...from.place }; s.turn.began = from.place.folder;
     s.turn.color = s.node.turns.at(-1)?.color || null; s.turn.box = (s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from))?.box || null; s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
@@ -451,7 +452,7 @@ const actions = {
       for (const a of left) for (const n of [...m.nodes]) {
         const t = n.turns.find(t => t.tools.some(x => x.id === a.tool)); if (!t) continue;
         const node = { id: "n" + randomUUID(), parent: n.id, from: t.id, sub: { task: a.task, tool: a.tool, type: a.type, title: a.title },
-          turns: a.turns.map(({ cut, ...x }) => ({ id: randomUUID(), ...x, rewrite: true, agent: a.type === "general-purpose" ? "" : a.type })) };
+          turns: a.turns.map(({ cut, ...x }) => ({ id: randomUUID(), ...x, rewrite: true, by: "claude", agent: a.type === "general-purpose" ? "" : a.type })) };
         const end = node.turns.at(-1); end.file = `sub-${end.id}.jsonl`;
         fs.writeFileSync(path.join(IMPORTS, end.file), a.lines.join("\n") + "\n");
         m.nodes.push(node); left = left.filter(x => x !== a); more = true; break;

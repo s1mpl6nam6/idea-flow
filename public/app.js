@@ -465,20 +465,26 @@ function closePanel(n) { n.panel?.remove(); n.panel = n.chat = n.input = null; }
 const diff = st => (st.old ? `<pre class="old">${esc(st.old)}</pre>` : "") + (st.new != null ? `<pre class="new">${esc(st.new)}</pre>` : "") + (st.text ? `<pre>${esc(st.text)}</pre>` : "");
 const toolName = s => s.replace(/^mcp__(.+?)__(.+)$/, "$1: $2");
 
+// An agent gets its instructions from Claude. Older maps do not say who wrote a prompt, but the first is always from Claude.
+const byClaude = (n, t) => !!n.sub && (t.by === "claude" || (starts(n) && t === n.turns[0]));
 function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
-  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="moved" hidden></div><div class="you"></div><div class="files"></div><details class="steps" hidden><summary></summary><div></div></details>
+  const own = !byClaude(n, t);
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
+    <div class="who">${n.sub ? esc(agentName(n)) : "Claude"}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
+// Prompts used to be shown with a ">" in front, and saved highlights still count it.
+const inPrompt = h => ({ ...h, text: h.at ? h.text : h.text.replace(/^>\s*/, ""), at: h.at - 1 });
 // Redraws only the parts that changed, so open details, selections and half-typed answers survive streaming.
 function fillTurn(el, n, t) {
   const f = s => el.querySelector(s), part = (name, key, draw) => { if (el.keys[name] !== key) { if (draw(f("." + name)) !== false) el.keys[name] = key; } };
   const crew = agentsOf(n, t), kids = n.kids.filter(k => !starts(k) && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
 
   const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
-  part("you", JSON.stringify(lit("prompt")), box => { box.textContent = "> " + t.prompt; highlight(box, lit("prompt")); });
+  part("you", JSON.stringify(lit("prompt")), box => { box.textContent = t.prompt; highlight(box, lit("prompt").map(inPrompt)); });
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
   part("files", (t.files || []).map(x => x.id).join() || "-", box => {
@@ -504,7 +510,7 @@ function fillTurn(el, n, t) {
   const team = crew.filter(busy).length;
   const waiting = t.sent === "failed" ? "This did not reach the agent before it finished. Send it again to carry on with it." : t.sent === "waiting" && t.status === "running" ? "Passing your message on…"
     : team && !t.asks?.length ? `Waiting for ${plural(team, "agent")}…` : t.status === "stopped" ? "Stopped" : t.status === "running" && !t.asks?.length ? (t.reply ? "Working…" : "Thinking…") : "";
-  part("wait", waiting || "-", box => { box.textContent = waiting; box.hidden = !waiting; });
+  part("wait", waiting || "-", box => { box.innerHTML = `<span>${esc(waiting)}</span>`; box.hidden = !waiting; box.classList.toggle("on", waiting.endsWith("…")); });   // on = still going, shown moving
   part("oops", t.status === "failed" ? t.error : "-", box => { box.textContent = t.error || ""; box.hidden = t.status !== "failed"; });
 
   // Where else the conversation went from here. On the full page, the way you are following is left out.
@@ -635,7 +641,8 @@ function showColor(n) {
 const isNew = n => !busy(n) && !!last(n)?.unseen;
 const stateOf = n => asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["working", "Working"] : !isNew(n) ? ["", ""] : last(n).status === "failed" ? ["failed", "Failed"] : ["done", "Completed"];
 function showState(n) {
-  const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
+  const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind;
+  if (el.textContent !== label) el.innerHTML = `<span>${label}</span>`;       // left alone while the same, so its animation runs on
   for (let a = n; a; a = a.up) if (archived(a)) showMini(a);
   const b = boxFor(n); if (b?.small) showLid(b);
 }
@@ -1350,8 +1357,8 @@ document.addEventListener("pointerup", e => !e.target.closest?.("#tray") && setT
   const quote = Text.selected(range); if (!quote) return;
   const el = box.closest(".turn"), n = byId(el.dataset.node), turn = el.dataset.turn, what = { picked: true };
   if (box.matches(".reply")) what.branch = () => branch(n, turn, quote);
-  if (box.parentElement === el) {                            // a plan waiting for approval is not part of the saved reply
-    const part = box.matches(".you") ? "prompt" : "reply", at = Text.offset(box, range), size = s => s.replace(/\s+/g, "").length;
+  if (!box.closest(".asks")) {                            // a plan waiting for approval is not part of the saved reply
+    const part = box.matches(".you") ? "prompt" : "reply", at = Text.offset(box, range) + (part === "prompt" ? 1 : 0), size = s => s.replace(/\s+/g, "").length;
     const send = data => post("highlight", { turn, ...data });
     const under = (n.turns.find(t => t.id === turn)?.marks || []).filter(h => h.part === part && h.at < at + size(quote) && h.at + size(h.text) > at);
     what.color = color => send({ part, text: quote, at, color });
