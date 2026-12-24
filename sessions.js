@@ -29,6 +29,31 @@ function outcome(st, b) {
   const c = b.content;
   st.out = cut((typeof c === "string" ? c : (c || []).map(x => x.type === "text" ? x.text : `[${x.type}]`).join("\n")).trim(), 1500);
   if (b.is_error) st.error = true;
+  // Pictures the tool gave back. The server saves these as files and takes them off again.
+  const images = Array.isArray(c) ? c.filter(x => x.type === "image" && x.source?.type === "base64").map(x => x.source) : [];
+  if (images.length) st.images = images;
+}
+
+// What a turn used, added up from its calls to the model. Each call sends the whole context again.
+// `calls` = message id -> { fresh, read, write, out, think }: input that is new, read from the cache or written to it,
+// and output, of which some is thinking. Claude Code reports a call several times, with the final counts last.
+function call(calls, id, u) {
+  const now = { fresh: u.input_tokens || 0, read: u.cache_read_input_tokens || 0, write: u.cache_creation_input_tokens || 0, out: u.output_tokens || 0, think: u.output_tokens_details?.thinking_tokens || 0 };
+  const was = calls.get(id); if (was) for (const k in now) now[k] = Math.max(now[k], was[k]);
+  if (now.fresh + now.read + now.write + now.out) calls.set(id, now);
+}
+// `before` = what the turn had used already, when it is run again. `first` = the context its first call was given.
+function spent(calls, before) {
+  if (!calls.size) return before || null;
+  const list = [...calls.values()], out = { ...before, calls: (before?.calls || 0) + list.length };
+  for (const k of ["fresh", "read", "write", "out", "think"]) out[k] = list.reduce((s, c) => s + c[k], before?.[k] || 0);
+  out.first ??= list[0].fresh + list[0].read + list[0].write; return out;
+}
+// The same for the last turn of a chat that is already saved.
+const lastSpent = lines => parsed(lines).turns.at(-1)?.spent || null;
+// Adds the final counts from a transcript to calls that were seen while it was still being written.
+function recount(calls, lines) {
+  for (const l of lines) { const m = parse(l)?.message; if (m?.usage && calls.has(m.id)) call(calls, m.id, m.usage); }
 }
 
 // What the person typed, or null when the line is something Claude Code added by itself.
@@ -83,7 +108,7 @@ function parsed(lines) {
   const turns = []; let turn = null;
   for (const i of chain) {
     const e = events[i], t = typed(e);
-    if (t) turns.push(turn = { prompt: t.text, command: t.command, quote: null, parts: [], tools: [], model: null, cut: i + 1, at: Date.parse(e.timestamp) || 0 });
+    if (t) turns.push(turn = { prompt: t.text, command: t.command, quote: null, parts: [], calls: new Map(), tools: [], model: null, cut: i + 1, at: Date.parse(e.timestamp) || 0 });
     if (!turn) continue;
     turn.cut = Math.max(turn.cut, i + 1);
     if (e.type === "user" && Array.isArray(e.message?.content))
@@ -95,11 +120,11 @@ function parsed(lines) {
     }
     turn.model = alias(e.message.model) || turn.model;
     const u = e.message.usage, n = u && (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-    if (n) turn.tokens = n;
+    if (n) { turn.tokens = n; call(turn.calls, e.message.id || e.uuid, u); }
   }
   let model = turns.find(t => t.model)?.model || "sonnet";
   const kept = turns.filter(t => t.parts.length || t.tools.length || !t.command)
-    .map(({ parts, command, ...t }) => ({ ...t, model: model = t.model || model, reply: parts.join("\n\n"), status: parts.length ? "done" : "stopped" }));
+    .map(({ parts, command, calls, ...t }) => ({ ...t, spent: spent(calls), model: model = t.model || model, reply: parts.join("\n\n"), status: parts.length ? "done" : "stopped" }));
   return { turns: kept, lines, folder };
 }
 
@@ -129,4 +154,4 @@ const kept = folder => {
   try { return fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")).map(f => f.slice(0, -6)); } catch { return []; }
 };
 
-module.exports = { agents, alias, kept, list, read, step, outcome };
+module.exports = { agents, alias, call, files, kept, lastSpent, list, parsed, read, recount, spent, step, outcome };

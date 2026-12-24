@@ -1,15 +1,17 @@
 ---
 name: Idea flow
 colors:
-  canvas: "#0b2429"
-  card: "#0f3037"
-  well: "#0a2025"
-  button: "#12363d"
-  line: "#86b0b2"
-  edge: "#5f8f93"
-  rule: "#2b5359"
-  text: "#e4efed"
-  quiet: "#a3bfc0"
+  canvas: "#1d2426"
+  card: "#223134"
+  well: "#181f21"
+  button: "#27363a"
+  line: "#94acae"
+  edge: "#718d8f"
+  rule: "#405255"
+  path: "#4eb9e4"
+  path-dim: "#429cc2"
+  text: "#e6eeed"
+  quiet: "#adbebf"
   selected: "#ffc861"
   link: "#83d9e0"
   good: "#86d9a3"
@@ -28,7 +30,11 @@ The map is a technical drawing and each chat is a sheet on it. Dark only.
 - **Title block.** The cell in a card's bottom right corner opens the chat and holds its turn count. The prompt box on the full page uses the same cell for Map.
 - **Grid.** 24px cells with a stronger line every fifth. It is drawn on `#stage` and follows the camera, see `draw()` in `public/app.js`. The full page has no grid, so replies stay easy to read.
 - **Amber** (`--lit`) marks what is selected, focused or waiting for the person. Links, quotes and running work use cyan (`--link`). The main button in a group is filled with the text color.
-- **Lines** are 1px. The selected card is 2.5px. Dashed means an agent or an archived card. Dash-dot means a worktree area.
+- **Who is talking.** What the person wrote is a filled block on the right, labelled You. Replies are plain text across the full width, labelled Claude or with the name of the GPT model. Instructions Claude wrote for an agent get a dashed outline and no fill, since the person did not write them.
+- **Claude at work** is a cyan spark that opens and closes (`--spark`) beside words with light passing over them. Use it only while something is running. With reduced motion it stays still, fully open.
+- **Surfaces** are gray with a trace of blue-green. Color belongs to lines, links and states.
+- **Paths**, the lines from a chat to its branches, are blue (`--path`) and 2px. While something is selected, its own path is amber and 3px, and the others turn a deeper blue (`--path-dim`) that still reads against the grid. They keep their width on screen when zoomed out.
+- **Other lines** are 1px. The selected card is 2.5px. Dashed means an agent or an archived card. Dash-dot means a worktree area.
 - **Worktree areas** are the ground under cards, and boxes are frames people draw. So areas are the only thing on the map with round corners and hatching, use lavender (`--tree`), follow the cards and the lines between them, and have no buttons or handles. The git branch is written on the outline, top left. Lavender is also used where a prompt names a worktree or shows a move.
 - **Monospace** is for readouts: counts, status, model, folder and git branch. Prompts, replies and buttons use Instrument Sans.
 - **No shadows or glows** on cards. Menus that float over content have one.

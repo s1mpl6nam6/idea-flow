@@ -25,8 +25,17 @@
   <select id="maps" aria-label="Conversation" hidden></select>
   <button id="new" hidden>New chat</button>
   <button id="import" hidden>Import</button>
+  <button id="to-context" title="What every chat, or every chat in a box, should know (Ctrl+A, then c)" hidden><i></i>Context</button>
+  <button id="to-guide" aria-expanded="false" aria-controls="guide" title="Find chats and sort them into boxes (Ctrl+A, then g)" hidden>Guide</button>
   <button id="waiting" hidden></button>
 </header>
+
+<aside id="guide" aria-label="Guide" hidden>
+  <div class="bar"><b>Guide</b><button id="guide-clear" class="link">Clear</button><button id="guide-close" class="link">Close</button></div>
+  <div id="guide-log" tabindex="0" aria-label="Talk with the guide"></div>
+  <form class="compose"><textarea rows="2" aria-label="Ask the guide" placeholder="Find or sort chats"></textarea>
+    <div><select aria-label="Model for the guide"></select><button class="send">Send</button></div></form>
+</aside>
 
 <div id="zoom" role="group" aria-label="Map view">
   <button id="read">Back to chat</button>
@@ -43,9 +52,15 @@
   <button id="unbox" title="Take the selected cards out of their box">Take out of box</button>
   <button id="split" title="Give every turn in the selection its own card">Split into turns</button>
   <button id="join" title="Show the selected line of cards as a single chat">Join into one</button>
+  <button id="combine" title="Start a new chat that knows what is in all of the selected ones. They stay as they are.">Combine</button>
   <button id="archive" title="Shrink the selected cards and everything under them to a small button. The chats stay as they are.">Archive</button>
   <button id="reset" title="Go back to one card per chat here">Reset</button>
 </div>
+
+<section id="score" aria-label="Usage of the selected cards" hidden>
+  <button id="score-top" aria-expanded="true" aria-controls="score-body"><b>Usage</b><span></span><i aria-hidden="true"></i></button>
+  <div id="score-body"></div>
+</section>
 
 <div id="timeline" role="group" aria-label="Replay" hidden>
   <button id="play" aria-label="Play"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg></button>
@@ -55,6 +70,10 @@
 
 <div id="sweep" hidden></div>
 <p id="usage" hidden></p>
+<div id="status" hidden>
+  <button id="status-top" aria-expanded="false" aria-controls="status-list" title="Chats on all maps"></button>
+  <div id="status-list" role="group" aria-label="Chats on all maps" hidden></div>
+</div>
 <div id="tray" role="group" aria-label="Color" hidden>
   <div id="tools"><button id="from-selection">Branch from this</button><span id="swatches" class="dots" role="group" aria-label="Recent colors"></span><button id="mix" aria-expanded="false" aria-controls="mixer">More</button><button id="uncolor">Remove</button></div>
   <div id="mixer" hidden>
@@ -85,7 +104,7 @@
 </dialog>
 <dialog id="options" aria-labelledby="options-title">
   <div><h2 id="options-title">Options</h2><button id="options-close" class="link">Close</button></div>
-  <form>
+  <form id="o-form">
     <label for="o-model">Model</label><select id="o-model"></select>
     <label for="o-mode">Permissions</label><select id="o-mode"></select>
     <label for="o-agent">Agent</label><select id="o-agent"></select>
@@ -95,10 +114,25 @@
       <option value="read">Read files and search the web</option>
       <option value="none">None, just talk</option></select>
     <label for="o-folder">Folder</label><div><input id="o-folder" spellcheck="false" autocomplete="off"><button id="o-set">Set</button></div>
+    <p id="o-note" role="status" hidden></p>
   </form>
-  <div><h3>MCP servers</h3><button id="o-fresh" class="link">Refresh</button></div>
+  <div><h3 id="servers-of">MCP servers</h3><button id="o-fresh" class="link">Refresh</button></div>
   <ul id="servers"></ul>
-  <p>Servers, agents, skills and commands come from your Claude Code settings. Add them there, for example with <code>claude mcp add</code>, then refresh.</p>
+  <p id="servers-why-codex" hidden>These come from your Codex settings. Add one with <code>codex mcp add</code>, then refresh. Your Claude Code skills and commands also work with Codex.</p>
+  <p id="servers-why">Servers, agents, skills and commands come from your Claude Code settings. Add them there, for example with <code>claude mcp add</code>, then refresh.</p>
+  <h3>API keys</h3>
+  <div id="keys"></div>
+  <p>Optional. A key adds its models to the list above, and only chats that use those are billed to it. A chat never changes from your plan to a key by itself. Keys are kept in your Mac's keychain.</p>
+</dialog>
+<dialog id="context" aria-labelledby="context-title">
+  <div><h2 id="context-title">Shared context</h2><button id="context-close" class="link">Close</button></div>
+  <form>
+    <label for="context-for">For</label><select id="context-for"></select>
+    <textarea id="context-text" rows="11" maxlength="50000" aria-label="Context" aria-describedby="context-why"></textarea>
+    <ul id="context-files" class="chips" aria-label="Files in this context" hidden></ul>
+    <p id="context-why"></p>
+    <div><button type="button" id="context-add" class="plain">Add files or images</button><input type="file" id="context-pick" multiple hidden><span id="context-said" role="status"></span><button type="button" id="context-undo" class="plain">Discard changes</button><button class="send">Save</button></div>
+  </form>
 </dialog>
 <dialog id="places" aria-labelledby="places-title">
   <div><h2 id="places-title">Where to work</h2><button id="places-close" class="link">Close</button></div>
@@ -111,6 +145,12 @@
   </form>
   <p>A worktree is a second copy of the project folder with its own git branch, so chats can work on different branches at once. Files git ignores, such as <code>node_modules</code>, are not in it.</p>
 </dialog>
+<dialog id="switcher" aria-labelledby="switcher-title">
+  <h2 id="switcher-title">Go to a box</h2>
+  <ul id="box-list" role="listbox" tabindex="0" autofocus aria-labelledby="switcher-title"></ul>
+  <p><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> to move, <kbd>Enter</kbd> or a number to go, <kbd>Esc</kbd> to close</p>
+</dialog>
+<div id="prefix" role="status"></div>
 <ul id="slash" role="listbox" aria-label="Commands" hidden></ul>
 <div id="notice" role="alert" hidden></div>
 
@@ -118,7 +158,9 @@
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
 <script src="sample.js"></script>
+<script src="show.js"></script>
 <script src="text.js"></script>
+<script src="guide.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

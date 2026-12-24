@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Page</title>
+<script>
+// Runs one page that Claude made. It gets the page from show.js and tells it how tall the page is and which links are clicked.
+addEventListener("message", e => {
+  if (e.source !== parent || typeof e.data?.html !== "string") return;
+  document.open(); document.write(e.data.html); document.close();      // this also takes away the listener
+  const root = document.documentElement, tell = data => parent.postMessage(data, "*");
+  let was = 0;
+  const size = () => { const h = Math.ceil(root.getBoundingClientRect().height); if (h !== was) tell({ height: was = h }); };
+  new ResizeObserver(size).observe(root); size();
+  addEventListener("click", e => {
+    const a = e.target.closest?.("a[href]"); if (!a || a.getAttribute("href").startsWith("#") || e.defaultPrevented) return;
+    e.preventDefault(); if (/^https?:/.test(a.href)) tell({ open: a.href });
+  });
+});
+parent.postMessage({ ready: true }, "*");
+</script>

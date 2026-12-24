@@ -203,6 +203,76 @@ test("attachments: Claude gets images, PDFs and text, odd files stay harmless, a
   assert.equal((await post(`maps/${id}/prompt`, { node: "a", prompt: "", model: "opus" })).code, 400);
   await post(`maps/${id}/delete`, { node: "a" }); assert.ok(!fs.existsSync(path.join(data, "files", id)));
 });
+test("what Claude shows is copied, so it outlives the file, and pages are walled off", async () => {
+  const { id } = await post("maps"); fs.writeFileSync(path.join(tmp, "key.txt"), "secret");
+  await post(`maps/${id}/prompt`, { node: "a", prompt: "SHOW", model: "opus" }); const t = await settle(id, "a");
+  assert.deepEqual(Object.keys(t.shown), ["my chart.svg"], "only pictures, pages and PDFs that exist, and none that are in code");
+  assert.deepEqual(t.tools.map(s => [s.name, s.pics[0].name, s.images, s.shows]), [["mcp__shots__take", "shots__take-1.png", undefined, undefined], ["Read", "Read-1.png", undefined, undefined], ["Artifact", "page.html", undefined, undefined]]);
+  assert.equal(t.tools[0].pics[0].type, "image/png");
+  fs.rmSync(path.join(tmp, "my chart.svg")); fs.rmSync(path.join(tmp, "page.html"));
+  const get = f => fetch(`${base}/api/maps/${id}/files/${f.id}`), svg = await get(t.shown["my chart.svg"]), page = await get(t.tools[2].pics[0]);
+  assert.equal(svg.headers.get("content-type"), "image/svg+xml"); assert.match(svg.headers.get("content-security-policy"), /^sandbox;/); assert.match(await svg.text(), /teal/);
+  assert.equal(page.headers.get("content-type"), "application/octet-stream", "a page never runs as part of this app");
+  assert.match((await fetch(base + "/frame.html")).headers.get("content-security-policy"), /^sandbox (?!.*same-origin)/);
+  assert.equal((await fetch(base + "/api/maps", { headers: { origin: "null" } })).status, 403, "pages cannot ask the server for anything");
+  await post(`maps/${id}/retry`, { node: "a" }); await settle(id, "a");
+  assert.equal(fs.readdirSync(path.join(data, "files", id)).length, 4, "trying again replaces the copies");
+  await post(`maps/${id}/delete`, { node: "a" }); assert.ok(!fs.existsSync(path.join(data, "files", id)));
+});
+test("usage: every call is counted once, agents apart, retries added, and older turns are looked up", async () => {
+  const { id } = await post("maps"), a = await ask(id, "a", "SPEND");
+  const once = { calls: 2, fresh: 4, read: 1200, write: 1030, out: 250, think: 40, first: 1102, cost: 0.25 };
+  assert.deepEqual(a.spent, once); assert.deepEqual([a.tokens, a.window], [1332, 5000]);
+  await post(`maps/${id}/prompt`, { node: "b", prompt: "SPEND FAIL", model: "haiku", parent: "a", from: a.id }); await settle(id, "b");
+  await post(`maps/${id}/retry`, { node: "b" }); const b = await settle(id, "b");
+  assert.deepEqual(b.spent, { calls: 4, fresh: 8, read: 2400, write: 2060, out: 500, think: 80, first: 1102, cost: 0.5 }, "what a failed try used still counts");
+  await post(`maps/${id}/prompt`, { node: "c", prompt: "AGENT", model: "haiku" }); await new Promise(r => setTimeout(r, 300));
+  const agent = saved(id).nodes.find(n => n.sub); await post(`maps/${id}/stop`, { node: agent.id }); const t = await settle(id, agent.id);
+  assert.deepEqual(t.spent, { calls: 1, fresh: 1, read: 0, write: 900, out: 60, think: 10, first: 901 }, "the final counts come from the agent's transcript");
+  await post(`maps/${id}/stop`, { node: "c" }); await settle(id, "c");
+
+  const usage = output_tokens => ({ input_tokens: 5, cache_read_input_tokens: 10, output_tokens }), dir = path.join(tmp, "projects", "-u"); fs.mkdirSync(dir, { recursive: true });
+  const e = (type, uuid, parentUuid, message) => JSON.stringify({ type, uuid, parentUuid, cwd: tmp, message });
+  fs.writeFileSync(path.join(dir, "used-chat.jsonl"), [e("user", "1", null, { content: "one" }), e("assistant", "2", "1", { id: "x", usage: usage(1), content: [{ type: "text", text: "A" }] }), e("assistant", "3", "2", { id: "x", usage: usage(7), content: [{ type: "text", text: "B" }] }),
+    e("user", "4", "3", { content: "two" }), e("assistant", "5", "4", { id: "y", usage: usage(9), content: [{ type: "text", text: "C" }] })].join("\n") + "\n");
+  const old = (await post("import", { session: "used-chat" })).id; assert.deepEqual(saved(old).nodes[0].turns.map(t => t.spent.out), [7, 9]);
+  // A map from before usage was counted: started afresh on a copy of the data, so the server reads it from disk.
+  const copy = path.join(tmp, "d2"); fs.cpSync(data, copy, { recursive: true }); const f = path.join(copy, old + ".json"), m = JSON.parse(fs.readFileSync(f)); for (const t of m.nodes[0].turns) delete t.spent;
+  m.nodes.push({ id: "z", parent: null, from: null, turns: [{ ...m.nodes[0].turns[0], id: "z1", cut: undefined, session: "used-chat" }, { ...m.nodes[0].turns[0], id: "z2", cut: undefined }] }); fs.writeFileSync(f, JSON.stringify(m));
+  const s2 = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env, IDEA_FLOW_DATA: copy, CLAUDE_CONFIG_DIR: tmp } });
+  try {
+    const at = await new Promise(r => s2.stdout.on("data", d => { const x = /http:\S+/.exec(d); if (x) r(x[0]); })), stop = new AbortController();
+    await fetch(`${at}/api/maps/${old}/events`, { signal: stop.signal }); let got;
+    for (let i = 0; i < 60 && !got?.every(x => x !== undefined); i++) { await new Promise(r => setTimeout(r, 50)); got = JSON.parse(fs.readFileSync(f)).nodes.flatMap(n => n.turns).map(t => t.spent && t.spent.out); }
+    stop.abort(); assert.deepEqual(got, [7, 9, 9, null], "and what cannot be found is marked as unknown");
+  } finally { s2.kill(); }
+});
+test("combine: one chat is carried on, the others come as text once, and summaries can fail, stop and be retried", async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "root"), two = await ask(id, "a", "main line");
+  const b = await ask(id, "b", "left one", { parent: "a", from: one.id }), c = await ask(id, "c", "right one", { parent: "b", from: b.id });
+  const look = async (from, ...ids) => { const r = await fetch(`${base}/api/maps/${id}/combine?from=${from}&with=${ids}`); return { code: r.status, ...(await r.json()) }; };
+  assert.deepEqual((await look(two.id, c.id)).chats.map(x => [x.from, x.title, x.turns]), [[c.id, "right one", 2]], "history they share is left out");
+  assert.deepEqual((await look(c.id, b.id, one.id)).chats, [], "nothing to add from its own past");
+  assert.equal((await look(two.id, "nope")).code, 404);
+  const x = await ask(id, "x", "both", { parent: "a", from: two.id, with: [c.id, b.id] });
+  assert.deepEqual(x.got.seen.slice(0, 2), ["root", "main line"]); assert.equal(x.got.seen.length, 3); assert.equal(x.with.length, 1, "b is part of c");
+  const told = x.got.seen[2]; assert.match(told, /^<combined_chats>[\s\S]*<user>\nleft one\n<\/user>[\s\S]*<user>\nright one\n[\s\S]*<\/combined_chats>\n\nboth$/); assert.doesNotMatch(told, /<user>\nroot/);
+  assert.equal(x.prompt, "both"); assert.equal((await ask(id, "x", "on")).got.seen.length, 4, "it is passed on once");
+  const d = await ask(id, "d", "aside", { parent: "a", from: one.id }), y = await ask(id, "y", "all", { parent: "a", from: one.id, with: [d.id, x.id] });
+  assert.deepEqual(y.with.map(w => w.title), ["aside", "both"]); assert.match(y.with[1].text, /<combined_earlier title="right one">[\s\S]*left one/, "what was combined before comes along");
+  assert.deepEqual((await look(x.id, c.id, b.id)).chats, [], "and is not added again");
+  assert.equal((await post(`maps/${id}/prompt`, { node: "z", prompt: "/ping", model: "opus", parent: "a", from: two.id, with: [c.id] })).code, 400);
+
+  await post(`maps/${id}/delete`, { node: "b" }); for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.match((await ask(id, "x", "still?")).got.seen[0], /left one[\s\S]*right one[\s\S]*still\?$/, "it survives losing the session and the other chats");
+
+  const n = await ask(id, "n", "NOSUM here", { parent: "a", from: one.id }), go = (node, w) => post(`maps/${id}/prompt`, { node, prompt: "short", model: "opus", parent: "a", from: two.id, with: [w], brief: true });
+  await go("s", n.id); const f = await settle(id, "s"); assert.deepEqual([f.status, f.error], ["failed", 'Could not summarize "NOSUM here". limit']);
+  await post(`maps/${id}/retry`, { node: "s" }); const s = await settle(id, "s"); assert.equal(s.status, "done"); assert.match(JSON.parse(s.reply).seen.at(-1), /form="summary">\nSUMMARY of \d+\n<\/chat>/);
+  assert.deepEqual([s.spent.calls, s.spent.out, s.spent.cost], [1, 3, 0.5]);
+  const h = await ask(id, "h", "HANG on", { parent: "a", from: one.id }); await go("t", h.id); await new Promise(r => setTimeout(r, 150)); await post(`maps/${id}/stop`, { node: "t" });
+  assert.equal((await settle(id, "t")).status, "stopped");
+});
 test("a finished turn is unseen until the person looks at it or replies", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "1"), unseen = () => saved(id).nodes[0].turns.map(t => !!t.unseen);
   assert.deepEqual(unseen(), [true]); const was = saved(id).updated;
@@ -211,6 +281,24 @@ test("a finished turn is unseen until the person looks at it or replies", async 
   await ask(id, "a", "FAIL"); assert.deepEqual(unseen(), [false, true], "replying counts as having read the last one, and failures show too");
   await post(`maps/${id}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await post(`maps/${id}/stop`, { node: "a" }); await settle(id, "a");
   assert.deepEqual(unseen(), [false, false, false], "stopping it yourself is not news"); assert.equal((await post(`maps/${id}/seen`, {})).code, 400);
+});
+test("every page hears which chats on all maps are running, waiting or not viewed yet", async () => {
+  const one = (await post("maps")).id, two = (await post("maps")).id, stop = new AbortController();
+  const res = await fetch(`${base}/api/maps/${one}/events`, { signal: stop.signal }); let chats, buffer = "";
+  (async () => { const text = new TextDecoder(); for await (const c of res.body) { buffer += text.decode(c, { stream: true }); const parts = buffer.split("\n\n"); buffer = parts.pop();
+    for (const p of parts) if (p.startsWith("data: ")) { const e = JSON.parse(p.slice(6)); if (e.chats) chats = e.chats; } } })().catch(() => {});
+  const states = () => (chats || []).filter(c => c.map === two).map(c => `${c.title}|${c.latest}|${c.state}`).sort();
+  const until = async want => { for (let i = 0; i < 60; i++) { if (JSON.stringify(states()) === JSON.stringify(want)) return; await new Promise(r => setTimeout(r, 50)); } assert.deepEqual(states(), want); };
+  const a = await ask(two, "a", "first  thing"); await until(["first thing||done"]);
+  await post(`maps/${two}/prompt`, { node: "a", prompt: "SLOW", model: "haiku" }); await until(["first thing|SLOW|working"]);
+  await post(`maps/${two}/stop`, { node: "a" }); await until([]);
+  const b = await ask(two, "b", "FAIL", { parent: "a", from: a.id }); await until(["FAIL||failed"]);
+  await post(`maps/${two}/seen`, { turns: [b.id] }); await until([]);
+  await post(`maps/${two}/prompt`, { node: "c", prompt: "BASH", model: "haiku" }); await until(["BASH||needs"]);
+  await post(`maps/${two}/stop`, { node: "c" }); await until([]);
+  await post(`maps/${two}/prompt`, { node: "d", prompt: "AGENT", model: "haiku" }); await until(["AGENT||working"]);
+  await post(`maps/${two}/delete`, { node: "a" }); await post(`maps/${two}/delete`, { node: "c" }); await post(`maps/${two}/delete`, { node: "d" }); await until([]);
+  stop.abort();
 });
 test("boxes: branches and new turns start in the box of the turn they follow, and empty boxes go away", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "one"), box = more => post(`maps/${id}/box`, { box: "x", ...more });
@@ -227,6 +315,77 @@ test("boxes: branches and new turns start in the box of the turn they follow, an
   await box({ gone: true }); assert.deepEqual(saved(id).boxes.map(b => b.id), ["y"]); assert.equal(where().one, null);
   await post(`maps/${id}/box`, { box: "z", add: [b.id] }); await post(`maps/${id}/delete`, { node: "b" }); assert.deepEqual(saved(id).boxes.map(b => b.id), ["y"]);
   assert.equal((await box({ add: [one.id], color: "red;" })).code, 400); assert.equal((await post(`maps/${id}/box`, { box: "../x", add: [one.id] })).code, 400);
+});
+
+test("the guide finds chats on every map, takes the page there, and boxes chats with undo", async () => {
+  const { id: m1 } = await post("maps"), { id: m2 } = await post("maps");
+  const one = await ask(m1, "gd-one", "How do Café loans compound?"), two = await ask(m1, "gd-two", "and mortgages", { parent: "gd-one", from: one.id }), far = await ask(m2, "gd-far", "zebra loan stripes");
+  await ask(m1, "gd-one", "more"); await post(`maps/${m1}/box`, { box: "old-box", add: [two.id], title: "Old" });
+  const events = [], ctl = new AbortController(), r = await fetch(`${base}/api/maps/${m1}/events?page=p1`, { signal: ctl.signal });
+  (async () => { let buf = ""; const dec = new TextDecoder(); try { for await (const c of r.body) { buf += dec.decode(c, { stream: true }); const parts = buf.split("\n\n"); buf = parts.pop(); for (const p of parts) if (p.startsWith("data: ")) events.push(JSON.parse(p.slice(6))); } } catch {} })();
+  const until = async f => { for (let i = 0; i < 100; i++) { const x = events.findLast(f); if (x) return x; await new Promise(r => setTimeout(r, 30)); } throw Error("no such event"); };
+  const heard = new Set(), guide = async (...calls) => { const q = await post("guide/ask", { prompt: "do it\n" + calls.map(c => "CALL " + JSON.stringify(c)).join("\n"), page: "p1", map: m1, chat: "gd-one", model: "haiku" }); assert.equal(q.code, 200, q.error);
+    const { turn } = await until(e => e.type === "guideTurn" && e.turn.status !== "running" && !heard.has(e.turn.id)); heard.add(turn.id); assert.equal(turn.status, "done", turn.error); return { turn, ...JSON.parse(turn.reply) }; };
+  const a = await guide(["search", { words: ["cafe", "loan"] }], ["outline", {}], ["read", { ids: ["gd-two"] }], ["go", { id: far.id.slice(0, 11), quote: "zebra loan" }], ["read", { ids: ["nope"] }]);
+  assert.equal(a.tools, "", "it has no other tools"); assert.match(a.got[2], /^3 chats match[\s\S]*in the prompt: \.\.\.How do Café loans compound\?[\s\S]*zebra/); assert.match(a.got[3], /open now[\s\S]*"How do Café[\s\S]*\n  - "and mortgages" \(chat gd-two\).*in box "Old"/);
+  assert.match(a.got[4], /and mortgages/); assert.match(a.got[6], /^ERROR There is no chat/); assert.match(a.seen[0], /open map is "How do Café[\s\S]*at the chat/);
+  const went = await until(e => e.type === "guideGo"); assert.deepEqual([went.map, went.turn, went.quote], [m2, far.id, "zebra loan"]);
+  const boxes = m => { const s = saved(m); return Object.fromEntries(s.nodes.map(n => [n.id, [...new Set(n.turns.map(t => s.boxes?.find(b => b.id === t.box)?.title))].join()])); };
+  const b = await guide(["box", { name: "Money", chats: ["gd-one", "gd-two", "gd-far"] }]);
+  assert.match(b.got[2], /and mortgages" from "Old"/); assert.deepEqual([boxes(m1), boxes(m2)], [{ "gd-one": "Money", "gd-two": "Money" }, { "gd-far": "Money" }]); assert.ok(b.turn.undo);
+  assert.equal(b.seen.length, 2, "it remembers what was said before");
+  await post(`maps/${m2}/box`, { box: "mine", add: [far.id], title: "Mine" });
+  assert.equal((await post("guide/undo", { turn: b.turn.id })).code, 200);
+  assert.deepEqual([boxes(m1), boxes(m2)], [{ "gd-one": "", "gd-two": "Old" }, { "gd-far": "Mine" }], "undo leaves later changes alone");
+  assert.equal((await post("guide/undo", { turn: b.turn.id })).code, 404);
+  assert.equal((await post("guide/go", { id: "go-gd-two", page: "p1" })).code, 200); assert.equal((await post("guide/go", { id: "gone", page: "p1" })).code, 404);
+  assert.equal((await fetch(a.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404, "its tools work only while it does");
+  assert.equal((await post("guide/ask", { prompt: "x", page: "p1", model: "--evil" })).code, 400);
+  await post("guide/clear"); assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns, []); ctl.abort();
+});
+
+test("shared context reaches every chat with its next prompt, once, and boxes add their own", async () => {
+  const { id } = await post("maps"), { id: other } = await post("maps"), every = text => post("context", { text }), box = more => post(`maps/${id}/box`, { box: "x", ...more });
+  const note = t => t.got.blocks?.find(b => b.text?.startsWith("<shared_context>"))?.text;
+  const one = await ask(id, "a", "one"); assert.equal(note(one), undefined, "nothing to say, nothing sent");
+  assert.equal((await every(" Use metres. ")).code, 200); assert.equal(fs.readFileSync(path.join(data, "context.md"), "utf8"), "Use metres.");
+  const two = await ask(id, "a", "two"); assert.match(note(two), /<for_every_chat>\nUse metres\.\n/); assert.equal(two.prompt, "two"); assert.equal(two.told.every, "Use metres.");
+  const three = await ask(id, "a", "three"); assert.equal(note(three), undefined, "sent once"); assert.equal(three.told, undefined);
+  assert.match(note(await ask(id, "b", "b", { parent: "a", from: one.id })), /metres/, "a branch from before it was written"); assert.equal(note(await ask(id, "c", "c", { parent: "a", from: two.id })), undefined, "a branch that has it");
+  assert.match(note(await ask(other, "o", "o")), /metres/, "on every map");
+  await box({ add: [three.id], title: "Tax" }); assert.equal(note(await ask(id, "a", "plain box")), undefined); await box({ context: "Only 2026." });
+  const four = await ask(id, "a", "four"); assert.match(note(four), /metres[\s\S]*named "Tax"[\s\S]*Only 2026/); assert.equal(note(await ask(other, "o", "o2")), undefined, "only for chats in the box");
+  await every("Use feet."); const five = await ask(id, "a", "five"); assert.match(note(five), /feet[\s\S]*Only 2026/); assert.doesNotMatch(note(five), /metres/);
+  await box({ out: [five.id] }); const six = await ask(id, "a", "six"); assert.match(note(six), /feet[\s\S]*<for_this_group>\(empty\)/, "out of the box");
+  for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.match(note(await ask(id, "a", "seven")), /feet/, "again when the session was lost");
+  await every(""); assert.match(note(await ask(id, "a", "/cmd")), /<for_every_chat>\(empty\)/); assert.match(note(await ask(id, "a", "eight")), /\(empty\)/, "again after a command"); assert.equal(note(await ask(id, "a", "nine")), undefined);
+  assert.equal((await every("x".repeat(50001))).code, 413); assert.equal((await every(5)).code, 400); assert.equal((await post("context", { text: "x" }, { origin: "https://evil.example" })).code, 403);
+});
+test("shared context can hold files, and each chat is shown them once", async () => {
+  const { id } = await post("maps"), png = Buffer.from("\x89PNG\r\n\x1a\n1234", "latin1");
+  const up = async (name, body) => (await fetch(`${base}/api/maps/shared/files?name=${name}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body })).json();
+  const logo = await up("logo.png", png), facts = await up("facts.md", "# the sky is green"), zip = await up("x.zip", Buffer.from([80, 75, 0, 255])), note = t => t.got.blocks?.find(b => b.text?.startsWith("<shared_context>"))?.text;
+  const kinds = t => (t.got.blocks || []).map(b => b.type);
+  assert.equal((await post("context", { text: "", files: [logo.id, facts.id] })).code, 200);
+  const one = await ask(id, "a", "one"); assert.deepEqual(kinds(one), ["image", "text", "text", "text"]); assert.equal(one.got.blocks[0].source.data, png.toString("base64")); assert.match(one.got.blocks[1].text, /sky is green/);
+  assert.match(note(one), /<for_every_chat>\nFiles:\n- .*logo\.png \(shown above\)\n- .*facts\.md \(shown above\)/); assert.deepEqual(one.told.everyFiles.map(f => f.name), ["logo.png", "facts.md"]);
+  assert.equal(one.got.dir, path.join(data, "files/shared", logo.id), "it may open these files, and no others from there");
+  assert.equal(note(await ask(id, "a", "two")), undefined, "sent once");
+  await post("context", { text: "Hi" }); const three = await ask(id, "a", "three"); assert.deepEqual(kinds(three), ["text", "text"], "new text does not send the files again"); assert.match(note(three), /Hi\n\nFiles:\n- .*logo\.png \(you have this/);
+  await post(`maps/${id}/box`, { box: "x", add: [three.id], files: [zip.id] }); const four = await ask(id, "a", "four"); assert.match(note(four), /<for_this_group>\nFiles:\n- .*x\.zip \(open it/); assert.equal(saved(id).boxes[0].files[0].name, "x.zip");
+  await post("context", { text: "", files: [facts.id] }); const five = await ask(id, "a", "five"); assert.doesNotMatch(note(five), /logo/); assert.deepEqual(kinds(five), ["text", "text"]);
+  for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.match((await ask(id, "a", "six")).got.blocks[0].text, /sky is green/, "again when the session was lost");
+  const got = await fetch(`${base}/api/maps/shared/files/${logo.id}`); assert.equal(got.headers.get("content-type"), "image/png"); assert.equal((await fetch(`${base}/api/maps/shared/events`)).status, 404);
+  for (const bad of [["nope"], ["../" + logo.id], "x", Array.from({ length: 21 }, (_, i) => "f" + i)]) assert.equal((await post("context", { text: "", files: bad })).code, 400);
+  await post("context", { text: "", files: [] }); assert.match(note(await ask(id, "a", "seven")), /<for_every_chat>\(empty\)/);
+});
+test("shared context reaches an agent at work", async () => {
+  const { id } = await post("maps"); await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "opus" });
+  let agent; for (let i = 0; i < 100 && !agent; i++) { await new Promise(r => setTimeout(r, 30)); agent = saved(id).nodes.find(n => n.sub); }
+  await post("context", { text: "Use metres." }); assert.equal((await post(`maps/${id}/prompt`, { node: agent.id, prompt: "hey", model: "opus" })).code, 200);
+  const t = await settle(id, agent.id); await post("context", { text: "" }); assert.match(t.reply, /got: hey[\s\S]*Use metres/); assert.equal(t.told.every, "Use metres.");
 });
 
 /* git worktrees */
@@ -280,6 +439,29 @@ test("worktrees: making one, copying changes, and refusing to work in the wrong 
   git(dir, "worktree", "remove", "--force", full.folder);
   const gone = await post(`maps/${id}/prompt`, { node: "b", prompt: "x", model: "haiku" }); assert.equal(gone.code, 409); assert.equal(gone.gone, true);
   assert.equal((await post(`maps/${id}/retry`, { node: "b" })).code, 409);
+});
+test("the guide tells which worktrees are not merged, and reads project files but no secrets", async () => {
+  const { id, dir } = await project("merging"), tree = name => path.join(dir, ".claude/worktrees", name), put = (d, f, s) => fs.writeFileSync(path.join(d, f), s), commit = (d, m) => { git(d, "add", "-A"); git(d, "commit", "-m", m); };
+  await ask(id, "wt-chat", "MOVE new");
+  for (const n of ["squashed", "clash", "dirty"]) git(dir, "worktree", "add", "-b", n, tree(n));
+  put(tree("worktree-new".slice(9)), "b.txt", "fresh idea\n"); commit(tree("new"), "add b");
+  put(tree("squashed"), "c.txt", "1\n"); commit(tree("squashed"), "c1"); put(tree("squashed"), "c.txt", "2\n"); commit(tree("squashed"), "c2"); git(dir, "merge", "--squash", "squashed"); git(dir, "commit", "-m", "squash");
+  put(tree("clash"), "a.txt", "theirs\n"); commit(tree("clash"), "theirs"); put(dir, "a.txt", "ours\n"); put(dir, ".gitignore", "ignored.txt\n"); commit(dir, "ours");
+  put(tree("dirty"), "a.txt", "edited\n"); put(tree("dirty"), "new.txt", "n"); put(tree("dirty"), ".env", "KEY=hush");
+  put(dir, "ignored.txt", "hush"); put(dir, ".env", "KEY=hush"); fs.symlinkSync(path.join(tmp, "key.txt"), path.join(dir, "link.txt")); fs.writeFileSync(path.join(tmp, "key.txt"), "hush");
+  const guide = async (...calls) => {
+    await post("guide/clear"); assert.equal((await post("guide/ask", { prompt: calls.map(c => "CALL " + JSON.stringify(c)).join("\n"), page: "p", map: id, chat: "none", model: "haiku" })).code, 200);
+    for (let i = 0; i < 200; i++) { const t = JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns[0]; if (t.status !== "running") { assert.equal(t.status, "done", t.error); return JSON.parse(t.reply).got.slice(2); } await new Promise(r => setTimeout(r, 30)); }
+  };
+  const [list, all, diff, found, a, there, ...no] = await guide(["worktrees", {}], ["changes", { worktree: "dirty" }], ["changes", { worktree: "clash", file: "a.txt" }], ["find_files", { words: ["FRESH", "hush"], worktree: "worktree-new" }], ["read_file", { file: "a.txt" }], ["read_file", { file: "a.txt", worktree: "clash" }],
+    ...[".env", "ignored.txt", "link.txt", "../key.txt", path.join(tmp, "key.txt")].map(file => ["read_file", { file }]), ["read_file", { file: "key.txt", worktree: tmp + "/nowhere" }], ["changes", { worktree: "dirty", file: ".env" }], ["find_files", { words: ["hush"] }]);
+  const row = b => list.split("\n- ").find(s => s.startsWith("branch " + b + " "));
+  assert.match(row("worktree-new"), /NOT MERGED: 1 commits.*would not conflict[\s\S]*nothing uncommitted[\s\S]*\(chat wt-chat\)/); assert.match(row("squashed"), /in main already, squashed/); assert.match(row("clash"), /NOT MERGED.*would conflict in a\.txt/);
+  assert.match(row("dirty"), /no commits that main does not have\. NOT COMMITTED: 3/); assert.match(row("main"), /the main folder/);
+  assert.match(all, /a\.txt \(\+1 -1, some of it not committed\)\nnew\.txt \(new/); assert.doesNotMatch(all, /\.env/); assert.match(diff, /-one\n\+theirs/); assert.match(found, /b\.txt\n    1: fresh idea/);
+  assert.deepEqual([a, there], ["ours\n", "theirs\n"]);
+  assert.match(no.pop(), /No file has any of that/); for (const x of no) { assert.match(x, /^ERROR/); assert.doesNotMatch(x, /hush/); }
+  await post("guide/clear");
 });
 test("worktrees: agents work where the chat that started them does, or in one of their own", async () => {
   const { id, dir } = await project("agents");

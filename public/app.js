@@ -8,7 +8,8 @@ const CLOSED_W = 420, CLOSED_H = 150, CELL_H = 36, HANG = 43, SHEET = 5, GRID = 
 const MINI_W = 168, MINI_H = 30;                            // an archived card
 const GAP_X = 90, GAP_Y = 150, BEND = 76;
 const TOP = 84, FOOT = 96, SIDE = 28;
-const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2));
+const room = () => innerWidth - Guide.width();             // the part of the window that the guide's panel leaves free
+const openW = () => Math.max(300, Math.min(640, room() - SIDE * 2));
 const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG));
 
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
@@ -17,7 +18,7 @@ const newId = () => "n" + [...crypto.getRandomValues(new Uint8Array(12))].map(b 
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 // A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
-let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, modes = ["default"], usageText = "";
+let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, codex = null, modes = ["default"], usageText = "";   // catalog and codex = what Claude Code and Codex offer in this folder
 let view = "read", focus = null;                           // focus = the chat being read from top to bottom
 // Normally a card is one chat. The person can split a card or join a line of them. `links` holds only those choices:
 // turn id -> false (starts a card of its own) or true (a branch that carries on in the card it came from).
@@ -57,7 +58,14 @@ const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan f
 const OLD_COLORS = { yellow: "#f2cf5b", orange: "#ff9f5a", green: "#6fd39a", blue: "#6db8ff", pink: "#ff8fc7" };   // maps used to save names
 const toHex = c => OLD_COLORS[c] || c;
 const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
-const modelName = m => catalog?.models.find(x => x.value === m)?.displayName || NAMES[m] || m;
+// A model from elsewhere than the Claude plan has who runs it in front: claude-api:opus, codex:gpt-6-sol, openai:gpt-6-sol.
+const parts = m => { const x = /^(claude-api|codex|openai):(.*)$/.exec(m || ""); return x ? { via: x[1], id: x[2] } : { via: "claude", id: m || "" }; };
+const isGPT = m => ["codex", "openai"].includes(parts(m).via);
+const familyOf = m => isGPT(m) ? parts(m).via : "claude";     // chats of one family can carry on each other's full history
+const bareName = m => { const { id } = parts(m); return isGPT(m) ? codex?.models.find(x => x.id === id)?.name || id.replace(/^gpt/, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase()) : catalog?.models.find(x => x.value === id)?.displayName || NAMES[id] || id; };
+const modelName = m => bareName(m) + (/^(claude-api|openai)$/.test(parts(m).via) ? ", API key" : "");
+const whoIs = t => isGPT(t?.model) ? bareName(t.model) : "Claude";
+const effortsOf = m => (isGPT(m) ? codex?.models.find(x => x.id === parts(m).id)?.efforts : catalog?.models.find(x => x.value === parts(m).id)?.supportedEffortLevels) || ["low", "medium", "high", "xhigh", "max"];
 function settings(n) {
   if (n.set) return n.set;
   let kept = {}; try { kept = JSON.parse(store.get("settings")) || {}; } catch {}
@@ -65,7 +73,8 @@ function settings(n) {
   return n.set = { model: from.model || "default", mode: from.mode || "default", agent: from.agent || "", effort: from.effort || "", toolset: from.toolset || "full" };
 }
 function change(n, key, value) {
-  settings(n)[key] = value;
+  const set = settings(n); set[key] = value;
+  if (key === "model") { if (isGPT(value)) set.agent = ""; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
   if (key !== "agent") store.set("settings", JSON.stringify({ ...settings(n), agent: "" }));
   fillForms(n);
 }
@@ -95,7 +104,7 @@ function addNode(data, extra = {}) {
   return n;
 }
 function dropNode(n) {
-  n.el.remove(); n.edge.remove();
+  n.el.remove(); n.edge.remove(); n.ties?.forEach(e => e.remove());
   if (n.up) n.up.kids = n.up.kids.filter(k => k !== n);
   nodes = nodes.filter(x => x !== n);
   if (picked === n) picked = null;
@@ -106,12 +115,12 @@ const doing = n => { const t = last(n), s = t?.tools?.at(-1); return !busy(n) ? 
 // Closed: the first prompt, then as much of the latest reply as fits.
 function fillBrief(n) {
   const first = n.turns[0], t = last(n);
-  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc(((starts(n) && n.sub.title) || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
+  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc(((starts(n) && n.sub.title) || (n.with && !first && "Combined chat") || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
   const box = n.brief.querySelector(".answer");
   n.el.classList.toggle("failed", t?.status === "failed");
   if (!t) return;
   const wants = asking(n)?.[0];
-  const parts = wants ? [esc(wants.questions ? "Claude has a question for you" : wants.plan != null ? "Claude has a plan for you to check" : `Claude needs your OK: ${wants.name} ${wants.about}`)] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
+  const parts = wants ? [esc(whoIs(t) + (wants.questions ? " has a question for you" : wants.plan != null ? " has a plan for you to check" : ` needs your OK: ${toolName(wants.name)} ${wants.about}`))] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
   const top = box.offsetTop, clear = Math.max(0, CLOSED_H - CELL_H - 8 - top);
   const notch = `<i class="notch" style="height:${CLOSED_H - top}px;shape-outside:inset(${clear}px 0 0 0)"></i>`;
   const more = t.status === "running" && !wants;
@@ -210,9 +219,57 @@ function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
   $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
-  $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  const ends = live ? endsOf(list, at) : [], working = ends.filter(busy).length;
+  const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
+  $("shape-info").textContent = list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  $("combine").hidden = !live || list.length < 2; $("combine").disabled = !!why;
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
+
+/* combining chats: a draft with `with` = the turns the other chats are taken at, `sums` = summarize them first, and
+   `adds` = what the server says that comes to. The chat it carries on from is its parent, like for any branch. */
+
+// The selected cards that no other selected card follows from, since a chat already knows what came before it.
+function endsOf(list, at) {
+  const past = new Set();
+  for (const n of list) for (let x = at?.get(last(n).id); x;) { if (!x.i && x.c.sub) break; past.add(x.prev); x = at.get(x.prev); }
+  return list.filter(n => !past.has(last(n).id));
+}
+const joined = n => n.turns.length ? n.turns.flatMap(t => t.with || []).map(w => w.from) : n.with || [];
+function combine(ends, base, sums = false, text = "") {
+  const up = byTurn(base), others = ends.filter(id => id !== base); if (!up) return;
+  const old = nodes.find(d => !d.turns.length && d.up === up && !d.text && !d.files?.length); if (old) dropNode(old);
+  const d = addNode({ id: newId(), parent: up.id, from: base, quote: null, turns: [], with: others }, { sums, text });
+  up.folded = false; setOpen(d, view === "map"); if (!d.opened) refresh(d);
+  picked = d; layout(); paint();
+  if (view === "read") { animate({ instant: true }); setFocus(d); } else { untouched = false; animate({ camera: frameOn([d]), pin: null }); d.input.focus({ preventScroll: true }); }
+  api(`maps/${mapId}/combine?from=${base}&with=${others}`).then(r => { d.adds = r; showCombine(d); }, e => { d.adds = { error: e.message }; showCombine(d); });
+}
+// A chat goes by what its card says, so it can be found on the map.
+const cardName = (id, or = "A deleted chat") => { const c = byTurn(id); return c ? (starts(c) && c.sub.title) || c.turns[0].prompt.replace(/\s+/g, " ").slice(0, 70) : or; };
+function combineBox(n) {
+  const a = n.adds;
+  const sum = a?.chats?.reduce((s, c) => s + c.tokens, 0) || 0, size = n.sums ? Math.min(sum, a?.chats?.length * 800) : sum, full = a?.window && a.tokens + size > a.window * 0.8;
+  return `<div class="combine" data-node="${esc(n.id)}"><label>Carries on from <select>${options([n.from, ...n.with].map(id => [id, cardName(id)]), n.from)}</select></label>
+    <p>That chat's model keeps everything in it, also the files it read. From the others it gets ${n.sums ? "a summary" : "the prompts and replies"}:</p>
+    ${a?.error ? `<p class="bad">${esc(a.error)}</p>` : a ? `<ul>${a.chats.map(c => `<li><span>${esc(cardName(c.from, c.title))}</span> <small>${plural(c.turns, "turn")}, about ${short(c.tokens)} tokens</small></li>`).join("")}</ul>${a.chats.length ? "" : "<p>Nothing. That chat already knows all of this.</p>"}` : "<p>Looking…</p>"}
+    <label><input type="checkbox"${n.sums ? " checked" : ""}> Summarize them first <small>(shorter, one extra call to Claude for each)</small></label>
+    ${sum ? `<p>Adds ${n.sums ? "at most" : "about"} ${short(size)} tokens${a.tokens ? ` to the ${short(a.tokens)} already there` : ""}.${full ? " <b>That is close to the most it can take.</b>" : ""}</p>` : ""}</div>`;
+}
+function showCombine(n) {
+  for (const el of document.querySelectorAll(`.combine[data-node="${n.id}"]`)) el.outerHTML = combineBox(n);
+  if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
+}
+document.addEventListener("change", e => {
+  const n = byId(e.target.closest(".combine")?.dataset.node); if (!n || n.turns.length) return;
+  if (e.target.matches("input")) { n.sums = e.target.checked; showCombine(n); document.querySelector(`.combine[data-node="${n.id}"] input`)?.focus({ preventScroll: true }); return; }
+  const { from, with: others, sums, text, files, set } = n, base = e.target.value; dropNode(n);
+  combine([from, ...others], base, sums, text); if (files?.length || set) { const d = nodes.at(-1); d.files = files; d.set = set; showChips(d); fillForms(d); }
+});
+$("combine").onclick = () => {
+  const ends = endsOf(selected(), indexOf(chats())), base = ends.reduce((a, n) => (last(n).tokens || 0) > (last(a).tokens || 0) ? n : a);   // the largest loses most as text
+  combine(ends.map(n => last(n).id), last(base).id);
+};
 $("split").onclick = () => splitCards(selected());
 $("join").onclick = () => joinCards(selected());
 $("archive").onclick = e => { const list = selected(); putAway(list, true); if (!e.detail) list[0].mini.focus({ preventScroll: true }); };
@@ -241,7 +298,7 @@ const options = (list, value) => (list.some(([v]) => v === value) ? list : [...l
 function composer(n) {
   const f = document.createElement("form");
   f.className = "compose"; f.dataset.node = n.id;
-  f.innerHTML = `<ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
+  f.innerHTML = `<p class="handoff" role="status" hidden></p><ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
     <div><button type="button" class="more attach" aria-label="Attach files or images" title="Attach files or images"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.2 7.9 12.8a3.4 3.4 0 0 1-4.8-4.8l5.9-5.9a2.3 2.3 0 0 1 3.2 3.2l-5.8 5.8a1.1 1.1 0 0 1-1.6-1.6l5.2-5.2"/></svg></button><input type="file" multiple hidden><button type="button" class="more opts">Options</button><button type="button" class="more place" hidden><span>Works in</span> <b></b><i hidden></i></button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
   f.querySelector(".halt").onclick = () => post("stop", { node: realId(n) });
   const box = f.querySelector("textarea");
@@ -259,8 +316,7 @@ function composer(n) {
   pickFiles.onchange = () => { attach(n, pickFiles.files); pickFiles.value = ""; };
   box.onpaste = e => {
     const list = [...e.clipboardData.files];
-    // Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
-    if (!list.length || (list.length === 1 && list[0].name === "image.png" && e.clipboardData.getData("text/plain").trim())) return;
+    if (!list.length || onlyLooks(e, list)) return;
     e.preventDefault(); attach(n, list);
   };
   f.querySelector(".chips").onclick = e => { const b = e.target.closest("button"); if (b) { n.files = n.files.filter(x => x.key !== b.dataset.key); showChips(n); } };
@@ -272,10 +328,21 @@ function composer(n) {
 const about = n => {
   const set = settings(n), t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
   const uses = [set.agent, modelName(set.model), MODES[set.mode] || set.mode];
-  return !t ? [n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
+  return !t ? [n.with ? "Combined chat" : n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
     : [...uses, n.part || plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
 const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
+function modelGroups() {
+  const gpt = (via, list) => list.map(x => [`${via}:${x.id}`, x.name]), all = codex?.models || [];
+  return [["Claude, your plan", modelList()], [codex?.plan === false ? "Codex, as you signed in there" : "Codex, your ChatGPT plan", codex?.signedIn ? gpt("codex", all) : []],
+    ["Claude, API key", codex?.keys.anthropic ? modelList().map(([v, t]) => ["claude-api:" + v, t]) : []], ["OpenAI, API key", codex?.keys.openai ? gpt("openai", all.filter(x => codex.billed.includes(x.id))) : []]].filter(g => g[1].length);
+}
+// Said before sending when the next prompt goes to another family of models, which cannot carry on the full history.
+function handoff(n) {
+  const from = before(n), to = settings(n).model; if (!from || (n.sub && busy(n)) || familyOf(from.model) === familyOf(to)) return "";
+  const past = [...(n.up && !starts(n) ? trail(n.up).slice(0, trail(n.up).findIndex(x => x.t.id === n.from) + 1) : []).map(x => x.t), ...n.turns], back = past.some(t => familyOf(t.model) === familyOf(to) && t.status === "done");
+  return `${modelName(to)} ${back ? "keeps what it knew here and gets the prompts and replies since then as text" : "gets the prompts and replies so far as text"}, without ${whoIs(from)}'s steps and the files it read.`;
+}
 function fillForms(n) {
   for (const f of forms(n)) {
     const q = s => f.querySelector(s);
@@ -284,10 +351,12 @@ function fillForms(n) {
     for (const c of f.elements) c.disabled = !live;
     q(".send").textContent = busy(n) && !n.sub ? "Stop" : "Send";
     f.classList.toggle("relay", !!n.sub && busy(n)); q(".halt").hidden = !n.sub || !busy(n);
+    const said = handoff(n); q(".handoff").textContent = said; q(".handoff").hidden = !said;
     showPlace(f, n);
   }
   if (n.panel) n.panel.querySelector(".bar span").textContent = about(n);
-  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder, usageText].filter(Boolean).join(" · ");
+  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder].filter(Boolean).join(" · ");
+  if ($("plans")) $("plans").textContent = usageText;
 }
 
 /* where a prompt works */
@@ -351,17 +420,24 @@ $("places").onclose = () => { placing = null; };
 
 // n.files = what is attached to the prompt being written: { key, name, size, done } and, once saved, what the server says about it
 const bytes = b => b < 1000 ? `${b} B` : b < 1e6 ? `${Math.round(b / 1000)} kB` : `${(b / 1e6).toFixed(1)} MB`;
-const isImage = f => !!f.view || !!f.type?.startsWith("image/");
-const fileUrl = (f, view) => `/api/maps/${mapId}/files/${f.id}${view ? "?view" : ""}`;
+const isImage = f => !!f.view || !!f.type?.startsWith("image/") || /\.svg$/i.test(f.name);
+const fileUrl = (f, view) => `/api/maps/${f.shared ? "shared" : mapId}/files/${f.id}${view ? "?view" : ""}`;
 const picture = f => `<img src="${esc(fileUrl(f, true))}" alt="${esc(f.name)}" draggable="false">`;
 function fillChips(form, n) {
-  const box = form.querySelector(".chips"), list = n.files || []; box.hidden = !list.length;
-  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}<b>${esc(f.name)}</b><span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${f.key}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
+  drawChips(form.querySelector(".chips"), n.files || []);
+}
+function drawChips(box, list) {
+  box.hidden = !list.length;
+  box.innerHTML = list.map(f => `<li>${f.id && isImage(f) ? picture(f) : ""}${f.id && f.shared ? `<a href="${esc(fileUrl(f))}" target="_blank" rel="noreferrer" title="${esc(f.name)}">${esc(f.name)}</a>` : `<b>${esc(f.name)}</b>`}<span>${f.id ? bytes(f.size) : "Adding…"}</span><button type="button" data-key="${esc(f.key || f.id)}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
 }
 function showChips(n) {
   for (const f of forms(n)) fillChips(f, n);
   if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
 }
+const fileLinks = list => list.map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+// Text copied from office apps comes with a picture of itself. Then the text is what is wanted.
+const onlyLooks = (e, list) => list.length === 1 && list[0].name === "image.png" && !!e.clipboardData.getData("text/plain").trim();
+const looked = s => s.name === "Read" && !!s.pics?.length;
 async function upload(url, data) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data }), out = await res.json();
   if (!res.ok) throw new Error(out.error); return out;
@@ -376,23 +452,26 @@ async function smaller(file) {
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
 }
+async function storeFile(file, map) {
+  if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
+  const base = `/api/maps/${map}/files`, saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file), view = await smaller(file);
+  return view ? upload(`${base}/${saved.id}`, view) : saved;
+}
+const whyNot = (file, e) => `Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`;
 function attach(n, list) {
   if (!live || !list.length) return;
   n.files ||= [];
   const room = 20 - n.files.length; if (list.length > room) notice("You can attach up to 20 files at once.");
-  const base = `/api/maps/${mapId}/files`;
+  const map = mapId;
   for (const file of [...list].slice(0, room)) {
     const f = { key: newId(), name: file.name, size: file.size }; n.files.push(f);
     // The card may be rebuilt while this runs, so look up who has the file now.
     const holders = () => nodes.filter(x => x.files?.includes(f));
     f.done = (async () => {
       try {
-        if (file.size > 50e6) throw new Error("Files can be up to 50 MB.");
-        let saved = await upload(`${base}?name=${encodeURIComponent(file.name)}`, file);
-        const view = await smaller(file); if (view) saved = await upload(`${base}/${saved.id}`, view);
-        Object.assign(f, saved); holders().forEach(showChips); return true;
+        Object.assign(f, await storeFile(file, map)); holders().forEach(showChips); return true;
       } catch (e) {
-        notice(`Could not attach ${file.name}. ${e instanceof TypeError ? "Folders cannot be attached, and the server has to be running." : e.message}`);
+        notice(whyNot(file, e));
         for (const x of holders()) { x.files = x.files.filter(y => y !== f); showChips(x); }
         return false;
       }
@@ -407,12 +486,14 @@ let dropMark = null;
 function markDrop(el) { if (el === dropMark) return; dropMark?.classList.remove("dropping"); dropMark = el; el?.classList.add("dropping"); }
 addEventListener("dragover", e => {
   if (!hasFiles(e)) return; e.preventDefault();
+  if ($("context").open) { e.dataTransfer.dropEffect = "copy"; return markDrop($("context")); }
   const n = document.querySelector("dialog[open]") ? null : dropOn(e); e.dataTransfer.dropEffect = n ? "copy" : "none";
   markDrop(n ? (view === "read" ? $("dock") : n.el) : null);
 });
 addEventListener("dragleave", e => { if (!e.relatedTarget) markDrop(null); });
 addEventListener("drop", e => {
   if (!hasFiles(e)) return; e.preventDefault(); markDrop(null);
+  if ($("context").open) return attachContext(e.dataTransfer.files);
   const n = document.querySelector("dialog[open]") ? null : dropOn(e); if (!n) return;
   const list = [...e.dataTransfer.files]; if (view === "map" && !n.opened) toggleOpen(n);
   attach(n, list);
@@ -423,7 +504,8 @@ addEventListener("drop", e => {
 let hits = [], hit0 = 0, slashBox = null;
 function suggest(box) {
   const m = /^\/([\w:.-]*)$/.exec(box.value), list = $("slash");
-  hits = m && catalog ? catalog.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
+  const n = byId(box.closest(".compose")?.dataset.node), from = n && isGPT(settings(n).model) ? codex : catalog;
+  hits = m && from?.commands ? from.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
     .sort((a, b) => b.name.startsWith(m[1]) - a.name.startsWith(m[1])).slice(0, 8) : [];
   hit0 = 0; slashBox = box; list.hidden = !hits.length; if (hits.length) drawHits();
 }
@@ -456,6 +538,7 @@ function openPanel(n) {
   n.clip.append(p);
   for (const t of n.turns) drawTurn(n, t);
   if (n.quote && !n.turns.length) n.chat.innerHTML = quoteLine(n.quote);
+  if (n.with && !n.turns.length) n.chat.innerHTML = combineBox(n);
   fillForms(n);
 }
 function closePanel(n) { n.panel?.remove(); n.panel = n.chat = n.input = null; }
@@ -465,34 +548,56 @@ function closePanel(n) { n.panel?.remove(); n.panel = n.chat = n.input = null; }
 const diff = st => (st.old ? `<pre class="old">${esc(st.old)}</pre>` : "") + (st.new != null ? `<pre class="new">${esc(st.new)}</pre>` : "") + (st.text ? `<pre>${esc(st.text)}</pre>` : "");
 const toolName = s => s.replace(/^mcp__(.+?)__(.+)$/, "$1: $2");
 
+// An agent gets its instructions from Claude. Older maps do not say who wrote a prompt, but the first is always from Claude.
+const byClaude = (n, t) => !!n.sub && (t.by === "claude" || (starts(n) && t === n.turns[0]));
 function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
-  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="moved" hidden></div><div class="you"></div><div class="files"></div><details class="steps" hidden><summary></summary><div></div></details>
-    <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
+  const own = !byClaude(n, t);
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
+    <div class="who">${n.sub ? esc(agentName(n)) : esc(whoIs(t))}</div><details class="steps" hidden><summary></summary><div></div></details>
+    <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
+// Prompts used to be shown with a ">" in front, and saved highlights still count it.
+const inPrompt = h => ({ ...h, text: h.at ? h.text : h.text.replace(/^>\s*/, ""), at: h.at - 1 });
 // Redraws only the parts that changed, so open details, selections and half-typed answers survive streaming.
 function fillTurn(el, n, t) {
   const f = s => el.querySelector(s), part = (name, key, draw) => { if (el.keys[name] !== key) { if (draw(f("." + name)) !== false) el.keys[name] = key; } };
   const crew = agentsOf(n, t), kids = n.kids.filter(k => !starts(k) && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
 
   const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
-  part("you", JSON.stringify(lit("prompt")), box => { box.textContent = "> " + t.prompt; highlight(box, lit("prompt")); });
+  part("you", JSON.stringify(lit("prompt")), box => { box.textContent = t.prompt; highlight(box, lit("prompt").map(inPrompt)); });
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
-  part("files", (t.files || []).map(x => x.id).join() || "-", box => {
-    box.innerHTML = (t.files || []).map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+  part("told", t.told ? JSON.stringify(t.told) : "-", box => {
+    box.hidden = !t.told; if (!t.told) return; const { every, everyFiles = [], box: inside, boxFiles = [], title } = t.told;
+    box.querySelector("summary").textContent = every || inside || everyFiles.length || boxFiles.length ? "Sent with your shared context" : "Told that the shared context is gone";
+    box.querySelector("div").innerHTML = [["Every chat", every, everyFiles], [title ? `Box “${title}”` : "Its box", inside, boxFiles]].filter(x => x[1] || x[2].length).map(([who, s, files]) => `<b>${esc(who)}</b>${s ? `<pre>${esc(s)}</pre>` : ""}<div class="files">${fileLinks(files)}</div>`).join("");
   });
-  part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "")).join() + t.status, box => {
+  part("joined", (t.with || []).map(w => w.from + !!w.done + !!byTurn(w.from)).join() || "-", box => {
+    box.hidden = !t.with?.length; if (box.hidden) return;
+    box.querySelector("summary").textContent = `Combined with ${plural(t.with.length, "other chat")}`;
+    box.querySelector("div").innerHTML = t.with.map(w => { const c = byTurn(w.from); return `<b>${esc(cardName(w.from, w.title))}</b>${w.done ? " (summary)" : ""}${c ? ` <button class="link goto" data-to="${esc(c.id)}">Go to it</button>` : ""}<pre>${esc(w.text)}</pre>`; }).join("");
+  });
+  part("sent-files", (t.files || []).map(x => x.id).join() || "-", box => {
+    box.innerHTML = fileLinks(t.files || []);
+  });
+  part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "") + (s.pics?.length || "")).join() + t.status, box => {
     box.hidden = !tools.length; if (!tools.length) return;
     const open = new Set([...box.querySelectorAll("div>details[open]")].map(d => d.dataset.i)), now = tools.at(-1);
     box.querySelector("summary").textContent = t.status === "running" ? `${toolName(now.name)} ${now.about}` : plural(tools.length, "step");
-    box.querySelector("div").innerHTML = tools.map((s, i) => `<details data-i="${i}"${open.has(String(i)) ? " open" : ""}><summary class="${s.error ? "bad" : ""}"><b>${esc(toolName(s.name))}</b> ${esc(s.about)}</summary>${diff(s)}${s.out ? `<pre class="out">${esc(s.out)}</pre>` : ""}</details>`).join("");
+    box.querySelector("div").innerHTML = tools.map((s, i) => `<details data-i="${i}"${open.has(String(i)) ? " open" : ""}><summary class="${s.error ? "bad" : ""}"><b>${esc(toolName(s.name))}</b> ${esc(s.about)}</summary>${diff(s)}${s.out ? `<pre class="out">${esc(s.out)}</pre>` : ""}${looked(s) ? `<div class="files">${fileLinks(s.pics)}</div>` : ""}</details>`).join("");
   });
-  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || "") + JSON.stringify(lit("reply")), box => {
+  // What tools made, such as screenshots, is in plain sight. Pictures Claude only opened are with the step. Of an artifact published again, the last one counts.
+  const made = tools.filter((s, i) => s.pics?.length && !looked(s) && !(s.name === "Artifact" && tools.slice(i + 1).some(x => x.name === s.name && x.about === s.about && x.pics))).flatMap(s => s.pics);
+  part("made", made.map(f => f.id).join() || "-", box => {
+    box.innerHTML = `<div class="files">${fileLinks(made.filter(isImage))}</div>`;
+    for (const f of made) if (!isImage(f)) box.append(Show.make({ kind: "file", href: f.name }, { files: { [f.name]: f }, url: fileUrl }));
+  });
+  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || "") + JSON.stringify(lit("reply")) + Object.values(t.shown || {}).map(f => f.id).join() + (t.status === "running"), box => {
     const sel = getSelection(); if (!sel.isCollapsed && box.contains(sel.anchorNode)) return false;
-    Text.render(box, t.reply);
+    Text.render(box, t.reply, { files: t.shown || {}, url: fileUrl, busy: t.status === "running" });
     for (const k of kids) if (k.turns[0].quote) Text.mark(box, k.turns[0].quote, { q: k.id });
     if (next?.quote) Text.mark(box, next.quote, { q: "" });       // followed up inside the same chat
     highlight(box, lit("reply"));
@@ -503,8 +608,8 @@ function fillTurn(el, n, t) {
   });
   const team = crew.filter(busy).length;
   const waiting = t.sent === "failed" ? "This did not reach the agent before it finished. Send it again to carry on with it." : t.sent === "waiting" && t.status === "running" ? "Passing your message on…"
-    : team && !t.asks?.length ? `Waiting for ${plural(team, "agent")}…` : t.status === "stopped" ? "Stopped" : t.status === "running" && !t.asks?.length ? (t.reply ? "Working…" : "Thinking…") : "";
-  part("wait", waiting || "-", box => { box.textContent = waiting; box.hidden = !waiting; });
+    : team && !t.asks?.length ? `Waiting for ${plural(team, "agent")}…` : t.status === "stopped" ? "Stopped" : t.status === "running" && !t.asks?.length ? (t.reply ? "Working…" : t.with?.some(w => w.brief && !w.done) ? "Summarizing the other chats…" : "Thinking…") : "";
+  part("wait", waiting || "-", box => { box.innerHTML = `<span>${esc(waiting)}</span>`; box.hidden = !waiting; box.classList.toggle("on", waiting.endsWith("…")); });   // on = still going, shown moving
   part("oops", t.status === "failed" ? t.error : "-", box => { box.textContent = t.error || ""; box.hidden = t.status !== "failed"; });
 
   // Where else the conversation went from here. On the full page, the way you are following is left out.
@@ -527,7 +632,7 @@ function drawTurn(n, t) {
 /* things Claude is waiting for */
 
 function askCard(n, a) {
-  const el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
+  const who = esc(whoIs(last(n))), el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
   const reply = data => { el.querySelectorAll("button").forEach(b => b.disabled = true);
     post("answer", { node, ask: a.id, ...data }).then(ok => { if (!ok) el.querySelectorAll("button").forEach(b => b.disabled = false); }); };
   const button = (label, data, main) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = main ? "send" : "plain"; b.onclick = () => reply(typeof data === "function" ? data() : data); return b; };
@@ -545,15 +650,15 @@ function askCard(n, a) {
     el.append(row); return el;
   }
   if (a.plan != null) {
-    el.innerHTML = `<b>Claude's plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
+    el.innerHTML = `<b>${who}'s plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
     row.append(button("Go ahead", { allow: true }, true), button("Go ahead, accept edits", { allow: true, edits: true }));
   } else {
-    el.innerHTML = `<b>Claude wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
+    el.innerHTML = `<b>${who} wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
     row.append(button("Allow", { allow: true }, true));
     a.offers.forEach((o, i) => { const b = button(o.mode ? "Allow all edits" : `Always allow ${o.rules.join(", ")}`, { allow: true, offer: i });
-      if (o.where) b.title = o.where === "session" ? "For this reply" : "Saved in this folder's Claude Code settings"; row.append(b); });
+      if (o.where) b.title = o.where === "session" ? "For this reply" : o.where === "codex" ? "Saved in your Codex rules" : "Saved in this folder's Claude Code settings"; row.append(b); });
   }
-  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : "What should Claude do instead? (optional)"; no.setAttribute("aria-label", no.placeholder); no.className = "other";
+  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : `What should ${whoIs(last(n))} do instead? (optional)`; no.setAttribute("aria-label", no.placeholder); no.className = "other";
   row.append(button(a.plan != null ? "Keep planning" : "Don't allow", () => ({ allow: false, message: no.value })));
   el.onsubmit = e => { e.preventDefault(); if (no.value.trim()) reply({ allow: false, message: no.value }); };
   el.append(no, row); return el;
@@ -587,13 +692,13 @@ function drawReader() {
     col.insertAdjacentHTML("beforeend", `<div class="origin"><b>${esc(agentName(top))}</b> started by <button class="link up" data-to="${esc(top.parent)}">${esc(top.up?.sub?.title || last(top.up)?.prompt.replace(/\s+/g, " ").slice(0, 80) || "the main chat")}</button><p>It has its own context and cannot see the chat that started it.</p></div>`);
   }
   if (focus && !focus.turns.length) col.insertAdjacentHTML("beforeend", focus.up
-    ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}<p>New branch from here. The other chat stays as it is. <button class="link cancel">Cancel</button></p></div>`
+    ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}${focus.with ? combineBox(focus) : ""}<p>${focus.with ? "The chats you combine stay as they are." : "New branch from here. The other chat stays as it is."} <button class="link cancel">Cancel</button></p></div>`
     : `<div class="fresh hello"><h1>What are you working on?</h1></div>`);
 }
 function setFocus(n, to = "last") {
   focus = n; picked = n; store.set("focus", n.id); store.set("focus-turn", last(n)?.id || "");
   const dock = $("dock");
-  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="info"></p>`;
+  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="plans"></p><p id="info"></p>`;
   dock.append(composer(n));
   $("to-map").onclick = () => setView("map");
   drawReader(); fillForms(n); frameDock(); showWaiting(); paint();
@@ -635,7 +740,8 @@ function showColor(n) {
 const isNew = n => !busy(n) && !!last(n)?.unseen;
 const stateOf = n => asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["working", "Working"] : !isNew(n) ? ["", ""] : last(n).status === "failed" ? ["failed", "Failed"] : ["done", "Completed"];
 function showState(n) {
-  const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
+  const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind;
+  if (el.textContent !== label) el.innerHTML = `<span>${label}</span>`;       // left alone while the same, so its animation runs on
   for (let a = n; a; a = a.up) if (archived(a)) showMini(a);
   const b = boxFor(n); if (b?.small) showLid(b);
 }
@@ -762,6 +868,7 @@ function draw() {
 // The line from a card to the one that follows from it. Cards in a minimized box lie where the box is, so theirs lead
 // from and to the box.
 function drawEdge(n) {
+  drawTies(n);
   const s = n.edge.style, p = n.up; s.display = !p || n.e < 0.01 ? "none" : ""; if (!p || n.e < 0.01) return;
   n.route = [];
   const x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) || n.boxed ? 0 : SHEET * Math.min(3, Math.max(0, n.turns.length - 1)));
@@ -773,6 +880,19 @@ function drawEdge(n) {
   }
   n.route = [[x1, y1], ...mid, [x2, y2]];
   n.edge.setAttribute("d", `M${n.route.map(p => p.join(" ")).join("L")}m-6 -6 6 6 6 -6`); s.opacity = n.e;
+}
+
+// Dotted lines to a combined chat from the others in it. They leave a card at the side, to pass between the cards.
+function drawTies(n) {
+  const list = joined(n); if (!list.length && !n.ties?.length) return; n.ties ||= [];
+  while (n.ties.length < list.length) { const e = document.createElementNS("http://www.w3.org/2000/svg", "path"); edges.prepend(e); n.ties.push(e); }
+  n.ties.forEach((e, i) => {
+    const p = list[i] && byTurn(list[i]), o = p && p !== n ? Math.min(p.o, n.o) : 0; e.style.display = o < 0.01 ? "none" : ""; if (o < 0.01) return;
+    const right = n.x + n.w / 2 >= p.x + p.w / 2, x1 = right ? p.x + p.w : p.x, y1 = p.y + p.h / 2, side = x1 + (right ? 1 : -1) * (GAP_X / 2 - 8 * (i % 4));
+    const x2 = n.x + n.w / 2 + (right ? -1 : 1) * 18 * (i + 1), y2 = n.y - 9 - (archived(n) || n.boxed ? 0 : SHEET * Math.min(3, Math.max(0, n.turns.length - 1))), bend = y2 - 26 - 8 * (i % 4);
+    e.setAttribute("d", `M${x1} ${y1}H${side}V${bend}H${x2}V${y2 + 7}`); e.style.opacity = o;
+    e.setAttribute("class", "tie" + (n.el.classList.contains("picked") ? " lit" : n.el.classList.contains("dim") ? " dim" : ""));
+  });
 }
 
 /* worktree areas: the ground under cards that work in the same git worktree. They follow the cards and the lines
@@ -883,7 +1003,7 @@ function frameOn(list, max = 1) {
   if (!list.length) return { ...cam };
   const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w));
   const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + HANG));
-  const w = innerWidth - SIDE * 2, h = innerHeight - TOP - FOOT;
+  const w = room() - SIDE * 2, h = innerHeight - TOP - FOOT;
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
   return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
@@ -899,7 +1019,7 @@ function home(n) {
 // Leaves the view alone if the card will be fully readable where it is, so chats can sit side by side.
 function reveal(n) {
   const x = n.x + (n.w - n.to.w) / 2, y = n.y, X = cam.x + x * cam.k, Y = cam.y + y * cam.k;
-  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
+  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < room() && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
   untouched = false;
   animate(fits ? { camera: null, pin: n } : { camera: frameOn([n]), pin: null });
 }
@@ -909,7 +1029,7 @@ function zoomAt(k, x, y) {
   cam.x = x - (x - cam.x) * k / cam.k; cam.y = y - (y - cam.y) * k / cam.k; cam.k = k; draw();
 }
 function zoomBy(f) {
-  const k = clampK(cam.k * f), x = innerWidth / 2, y = innerHeight / 2; untouched = false;
+  const k = clampK(cam.k * f), x = room() / 2, y = innerHeight / 2; untouched = false;
   animate({ camera: { k, x: x - (x - cam.x) * k / cam.k, y: y - (y - cam.y) * k / cam.k } });
 }
 
@@ -935,8 +1055,47 @@ function paint() {
   $("timeline").hidden = total < 2;
   $("step").max = total; $("step").value = step;
   $("count").textContent = `${grouped ? "Card" : "Chat"} ${step} of ${total}`;
-  showShape();
+  showShape(); showScore();
 }
+
+/* the score card: what the selected cards used, and with everything under them */
+
+const short = n => n < 1000 ? String(n) : n < 99950 ? (n / 1000).toFixed(1).replace(".0", "") + "k" : n < 999500 ? Math.round(n / 1000) + "k" : (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M";
+function addUp(cards) {
+  const all = { calls: 0, fresh: 0, read: 0, write: 0, out: 0, think: 0, cost: null, turns: 0, unknown: 0, unpriced: 0 };
+  for (const n of cards) for (const t of n.turns) {
+    const s = t.spent; all.turns++;
+    if (!s) { if (t.status !== "running") all.unknown++; continue; }
+    for (const k of ["calls", "fresh", "read", "write", "out", "think"]) all[k] += s[k] || 0;
+    if (s.cost != null) all.cost += s.cost;
+    else if (t.status !== "running" && !(n.sub && t.rewrite)) all.unpriced++;      // agents are priced with the chat that started them
+  }
+  return all;
+}
+const scoreOpen = () => (store.get("score") || (innerWidth < 700 ? "closed" : "open")) === "open";
+function showScore() {
+  const list = view === "map" ? selected() : [], box = $("score"); box.hidden = !list.length; if (!list.length) return;
+  const more = [...new Set(list.flatMap(n => [n, ...below(n)]))].filter(n => n.turns.length), one = addUp(list), all = more.length > list.length && addUp(more);
+  const open = scoreOpen(), total = s => s.fresh + s.read + s.write;
+  $("score-top").setAttribute("aria-expanded", open); $("score-body").hidden = !open;
+  $("score-top").querySelector("span").textContent = open ? `${list.length > 1 ? `${list.length} cards, ` : ""}${plural(one.turns, "turn")}` : `${short(total(one))} in, ${short(one.out)} out`;
+  if (!open) return;
+  // Contexts do not add up, since branches share their history. Of several cards the largest is shown.
+  const end = list.map(n => n.turns.findLast(t => t.tokens)).filter(Boolean).sort((a, b) => b.tokens - a.tokens)[0], first = list.length === 1 && list[0].turns[0].spent?.first;
+  const full = end?.window && Math.min(100, end.tokens / end.window * 100);
+  const price = s => s.cost == null ? "–" : (s.unpriced || s.unknown ? "over " : "") + (s.cost < 0.01 ? (s.unpriced || s.unknown ? "$0" : "under $0.01") : "$" + s.cost.toFixed(2));
+  const row = (name, tip, value, sub) => `<tr${sub ? ' class="sub"' : ""} title="${esc(tip)}"><th scope="row">${name}</th><td>${value(one)}</td>${all ? `<td>${value(all)}</td>` : ""}</tr>`;
+  const missing = (all || one).unknown;
+  $("score-body").innerHTML = (end ? `<div class="context" title="How much the model had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
+    + `<table>${all ? `<thead><tr><td></td><th scope="col">Selected</th><th scope="col" title="The selected cards and every branch and agent that follows from them">With ${more.length - list.length} under</th></tr></thead>` : ""}<tbody>`
+    + row("Tokens in", "Everything sent to the model. Each call sends the whole context again, so this grows much faster than the context.", s => short(total(s)))
+    + row("New", "Read for the first time", s => short(s.fresh + s.write), true) + row("From cache", "Sent before and remembered, which counts for about a tenth", s => short(s.read), true)
+    + row("Tokens out", "Everything the model wrote: replies, tool calls and thinking", s => short(s.out)) + row("Thinking", "The part of it that was thinking", s => short(s.think), true)
+    + row("Calls", "How often the model was called. Every round of tool use is another call.", s => s.calls.toLocaleString("en-US"))
+    + row("At API prices", "What this costs with an API key. With a plan it is covered. Agents are counted with the chat that started them.", price)
+    + `</tbody></table>${missing ? `<p class="gap">${plural(missing, "turn")} without a record, not counted</p>` : ""}`;
+}
+$("score-top").onclick = () => { store.set("score", scoreOpen() ? "closed" : "open"); showScore(); };
 
 function pick(n) { picked = n; paint(); }
 function setOpen(n, on) {
@@ -967,7 +1126,7 @@ function toggleFold(n) {
 function putAway(list, on) {
   for (const n of list) on ? archive.add(n.turns[0].id) : archive.delete(n.turns[0].id);
   store.set("archived:" + mapId, JSON.stringify([...archive]));
-  list.forEach(refresh); picked = on ? null : list[0];
+  list.forEach(refresh); picked = on ? null : list[0]; stop = on ? list[0] : null;
   layout(); paint(); untouched = false; animate({ camera: null, pin: standIn(list[0]) });
 }
 function setStep(s) {
@@ -1003,6 +1162,58 @@ function showSource(n, turnId) {
   (m || box)?.scrollIntoView({ block: "center", inline: "nearest" }); stage.scrollTo(0, 0);
 }
 
+// Takes the person to a turn, or a box, that the guide found. It may be on another map, which has to load first.
+let going = null;
+function arrive() {
+  const to = going; if (!to || to.map !== mapId) return; going = null;
+  if (Guide.covers()) Guide.open(false);
+  const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
+  if (to.box) { const b = boxes.find(b => b.id === to.box); if (b) goToBox(b); return back(); }
+  const n = to.turn && byTurn(to.turn); if (!n) return back();
+  goTo(n); n.fresh = false; back(); if (to.plain && to.turn === last(n).id) return;
+  const el = (view === "read" ? $("column") : n.chat)?.querySelector(`[data-turn="${to.turn}"]`); if (!el) return;
+  for (const box of to.quote ? [el.querySelector(".reply"), el.querySelector(".you")] : []) if (!el.querySelector("mark[data-found]")) Text.mark(box, to.quote.replace(/\*\*|`/g, ""), { found: "" });
+  const marks = [...el.querySelectorAll("mark[data-found]")];
+  (marks[0] || el).scrollIntoView({ block: marks.length ? "center" : "start" }); stage.scrollTo(0, 0); el.classList.toggle("found", !marks.length);
+  setTimeout(() => { el.classList.remove("found"); for (const m of marks) { const up = m.parentNode; m.replaceWith(...m.childNodes); up?.normalize(); } }, 6000);
+}
+
+/* ---------- chats at work and not looked at yet, on every map ---------- */
+
+let chatsNow = [];
+const GROUPS = [["needs", "Waiting for you", ["needs"]], ["working", "Running", ["working"]], ["done", "Finished, not viewed", ["done", "failed"]]];
+const inGroup = states => chatsNow.filter(c => states.includes(c.state));
+function showChats(list) {
+  chatsNow = list; $("status").hidden = false;
+  const [needs, working, ended] = GROUPS.map(g => inGroup(g[2]).length);
+  const html = (needs ? `<span data-state="needs"><i></i>${needs} waiting</span>` : "") + `<span data-state="${working ? "working" : ""}"><i></i>${working} running</span><span data-state="${ended ? "done" : ""}"><i></i>${ended} unviewed</span>`;
+  if ($("status-top").dataset.now !== html) { $("status-top").innerHTML = html; $("status-top").dataset.now = html; }
+  document.body.style.setProperty("--status", $("status-top").offsetWidth + "px");
+  if (!$("status-list").hidden) listChats();
+}
+function listChats() {
+  const box = $("status-list"), at = box.contains(document.activeElement) ? document.activeElement.dataset.turn || "" : null, y = box.scrollTop;
+  box.innerHTML = GROUPS.map(([kind, label, states]) => {
+    const list = inGroup(states); if (!list.length) return "";
+    return `<section><div><h2>${label}</h2>${kind === "done" ? `<button class="link" data-all>Mark all as viewed</button>` : ""}</div>` + list.map(c => {
+      const more = [c.state === "failed" && "Failed", c.map !== mapId && c.on, c.latest].filter(Boolean).join(" · ");
+      return `<button class="to" data-turn="${esc(c.turn)}" data-state="${c.state}"><i></i><b>${esc(c.title)}</b>${more ? `<span>${esc(more)}</span>` : ""}</button>`;
+    }).join("") + "</section>";
+  }).join("") || "<p>No chat is running, and you have seen every reply.</p>";
+  box.scrollTop = y;
+  if (at !== null) ([...box.querySelectorAll(".to")].find(b => b.dataset.turn === at) || box.querySelector(".to") || $("status-top")).focus({ preventScroll: true });
+}
+function openStatus(on) { $("status-list").hidden = !on; $("status-top").setAttribute("aria-expanded", on); if (on) { hideSelection(); listChats(); } }
+const viewed = list => { for (const map of new Set(list.map(c => c.map))) api(`maps/${map}/seen`, { turns: list.filter(c => c.map === map).map(c => c.turn) }).catch(e => notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message)); };
+$("status-top").onclick = () => openStatus($("status-list").hidden);
+$("status-list").onclick = e => {
+  if (e.target.closest("[data-all]")) return viewed(inGroup(["done", "failed"]));
+  const c = chatsNow.find(c => c.turn === e.target.closest(".to")?.dataset.turn); if (!c) return;
+  openStatus(false); if (c.state === "done" || c.state === "failed") viewed([c]);
+  onEvent.guideGo({ map: c.map, turn: c.turn, plain: true });
+};
+addEventListener("pointerdown", e => { if (!$("status-list").hidden && !$("status").contains(e.target)) openStatus(false); }, true);
+
 /* ---------- talking to the server ---------- */
 
 let noticeTimer = 0;
@@ -1029,7 +1240,7 @@ async function submit(n) {
   if (added.includes(false)) { n.sending = false; return; }      // the person was told, and may want to try again first
   // A card for an earlier turn of a split chat cannot carry the chat on, so replying there starts a branch.
   const where = n.more ? { node: newId(), parent: realId(n), from: last(n).id, quote: null }
-    : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote };
+    : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote, ...(n.with && !n.turns.length ? { with: n.with, brief: !!n.sums } : {}) };
   const place = placeOf(n), said = homePlace.git && !busy(n) ? { branch: place.branch || "" } : {};
   const ok = await api(`maps/${mapId}/prompt`, { ...where, prompt, files: files.map(f => f.id), ...settings(n), ...said, ...(n.place ? { folder: n.place.folder } : {}) }).then(() => true, e => {
     if (e.gone || e.now) stray = e; else notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message);
@@ -1063,6 +1274,12 @@ function discard(n) {
   if (view === "read") setFocus(up);
 }
 
+// A picture or page got its size after it was drawn, so the card it is on may need to grow.
+document.addEventListener("grown", e => {
+  const n = byId(e.target.closest(".node")?.dataset.id); if (!n?.opened) return;
+  const was = n.fh, at = n.chat.scrollTop; measure(n); n.chat.scrollTop = at; if (was !== n.fh) { layout(); animate(); }
+});
+
 let dirty = new Map(), dirtyTimer = 0;
 const inTrail = n => { for (let a = focus; a; a = starts(a) ? null : a.up) if (a === n) return true; return false; };
 // Streamed text arrives faster than it is worth redrawing.
@@ -1085,7 +1302,14 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); },
+  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
+  chats(e) { showChats(e.chats); },
+  context({ text, files }) { everyChat = { text, files }; showContext(); },
+  ...Guide.on,
+  guideGo(e) {
+    going = e; if (e.map === mapId) return arrive();
+    if ([...$("maps").options].some(o => o.value === e.map)) openMap(e.map); else listMaps(e.map).catch(() => {});      // made in another window
+  },
   boxes({ boxes: list, inside }) {
     for (const n of nodes) for (const t of n.turns) t.box = inside[t.id] || null;
     fillBoxes(list); if (picked && !shown(picked)) picked = null;
@@ -1098,7 +1322,7 @@ const onEvent = {
     if (grouped) return regroup(raw => { const i = raw.findIndex(c => c.id === node.id); if (i >= 0) raw.splice(i, 1); raw.push({ ...node, turns: [] }); });
     let n = byId(node.id);
     const end = step >= steps();
-    if (n) { nodes = nodes.filter(x => x !== n); nodes.push(n); Object.assign(n, { turns: [], quote: null }); if (n.chat) n.chat.innerHTML = ""; if (n === focus) $("column").querySelector(".fresh")?.remove(); }
+    if (n) { nodes = nodes.filter(x => x !== n); nodes.push(n); Object.assign(n, { turns: [], quote: null, with: null }); if (n.chat) n.chat.innerHTML = ""; if (n === focus) $("column").querySelector(".fresh")?.remove(); }
     else n = addNode({ ...node, turns: [] });
     n.isNew = end; n.known = true; if (!n.opened) refresh(n);
   },
@@ -1130,6 +1354,12 @@ const onEvent = {
     const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (!t) return;
     const i = t.tools.findIndex(x => x.id === tool.id); i < 0 ? t.tools.push(tool) : t.tools[i] = tool; touch(n, t);
   },
+  spent({ turn, tokens, window, spent }) {
+    const n = byTurn(turn), t = n?.turns.find(t => t.id === turn); if (!t) return;
+    Object.assign(t, { tokens, window, spent }); fillForms(n); showScore();
+  },
+  spents({ spent }) { for (const n of nodes) for (const t of n.turns) if (spent[t.id]) t.spent = spent[t.id]; showScore(); },
+  shown({ node, turn, shown }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.shown = shown; touch(n, t); } },
   asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
   color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } },
   seen({ turns }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.unseen = false; showState(n); } },
@@ -1147,9 +1377,9 @@ const onEvent = {
   },
 };
 function showUsage(u) {
-  if (!u || u.hours == null) return;
-  $("usage").hidden = false;
-  $("usage").textContent = usageText = `Plan used: ${Math.round(u.hours * 100)}% of 5 hours, ${Math.round((u.week || 0) * 100)}% of week`;
+  const line = (name, x) => { const list = x ? [["5 hours", x.hours], ["week", x.week]].filter(([, v]) => v != null).map(([of, v]) => `${Math.round(v * 100)}% of ${of}`) : []; return list.length ? `${name} ${list.join(", ")}` : ""; };
+  const list = [line("Claude plan", u?.claude), line("ChatGPT plan", u?.codex)].filter(Boolean); if (!list.length) return; usageText = list.join(" ·\n");   // the line break only counts in a narrow window
+  $("usage").hidden = false; $("usage").innerHTML = list.map(s => `<span>${esc(s)}</span>`).join("");
   if (focus) fillForms(focus);
 }
 
@@ -1159,7 +1389,7 @@ function showUsage(u) {
 function load(map, smooth = false) {
   const same = mapId === map.id && nodes.length, drafts = [];
   const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, place: n.place, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o, e: n.e, wasIn: n.wasIn } })) : [];
-  if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
+  if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [], with: n.with, sums: n.sums, adds: n.adds });
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
@@ -1186,49 +1416,72 @@ function load(map, smooth = false) {
   untouched = !same || untouched;
   const latest = nodes.filter(n => !n.sub).reduce((a, n) => (last(n)?.at || 0) >= (last(a)?.at || 0) ? n : a);
   const sel = [picked, extra];
-  setFocus(find(focusWas) || latest); if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
+  setFocus((going?.map === map.id && going.turn && byTurn(going.turn)) || find(focusWas) || latest);   // on the way to a chat, no other counts as seen
+  if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
   if (same) $("flow").scrollTop = flowAt; else loadCatalog();
   if (view === "map") paint();
 }
 
 let stream = null;
+const PAGE_ID = newId();                                    // so the guide moves the window that asked, and no other
 function openMap(id) {
-  stream?.close(); store.set("map", id); catalog = null;
+  stream?.close(); store.set("map", id); catalog = codex = null;
   $("maps").value = id;
-  stream = new EventSource(`/api/maps/${id}/events`);
+  stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
   stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
 }
-/* agents, commands, models and MCP servers that Claude Code has in this folder */
+/* agents, commands, models and MCP servers that Claude Code and Codex have in this folder */
 
 async function loadCatalog(fresh) {
   if (!live) return; const id = mapId;
-  try { const c = await api(`maps/${id}/catalog${fresh ? "?fresh" : ""}`); if (id !== mapId) return; catalog = c; }
-  catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); return; }
-  for (const n of nodes) fillForms(n);
-  if ($("options").open) fillOptions();
+  const show = () => { for (const n of nodes) fillForms(n); if ($("options").open) fillOptions(); };
+  const load = async (query, take) => {
+    try { const c = await api(`maps/${id}/catalog?${query}${fresh ? "&fresh" : ""}`); if (id === mapId) { take(c); show(); } }
+    catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); }
+  };
+  await Promise.all([load("", c => catalog = c), load("engine=codex", c => { if (c.models && c.keys) codex = c; })]);
 }
 let optionsFor = null;
 const STATUS = { connected: "Connected", failed: "Could not connect", "needs-auth": "Needs you to sign in: run claude, then /mcp", pending: "Still connecting", disabled: "Turned off" };
 function fillOptions() {
-  const set = settings(optionsFor), efforts = catalog?.models.find(m => m.value === set.model)?.supportedEffortLevels || ["low", "medium", "high", "xhigh", "max"];
-  $("o-model").innerHTML = options(modelList(), set.model); $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
-  $("o-agent").innerHTML = options([["", "Claude"], ...(catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
+  const set = settings(optionsFor), efforts = effortsOf(set.model), gpt = isGPT(set.model), from = gpt ? codex : catalog, groups = modelGroups();
+  const known = groups.some(g => g[1].some(([v]) => v === set.model));
+  $("o-model").innerHTML = (known ? "" : options([[set.model, modelName(set.model)]], set.model)) + groups.map(([name, list]) => `<optgroup label="${esc(name)}">${list.map(([v, t]) => `<option value="${esc(v)}"${v === set.model ? " selected" : ""}>${esc(t)}</option>`).join("")}</optgroup>`).join("");
+  $("o-note").textContent = [codex?.error || (codex && !codex.signedIn ? "To use your ChatGPT plan, run \"codex login\" in a terminal, then press Refresh." : ""), /^(claude-api|openai)$/.test(parts(set.model).via) ? "This chat is billed to your API key and not to a plan." : "", gpt ? CODEX_MODES[set.mode] : "", set.effort === "persistent" ? "Persistent can work for hours on one prompt and uses much more of your plan." : ""].filter(Boolean).join(" "); $("o-note").hidden = !$("o-note").textContent; $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
+  $("o-agent").disabled = gpt; $("o-agent").innerHTML = options([["", gpt ? "Codex" : "Claude"], ...(!gpt && catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
   $("o-agent").title = catalog?.agents.find(a => a.name === set.agent)?.description || "";
   $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
-  $("o-toolset").value = set.toolset;
+  $("o-toolset").options[0].textContent = `Everything set up in ${gpt ? "Codex" : "Claude Code"}`; $("o-toolset").value = set.toolset; showKeys();
+  $("servers-of").textContent = `MCP servers in ${gpt ? "Codex" : "Claude Code"}`; $("servers-why").hidden = gpt; $("servers-why-codex").hidden = !gpt;
   const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = started;
   if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
   $("o-folder").title = started ? "The folder is fixed once a chat has started" : "";
-  $("servers").innerHTML = !catalog ? "<li>Checking…</li>" : [...catalog.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${x.status === "connected" ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : STATUS[x.status] || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
+  $("servers").innerHTML = !from ? "<li>Checking…</li>" : [...from.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${["connected", "disabled"].includes(x.status) ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : (gpt && x.status === "needs-auth" ? `Needs you to sign in: codex mcp login ${x.name}` : STATUS[x.status]) || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
 }
+const CODEX_MODES = { default: "Codex looks around freely. It asks before it edits files, runs a command that changes something, or goes online.", acceptEdits: "Codex edits files and runs commands in this folder without asking. It asks before it goes outside the folder or online.",
+  plan: "Codex looks around and writes a plan. To carry it out, change this and tell it to go ahead.", auto: "As with Accept edits, but a second OpenAI model answers most requests in your place.", bypassPermissions: "Codex can run anything on this computer without asking." };
+const KEYS = { anthropic: "Anthropic", openai: "OpenAI" };
+function showKeys() {
+  const box = $("keys"), now = JSON.stringify([codex?.keys, codex?.canKeep]); if (box.dataset.now === now) return; box.dataset.now = now;      // redrawn only on a change, so a half-typed key stays
+  box.innerHTML = !codex ? "" : !codex.canKeep ? "<p>API keys need the Mac's keychain, so they only work on a Mac.</p>" : Object.entries(KEYS).map(([k, name]) => codex.keys[k]
+    ? `<div><b>${name}</b><span>Ends in ${esc(codex.keys[k].ends)}</span><button class="plain" data-remove="${k}">Remove</button></div>`
+    : `<form data-key="${k}"><label for="key-${k}">${name}</label><input id="key-${k}" class="other" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a key"><button class="plain">Add</button></form>`).join("");
+}
+async function setKey(service, data, button) {
+  button.disabled = true;
+  try { codex.keys = (await api("keys", { service, ...data })).keys; notice(data.remove ? `Removed the ${KEYS[service]} key.` : `Saved. ${KEYS[service]} models with this key are now in the model list.`); fillOptions(); loadCatalog(); }
+  catch (e) { notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); button.disabled = false; }
+}
+$("keys").addEventListener("submit", e => { e.preventDefault(); const key = e.target.querySelector("input").value.trim(); if (key) setKey(e.target.dataset.key, { key }, e.target.querySelector("button")); });
+$("keys").onclick = e => { const b = e.target.closest("[data-remove]"); if (b) setKey(b.dataset.remove, { remove: true }, b); };
 function showOptions(n) { optionsFor = n; fillOptions(); $("options").showModal(); }
 $("options").querySelector("form").onsubmit = async e => {
   e.preventDefault(); if ($("o-set").disabled || $("o-folder").value === folder) return;
-  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
+  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = codex = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
 };
 for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
 $("options-close").onclick = () => $("options").close();
-$("o-fresh").onclick = () => { catalog = null; fillOptions(); loadCatalog(true); };
+$("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalog(true); };
 
 async function newMap() {
   try { const m = await api("maps", {}); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
@@ -1394,8 +1647,8 @@ document.addEventListener("pointerup", e => !e.target.closest?.("#tray") && setT
   const quote = Text.selected(range); if (!quote) return;
   const el = box.closest(".turn"), n = byId(el.dataset.node), turn = el.dataset.turn, what = { picked: true };
   if (box.matches(".reply")) what.branch = () => branch(n, turn, quote);
-  if (box.parentElement === el) {                            // a plan waiting for approval is not part of the saved reply
-    const part = box.matches(".you") ? "prompt" : "reply", at = Text.offset(box, range), size = s => s.replace(/\s+/g, "").length;
+  if (!box.closest(".asks")) {                            // a plan waiting for approval is not part of the saved reply
+    const part = box.matches(".you") ? "prompt" : "reply", at = Text.offset(box, range) + (part === "prompt" ? 1 : 0), size = s => s.replace(/\s+/g, "").length;
     const send = data => post("highlight", { turn, ...data });
     const under = (n.turns.find(t => t.id === turn)?.marks || []).filter(h => h.part === part && h.at < at + size(quote) && h.at + size(h.text) > at);
     what.color = color => send({ part, text: quote, at, color });
@@ -1422,14 +1675,14 @@ const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n)
 
 function fillBoxes(list) {
   for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
-  boxes = list.map(({ id, title, color, ink, small }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small }));
-  boxes.forEach(showBox);
+  boxes = list.map(({ id, title, color, ink, small, context, files }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context, files }));
+  boxes.forEach(showBox); showContext(); if ($("switcher").open) listBoxes();
 }
 function newBox(id) {
   const b = { id, x: 0, y: 0, w: LID_W, h: LID_H, o: 0, e: 0 }, el = b.el = document.createElement("div");
   el.className = "box";
   el.innerHTML = `<div class="head"><button data-do="small" aria-label="Minimize this box" title="Minimize">−</button><input maxlength="200" placeholder="Name this box" aria-label="Box name" spellcheck="false" autocomplete="off"></div>
-    <div class="boxtools"><button data-do="color"><i></i>Outline</button><button data-do="ink"><i></i>Text</button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button></div>
+    <div class="boxtools"><button data-do="color" title="Outline color" aria-label="Outline color"><i></i></button><button data-do="ink" title="Name color" aria-label="Name color"><i></i></button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button><button data-do="context" title="What every chat in this box should know"><i></i>Context</button></div>
     <button class="lid" data-do="open"><i></i><b></b><span></span></button>${["nw", "ne", "sw", "se"].map(c => `<div class="grip" data-c="${c}" title="Drag to choose which cards are in the box"></div>`).join("")}`;
   b.name = el.querySelector("input"); b.lid = el.querySelector(".lid");
   const send = data => post("box", { box: id, ...data });
@@ -1439,7 +1692,11 @@ function newBox(id) {
     const button = e.target.closest("[data-do]"), what = button?.dataset.do; if (!button) return;
     e.stopPropagation(); if (dragged && e.detail) return;  // the end of a drag
     if (what === "small" || what === "open") { minimize(b, what === "small"); if (!e.detail) (b.small ? b.lid : el.querySelector("[data-do=small]")).focus({ preventScroll: true }); }
-    else if (what === "gone") send({ gone: true });
+    else if (what === "context") openContext(b.id);
+    else if (what === "gone") {
+      if (!hasContext(b) || button.dataset.sure) return send({ gone: true });
+      button.dataset.sure = 1; button.textContent = "Delete its context too?"; setTimeout(() => { delete button.dataset.sure; button.textContent = "Remove box"; }, 4000);
+    }
     else {
       showTray(button.getBoundingClientRect(), { below: true, now: b[what], color: c => send({ [what]: c }), clear: b[what] && (() => send({ [what]: null })), back: e.detail ? null : button });
       if (!e.detail) $("swatches").firstChild.focus({ preventScroll: true });
@@ -1451,17 +1708,20 @@ function newBox(id) {
 function showBox(b) {
   const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
   set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
-  b.el.classList.toggle("small", !!b.small); if (document.activeElement !== b.name) b.name.value = b.title;
+  b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", hasContext(b)); if (document.activeElement !== b.name) b.name.value = b.title;
   showLid(b);
 }
-function showLid(b) {
+function boxFacts(b) {
   const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  const title = b.title || "Unnamed box", count = plural(list.length, "card");
+  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (hasContext(b) ? " + context" : ""), kind, label };
+}
+function showLid(b) {
+  const { title, count, kind, label } = boxFacts(b);
   b.lid.dataset.state = kind; b.lid.querySelector("b").textContent = title; b.lid.querySelector("span").textContent = count;
   b.lid.title = label ? `${title} (${label})` : title; b.lid.setAttribute("aria-label", `Open box ${title}, ${count}${label ? `, ${label}` : ""}`);
 }
 function minimize(b, on) {
-  b.small = on; showBox(b); if (picked && !shown(picked)) picked = null;
+  b.small = on; showBox(b); if (picked && !shown(picked)) { picked = null; stop = b; }
   layout(); paint(); untouched = false; animate({ camera: null, pin: b }); post("box", { box: b.id, small: on });
 }
 function boxUp(list) {
@@ -1473,6 +1733,74 @@ $("unbox").onclick = () => { for (const b of new Set(selected().map(boxFor).filt
 $("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-pressed") !== "true");
 let drawing = false;
 function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
+
+/* ---------- shared context: what every chat, or every chat in a box, should know ---------- */
+
+let everyChat = { text: "", files: [] };
+const unsaved = new Map();                                 // "" for every chat, or a box id -> { text, files } not saved yet, kept when the window is closed
+const hasContext = b => !!(b.context || b.files?.length);
+const savedContext = id => { if (!id) return everyChat; const b = boxes.find(b => b.id === id); return { text: b?.context || "", files: b?.files || [] }; };
+const nowContext = id => unsaved.get(id) || savedContext(id);
+function editContext(id, change) {
+  const d = { ...nowContext(id), ...change }, was = savedContext(id), ids = list => list.map(f => f.id || f.key).join();
+  d.text === was.text && ids(d.files) === ids(was.files) ? unsaved.delete(id) : unsaved.set(id, d);
+  if ($("context").open) fillContext($("context-for").value);
+}
+const sayContext = s => $("context-said").textContent = s;
+function openContext(id = "") { fillContext(id); sayContext(""); if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
+function fillContext(id) {
+  if (id && !boxes.some(b => b.id === id)) id = "";
+  const filled = x => { const c = savedContext(x); return c.text || c.files.length; };
+  const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : filled(x) ? " ✓" : ""}</option>`;
+  $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
+  $("context-for").value = id; const { text, files } = nowContext(id); if ($("context-text").value !== text) $("context-text").value = text;
+  drawChips($("context-files"), files);
+  $("context-text").placeholder = id ? "What should the chats in this box know?" : "What should all your chats know? Facts, decisions, how you like answers…";
+  $("context-why").textContent = `${id ? "Chats in this box get this on top of what every chat gets." : "Every chat gets this."} They see a change with their next prompt.`;
+  $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id) || savingContext;
+}
+function showContext() {
+  $("to-context").classList.toggle("knows", !!everyChat.text || !!everyChat.files.length || boxes.some(hasContext));
+  for (const id of unsaved.keys()) if (id && !boxes.some(b => b.id === id)) unsaved.delete(id);
+  if ($("context").open) fillContext($("context-for").value);
+}
+function attachContext(list) {
+  const id = $("context-for").value, room = 20 - nowContext(id).files.length; list = [...list]; sayContext(list.length > room ? "Context can have up to 20 files." : "");
+  for (const file of list.slice(0, Math.max(0, room))) {
+    const f = { key: newId(), name: file.name, size: file.size }, holders = () => [...unsaved].filter(([, d]) => d.files.includes(f)).map(([id]) => id);
+    f.done = storeFile(file, "shared").then(saved => { Object.assign(f, saved, { shared: true }); holders().forEach(id => editContext(id, {})); return true; },
+      e => { sayContext(whyNot(file, e)); holders().forEach(id => editContext(id, { files: nowContext(id).files.filter(x => x !== f) })); return false; });
+    editContext(id, { files: [...nowContext(id).files, f] });
+  }
+}
+$("to-context").onclick = () => openContext(view === "map" && picked && boxFor(picked)?.id || "");
+$("context-close").onclick = () => $("context").close();
+$("context-for").onchange = e => { sayContext(""); fillContext(e.target.value); };
+$("context-text").oninput = e => { sayContext(""); editContext($("context-for").value, { text: e.target.value }); };
+$("context-text").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("context").querySelector("form").requestSubmit(); } };
+$("context").addEventListener("paste", e => { const list = [...e.clipboardData.files]; if (!list.length || onlyLooks(e, list)) return; e.preventDefault(); attachContext(list); });
+$("context-add").onclick = () => $("context-pick").click();
+$("context-pick").onchange = e => { attachContext(e.target.files); e.target.value = ""; };
+$("context-files").onclick = e => { const key = e.target.closest("button")?.dataset.key, id = $("context-for").value; if (key) { sayContext(""); editContext(id, { files: nowContext(id).files.filter(f => (f.key || f.id) !== key) }); $("context-add").focus(); } };
+$("context-undo").onclick = () => { const id = $("context-for").value; unsaved.delete(id); sayContext(""); fillContext(id); $("context-text").focus(); };
+let savingContext = false;
+$("context").querySelector("form").onsubmit = async e => {
+  e.preventDefault(); const id = $("context-for").value, map = mapId; if (!unsaved.has(id) || savingContext) return;
+  savingContext = true; sayContext("Saving…"); fillContext(id);
+  try {
+    if (!(await Promise.all(unsaved.get(id).files.map(f => f.done ?? true))).every(Boolean)) return;       // it says which one failed
+    const d = unsaved.get(id); if (!d || (id && map !== mapId)) return sayContext("");
+    if (d.files.some(f => !f.id)) return sayContext("A file is still being added. Save again in a moment.");
+    const files = d.files.map(f => f.id), text = d.text;
+    await (id ? api(`maps/${map}/box`, { box: id, context: text, files }) : api("context", { text, files }));
+    const saved = { text: text.trim(), files: d.files.map(({ key, done, ...f }) => f) };
+    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = saved.text; b.files = saved.files; showBox(b); } } else everyChat = saved;
+    if (unsaved.get(id) === d) unsaved.delete(id);
+    const n = nodes.filter(n => busy(n) && (!id || boxFor(n)?.id === id)).length;
+    sayContext(`Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`);
+  } catch (e) { sayContext(e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`); }
+  finally { savingContext = false; showContext(); }
+};
 
 // Dragging out an area, either over the canvas (to select cards or make a box) or by a corner of a box. A card
 // counts as inside when its middle is, and is marked while dragging if letting go would change something for it.
@@ -1496,7 +1824,8 @@ function endDrag(done) {
   }
   if (!done) return;
   if (make) { setDrawing(false); return boxUp(list); }
-  picked = extraFor = list[0] || null; extra = list.slice(1); paint();
+  const all = [...new Set([...selected(), ...list])]; if (!all.length) return;      // adds to what was selected, which may be far away
+  picked = extraFor = all[0]; extra = all.slice(1); paint();
 }
 addEventListener("pointermove", e => {
   if (e.pointerId !== area?.id) return;
@@ -1511,6 +1840,125 @@ addEventListener("pointermove", e => {
 });
 addEventListener("pointerup", e => { if (e.pointerId === area?.id) endDrag(true); });
 addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(false); });
+
+/* ---------- keyboard commands ---------- */
+
+// As in tmux: Ctrl+A makes the next key a command. Pressing it twice does what Ctrl+A does without this page.
+// After a move, more moves need no Ctrl+A for a moment. In a text field only the arrow keys do that, so letters can be typed.
+const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
+const AGAIN = 700;
+let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
+function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  ↑↓←→ move") {
+  clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
+}
+addEventListener("keydown", e => {
+  if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+  const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a", again = moving > 0;
+  const move = !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
+  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !e.target.matches("textarea,input")))) setPrefix(false);
+  if (!prefixed) {
+    if (!start || area || drawing || document.querySelector("dialog[open]")) return;
+    e.preventDefault(); e.stopPropagation(); return setPrefix(true);
+  }
+  setPrefix(false);
+  if (start) return;
+  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext());
+  if (e.metaKey && !command) return;                         // such as Cmd+R
+  e.preventDefault(); e.stopPropagation(); if (command) command();
+  if (move) { setPrefix(true, "↑↓←→ move"); moving = setTimeout(() => setPrefix(false), AGAIN); }
+}, true);
+addEventListener("pointerdown", () => setPrefix(false), true);
+addEventListener("blur", () => setPrefix(false));
+
+// Going through the tree. The stops are what the map shows: cards, archived cards and minimized boxes. On the full page
+// they are the chats.
+let stop = null;                                           // the archived card or minimized box gone to, which cannot be `picked`
+const came = new Map();                                    // id of a stop -> the one below it that we came up from, so going down leads back
+const here = () => view === "read" ? focus : picked || (stop && (stop.turns ? nodes.includes(stop) && archived(stop) && shown(stop) : boxes.includes(stop) && stop.small) ? stop : null);
+const inRow = list => [...new Set(list)].sort((a, b) => a.to.x + a.to.w / 2 - b.to.x - b.to.w / 2);
+function above(s) {
+  if (view === "read") return s.up;
+  const n = s.turns ? s : inBox(s).find(reached);          // a box hangs from its first card
+  return n?.up ? standIn(n.up) : null;
+}
+function following(s) {
+  if (view === "read") return inRow(s.kids);
+  return inRow((s.turns ? [s] : inBox(s).filter(reached)).flatMap(kidsNow).map(standIn).filter(k => k !== s));
+}
+const depth = s => { let d = 0; while (s = above(s)) d++; return d; };
+function go(way) {
+  hideSelection(); $("slash").hidden = true;
+  const at = here(); if (!at) return visit(standIn(focus || nodes[0]));      // nothing selected yet
+  let to;
+  if (way === "up") { to = above(at); if (to) came.set(to.id, at.id); }
+  else if (way === "down") {
+    if (view === "map" && at.folded) { at.folded = false; layout(); }
+    const list = following(at); to = list.find(k => k.id === came.get(at.id)) || list[0];
+  } else {
+    const d = depth(at), row = inRow(view === "read" ? nodes : nodes.filter(reached).map(standIn)).filter(s => depth(s) === d);
+    to = row[row.indexOf(at) + (way === "left" ? -1 : 1)];
+  }
+  if (to) visit(to);
+}
+function visit(s) {
+  if (view === "read") return setFocus(s);
+  const card = s.turns && !archived(s), hidden = s.o < 0.01; picked = card ? s : null; stop = card ? null : s;
+  layout(); paint(); untouched = false;
+  // Keeps the zoom, and moves the map only if the stop is not wholly in view.
+  const c = camTo || cam, { x, y, w, h } = s.to, X = c.x + x * c.k, Y = c.y + y * c.k;
+  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= room() - SIDE && Y + h * c.k <= innerHeight - FOOT;
+  animate({ camera: fits ? { ...c } : { k: c.k, x: room() / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k }, pin: null, instant: hidden });
+  (!card ? s.lid || s.el.querySelector(".mini") : s.opened ? s.input : s.el.querySelector(".open"))?.focus({ preventScroll: true }); look();
+}
+
+let aimed = null;                                          // the box marked in the list
+function openSwitcher() {
+  if (!boxes.length) return notice("There are no boxes on this map yet. On the map, press Draw box and drag over some cards.");
+  const at = here(); hideSelection(); $("slash").hidden = true;
+  aimed = at && (at.turns ? boxFor(at) : at) || boxes[0]; listBoxes(); $("switcher").showModal(); aim(aimed);
+}
+function listBoxes() {
+  if (!boxes.length) return $("switcher").close();
+  $("box-list").replaceChildren(...boxes.map((b, i) => {
+    const li = document.createElement("li"), { title, count, kind, label } = boxFacts(b);
+    li.id = "to-" + b.id; li.role = "option"; li.innerHTML = "<kbd></kbd><i></i><b></b><span></span>";
+    if (b.color) { li.dataset.color = b.color; li.style.setProperty("--tone", toHex(b.color)); }
+    if (b.ink) { li.dataset.ink = b.ink; li.style.setProperty("--ink-tone", toHex(b.ink)); }
+    li.children[0].textContent = i < 9 ? i + 1 : ""; li.children[2].textContent = title;
+    li.children[3].textContent = [label, count, b.small && "minimized"].filter(Boolean).join(", "); li.children[3].dataset.state = kind;
+    li.onclick = () => goToBox(b); return li;
+  }));
+  aim(boxes.includes(aimed) ? aimed : boxes[0]);
+}
+function aim(b) {
+  aimed = b; $("box-list").setAttribute("aria-activedescendant", "to-" + b.id);
+  [...$("box-list").children].forEach((li, i) => { li.ariaSelected = boxes[i] === b; if (boxes[i] === b) li.scrollIntoView({ block: "nearest" }); });
+}
+$("switcher").onkeydown = e => {
+  if (e.isComposing || e.metaKey || e.altKey) return;
+  const i = boxes.indexOf(aimed), to = { ArrowDown: i + 1, j: i + 1, ArrowUp: i - 1, k: i - 1, Home: 0, End: boxes.length - 1 }[e.key];
+  if (to != null) aim(boxes[(to + boxes.length) % boxes.length]);
+  else if (e.key === "Enter") goToBox(aimed);
+  else if (/^[1-9]$/.test(e.key)) { if (boxes[e.key - 1]) goToBox(boxes[e.key - 1]); }
+  else if (e.key === "q") $("switcher").close();
+  else return;
+  e.preventDefault();
+};
+$("switcher").onclick = e => { if (e.target === $("switcher")) $("switcher").close(); };       // beside the list
+function goToBox(b) {
+  $("switcher").close();
+  const list = inBox(b), before = picked && boxFor(picked) === b ? picked : null; if (!list.length) return;
+  if (view === "read") setView("map");
+  if (!list.some(reached)) {                                 // folded or archived away, or later than the replay has come
+    const away = []; for (let a = list[0].up; a; a = a.up) if (archived(a)) away.push(a);
+    if (away.length) putAway(away, false);
+    unhide(list[0]);
+  }
+  if (b.small) minimize(b, false);
+  const open = list.filter(n => shown(n) && !archived(n)), n = open.includes(before) ? before : open[0] || null, instant = !n || n.o < 0.01;
+  picked = n; layout(); paint(); untouched = false; animate({ camera: frameOn([b]), pin: null, instant }); look();
+  (n?.opened ? n.input : n?.el.querySelector(".open"))?.focus({ preventScroll: true });
+}
 
 /* ---------- replay ---------- */
 
@@ -1579,7 +2027,7 @@ $("flow").addEventListener("click", e => {
 stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
-  if (!n) { if (picked) pick(null); return; }
+  if (!n) { if (picked && !e.shiftKey && !e.metaKey) pick(null); return; }      // a Shift-click that misses keeps the selection
   if (hit(".mini")) { putAway([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
   if (!hit(".fold")) see([n]);
   if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
@@ -1632,6 +2080,7 @@ addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (area || drawing) { if (area) endDrag(false); return setDrawing(false); }
   if (document.querySelector("dialog[open]")) return;
+  if (!$("status-list").hidden) { openStatus(false); return $("status-top").focus({ preventScroll: true }); }
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
   if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
 });
@@ -1654,8 +2103,12 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = !live;
-  if (live) return listMaps();
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
+  if (live) {
+    Guide.start({ api, notice, store, page: PAGE_ID, models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
+      resized: () => { if (!nodes.length) return; for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
+    return listMaps();
+  }
   $("title").textContent = window.SAMPLE.title;
   load(window.SAMPLE);
 }
