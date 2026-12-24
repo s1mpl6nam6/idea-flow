@@ -312,6 +312,8 @@ Chats that work in the same folder can overwrite each other's changes to a file.
 
 In the desktop app, "Open as a map" can also find the transcript when Claude Code saves it under a different local project folder. The imported map still uses the folder you chose for teleport.
 
+If the saved chat starts at a compaction boundary, Bluetree can show Claude Code's summary and the replies that follow it. Earlier messages omitted by Claude Code are unavailable.
+
 - In a git project, Claude Code only lists cloud chats of that project, and the chat's branch has to be on GitHub.
 - In a git project this happens in a new worktree by default, because it switches branches.
 - Replies in the map work in the folder you gave, so without one they work in your home folder. Claude Code asks whether to trust the home folder every time.
