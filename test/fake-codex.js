@@ -34,6 +34,7 @@ const METHODS = {
 };
 function work(p) {
   const prompt = p.input.at(-1).text; begin(prompt, p);
+  if (prompt.includes("GUIDE_USAGE") && setup.dynamicTools?.some(t => t.name === "usage")) return ask("item/tool/call", { tool: "usage", arguments: {} });
   if (prompt.includes("SLOW")) return;
   if (prompt.includes("FAIL")) return end("failed", "You've hit your usage limit.");
   if (prompt.includes("SPEND")) { spend(1000, 600, 100); note("thread/tokenUsage/updated", { threadId: thread.id, turnId: "earlier", tokenUsage: { total: { totalTokens: 1 }, last: { totalTokens: 9, inputTokens: 9, outputTokens: 9 } } }); spend(300000, 0, 10); }

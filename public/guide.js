@@ -54,9 +54,9 @@ const Guide = (() => {
 
   function selectModel(value) {
     model.querySelector("[data-unlisted]")?.remove();
-    if (/^(ollama|openai):/.test(value) && !Array.from(model.options).some(o => o.value === value)) {
+    if (/^(ollama|openai|codex|codex-api):/.test(value) && !Array.from(model.options).some(o => o.value === value)) {
       const [provider, ...name] = value.split(":");
-      const option = new Option((provider === "ollama" ? "Ollama" : "OpenAI") + " · " + name.join(":"), value);
+      const option = new Option(({ ollama: "Ollama", openai: "OpenAI", codex: "Codex", "codex-api": "OpenAI, API key" }[provider]) + " · " + name.join(":"), value);
       option.dataset.unlisted = "";
       model.append(option);
     }
@@ -64,19 +64,28 @@ const Guide = (() => {
     if (!model.value) model.value = "sonnet";
   }
 
-  async function loadModels() {
-    const { ollama, openai } = await app.api("guide/models").catch(() => ({}));
-    if (!ollama || !openai) return;
+  let providerModels = [];
+  function refreshModels() {
+    if (!app) return;
     const selected = app.store.get("guide-model") || model.value;
     for (const group of model.querySelectorAll("optgroup")) group.remove();
-    for (const [label, prefix, names] of [["Ollama", "ollama", ollama], ["OpenAI", "openai", openai]]) {
-      if (!names.length) continue;
+    for (const [label, choices] of [...(app.codexModels?.() || []), ...providerModels]) {
+      if (!choices.length) continue;
       const group = document.createElement("optgroup");
       group.label = label;
-      for (const name of names) group.append(new Option(label + " · " + name, prefix + ":" + name));
+      for (const [id, name] of choices) group.append(new Option(name, id));
       model.append(group);
     }
     selectModel(selected);
+  }
+
+  async function loadModels() {
+    refreshModels();
+    const { ollama, openai } = await app.api("guide/models").catch(() => ({}));
+    if (!ollama || !openai) return;
+    providerModels = [["Ollama", ollama.map(name => ["ollama:" + name, name])],
+      ["OpenAI, direct API", openai.map(name => ["openai:" + name, name])]];
+    refreshModels();
   }
   log.onclick = e => {
     const hint = e.target.closest(".hint button"), link = e.target.closest(".reply a"), undo = e.target.closest(".undo");
@@ -86,7 +95,7 @@ const Guide = (() => {
   };
   $("guide-clear").onclick = () => act("clear"); $("guide-close").onclick = () => open(false); $("to-guide").onclick = () => open(!isOpen());
 
-  return { on, open, isOpen, covers: () => isOpen() && !wide(), width: () => isOpen() && wide() ? WIDTH : 0, holds: el => panel.contains(el),
+  return { on, open, refreshModels, isOpen, covers: () => isOpen() && !wide(), width: () => isOpen() && wide() ? WIDTH : 0, holds: el => panel.contains(el),
     start(with_) {
       app = with_; $("to-guide").hidden = false;
       model.innerHTML = app.models.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join(""); selectModel(app.store.get("guide-model") || "sonnet");

@@ -121,3 +121,18 @@ test("API keys: checked, kept out of sight, and only used by chats that ask for 
   const k = await ask(id, "k", "x", { model: "claude-api:haiku" }); assert.equal(k.got.key, true); assert.equal(k.got.model, "haiku"); assert.equal((await ask(id, "l", "x", { model: "haiku" })).got.key, false);
   assert.deepEqual((await post("keys", { service: "openai", remove: true })).keys.openai, null); await post(`maps/${id}/retry`, { node: "a" }); const lost = await settle(id, "a"); assert.equal(lost.status, "failed"); assert.match(lost.error, /no API key/);
 });
+
+test("the Rust Guide uses the chat's Codex plan and exposes Guide tools", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const { id } = await post("maps");
+  await ask(id, "source", "SPEND");
+  const started = await post("guide/ask", { model: ASTRA, prompt: "GUIDE_USAGE", page: "p", map: id });
+  assert.equal(started.code, 200, started.error);
+  const turn = await until("finished Guide turn", async () => {
+    const t = (await live(id)).guide.at(-1);
+    return t?.status !== "running" && t;
+  });
+  assert.equal(turn.status, "done", turn.error);
+  assert.deepEqual(turn.tools.map(x => x.name), ["usage"]);
+  assert.match(turn.reply, /Total across 1 chats/);
+  assert.match(turn.reply, /gpt-6.3-astra/);
+});

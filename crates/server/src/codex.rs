@@ -634,3 +634,52 @@ pub async fn usage(app: Shared) {
     }
     codex.kill();
 }
+
+/// Run one Guide question with Codex's built-in tools disabled.
+pub async fn guide_answer(app: &Shared, model: &str, billing: Option<&str>, messages: Vec<Value>, tools: Value,
+    active: impl Fn() -> bool + Send, mut add: impl FnMut(&str) + Send,
+    tool: impl Fn(&str, &Value) -> Result<String, String> + Send) -> Result<(), String> {
+    let key = billing.map(|service| app.keys.get(service).ok_or("Add an OpenAI API key in Options.")).transpose()?;
+    let billed = key.is_some();
+    let cwd = std::env::temp_dir();
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let codex = open(app, &cwd, key, move |event| { let _ = tx.send(event); }).await?;
+    let run = async {
+        let mut setup = json!({"cwd":show(&cwd), "model":model, "approvalPolicy":"never", "sandbox":"read-only",
+            "ephemeral":true, "developerInstructions":messages[0]["content"], "dynamicTools":tools,
+            "config":settings_for(&codex, &show(&cwd), "none", billed).await?});
+        if billed { setup["modelProvider"] = "bluetree".into(); }
+        let started = codex.call("thread/start", setup).await?;
+        let thread = s(&started["thread"], "id");
+        if thread.is_empty() { return Err("Codex did not open a Guide thread.".into()); }
+        let prompt = messages[1..].iter().map(|m| format!("<{}>\n{}\n</{}>", s(m, "role"), s(m, "content"), s(m, "role"))).collect::<Vec<_>>().join("\n\n");
+        codex.call("turn/start", json!({"threadId":thread, "input":[{"type":"text","text":prompt,"text_elements":[]}]})).await?;
+        let mut replied = false;
+        while let Some(event) = events.recv().await {
+            match event {
+                Said::Gone(why) => return Err(why),
+                Said::Event(e) if s(&e["params"], "threadId") == thread => {
+                    let p = &e["params"];
+                    match s(&e, "method") {
+                        "item/agentMessage/delta" => { add(s(p, "delta")); replied = true; }
+                        "item/tool/call" => {
+                            let done = tool(s(p, "tool"), &p["arguments"]);
+                            let success = done.is_ok();
+                            codex.send(json!({"id":e["id"],"result":{"success":success,"contentItems":[{"type":"inputText","text":done.unwrap_or_else(|e| e)}]}}));
+                        }
+                        "turn/completed" => return if s(&p["turn"], "status") == "completed" && replied { Ok(()) }
+                            else { Err(some(&p["turn"]["error"], "message").unwrap_or("Codex stopped without a Guide answer.".into())) },
+                        _ if !e["id"].is_null() => codex.send(json!({"id":e["id"],"error":{"code":-32601,"message":"Only Guide tools are available."}})),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Err("Codex stopped without a Guide answer.".into())
+    };
+    let stopped = async { while active() { tokio::time::sleep(Duration::from_millis(100)).await; } };
+    let result = tokio::select! { result = run => result, _ = stopped => Err("Guide stopped.".into()) };
+    codex.kill();
+    result
+}

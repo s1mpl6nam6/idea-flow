@@ -1463,7 +1463,7 @@ function openMap(id) {
 
 async function loadCatalog(fresh) {
   if (!live) return; const id = mapId;
-  const show = () => { for (const n of nodes) fillForms(n); if ($("options").open) fillOptions(); };
+  const show = () => { Guide.refreshModels(); for (const n of nodes) fillForms(n); if ($("options").open) fillOptions(); };
   const load = async (query, take) => {
     try { const c = await api(`maps/${id}/catalog?${query}${fresh ? "&fresh" : ""}`); if (id === mapId) { take(c); show(); } }
     catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); }
@@ -2225,7 +2225,7 @@ async function start() {
       tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },
       beside: () => { const a = here(); return a ? { of: a.to } : { x: (room() / 2 - cam.x) / cam.k, y: (innerHeight / 2 - cam.y) / cam.k }; },
       reveal: s => { untouched = false; animate({ camera: panTo(s.to), pin: null }); } });
-    Guide.start({ api, notice, store, page: PAGE_ID, models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
+    Guide.start({ api, notice, store, page: PAGE_ID, codexModels: () => modelGroups().filter(([label]) => label.startsWith("Codex") || label === "OpenAI, API key").map(([label, models]) => [label, models.map(([id, name]) => [id.replace(/^openai:/, "codex-api:"), name])]), models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
       resized: () => { if (!nodes.length) return; for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
     return listMaps();
   }
