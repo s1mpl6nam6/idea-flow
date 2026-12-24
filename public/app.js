@@ -967,7 +967,7 @@ function toggleFold(n) {
 function putAway(list, on) {
   for (const n of list) on ? archive.add(n.turns[0].id) : archive.delete(n.turns[0].id);
   store.set("archived:" + mapId, JSON.stringify([...archive]));
-  list.forEach(refresh); picked = on ? null : list[0];
+  list.forEach(refresh); picked = on ? null : list[0]; stop = on ? list[0] : null;
   layout(); paint(); untouched = false; animate({ camera: null, pin: standIn(list[0]) });
 }
 function setStep(s) {
@@ -1420,7 +1420,7 @@ function showLid(b) {
   b.lid.title = label ? `${title} (${label})` : title; b.lid.setAttribute("aria-label", `Open box ${title}, ${count}${label ? `, ${label}` : ""}`);
 }
 function minimize(b, on) {
-  b.small = on; showBox(b); if (picked && !shown(picked)) picked = null;
+  b.small = on; showBox(b); if (picked && !shown(picked)) { picked = null; stop = b; }
   layout(); paint(); untouched = false; animate({ camera: null, pin: b }); post("box", { box: b.id, small: on });
 }
 function boxUp(list) {
@@ -1474,33 +1474,78 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 /* ---------- keyboard commands ---------- */
 
 // As in tmux: Ctrl+A makes the next key a command. Pressing it twice does what Ctrl+A does without this page.
-const commands = { s: { name: "boxes", run: openSwitcher } };
-let prefixed = false;
-function setPrefix(on) {
-  prefixed = on;
-  $("prefix").textContent = on ? "Ctrl+A  " + Object.entries(commands).map(([key, c]) => `${key} ${c.name}`).join("  ") : "";
+// After a move, more moves need no Ctrl+A for a moment. In a text field only the arrow keys do that, so letters can be typed.
+const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
+const AGAIN = 700;
+let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
+function setPrefix(on, text = "Ctrl+A  s boxes  ↑↓←→ move") {
+  clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
 }
 addEventListener("keydown", e => {
   if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
-  const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a";
+  const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a", again = moving > 0;
+  const move = !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
+  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !e.target.matches("textarea,input")))) setPrefix(false);
   if (!prefixed) {
     if (!start || area || drawing || document.querySelector("dialog[open]")) return;
     e.preventDefault(); e.stopPropagation(); return setPrefix(true);
   }
   setPrefix(false);
   if (start) return;
-  const command = Object.hasOwn(commands, key) && !e.altKey && commands[key];
+  const command = move ? () => go(move) : key === "s" && !e.altKey && openSwitcher;
   if (e.metaKey && !command) return;                         // such as Cmd+R
-  e.preventDefault(); e.stopPropagation(); if (command) command.run();
+  e.preventDefault(); e.stopPropagation(); if (command) command();
+  if (move) { setPrefix(true, "↑↓←→ move"); moving = setTimeout(() => setPrefix(false), AGAIN); }
 }, true);
 addEventListener("pointerdown", () => setPrefix(false), true);
 addEventListener("blur", () => setPrefix(false));
 
+// Going through the tree. The stops are what the map shows: cards, archived cards and minimized boxes. On the full page
+// they are the chats.
+let stop = null;                                           // the archived card or minimized box gone to, which cannot be `picked`
+const came = new Map();                                    // id of a stop -> the one below it that we came up from, so going down leads back
+const here = () => view === "read" ? focus : picked || (stop && (stop.turns ? nodes.includes(stop) && archived(stop) && shown(stop) : boxes.includes(stop) && stop.small) ? stop : null);
+const inRow = list => [...new Set(list)].sort((a, b) => a.to.x + a.to.w / 2 - b.to.x - b.to.w / 2);
+function above(s) {
+  if (view === "read") return s.up;
+  const n = s.turns ? s : inBox(s).find(reached);          // a box hangs from its first card
+  return n?.up ? standIn(n.up) : null;
+}
+function following(s) {
+  if (view === "read") return inRow(s.kids);
+  return inRow((s.turns ? [s] : inBox(s).filter(reached)).flatMap(kidsNow).map(standIn).filter(k => k !== s));
+}
+const depth = s => { let d = 0; while (s = above(s)) d++; return d; };
+function go(way) {
+  hideSelection(); $("slash").hidden = true;
+  const at = here(); if (!at) return visit(standIn(focus || nodes[0]));      // nothing selected yet
+  let to;
+  if (way === "up") { to = above(at); if (to) came.set(to.id, at.id); }
+  else if (way === "down") {
+    if (view === "map" && at.folded) { at.folded = false; layout(); }
+    const list = following(at); to = list.find(k => k.id === came.get(at.id)) || list[0];
+  } else {
+    const d = depth(at), row = inRow(view === "read" ? nodes : nodes.filter(reached).map(standIn)).filter(s => depth(s) === d);
+    to = row[row.indexOf(at) + (way === "left" ? -1 : 1)];
+  }
+  if (to) visit(to);
+}
+function visit(s) {
+  if (view === "read") return setFocus(s);
+  const card = s.turns && !archived(s), hidden = s.o < 0.01; picked = card ? s : null; stop = card ? null : s;
+  layout(); paint(); untouched = false;
+  // Keeps the zoom, and moves the map only if the stop is not wholly in view.
+  const c = camTo || cam, { x, y, w, h } = s.to, X = c.x + x * c.k, Y = c.y + y * c.k;
+  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= innerWidth - SIDE && Y + h * c.k <= innerHeight - FOOT;
+  animate({ camera: fits ? { ...c } : { k: c.k, x: innerWidth / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k }, pin: null, instant: hidden });
+  (!card ? s.lid || s.el.querySelector(".mini") : s.opened ? s.input : s.el.querySelector(".open"))?.focus({ preventScroll: true }); look();
+}
+
 let aimed = null;                                          // the box marked in the list
 function openSwitcher() {
   if (!boxes.length) return notice("There are no boxes on this map yet. On the map, press Draw box and drag over some cards.");
-  const at = view === "read" ? focus : picked; hideSelection(); $("slash").hidden = true;
-  aimed = at && boxFor(at) || boxes[0]; listBoxes(); $("switcher").showModal(); aim(aimed);
+  const at = here(); hideSelection(); $("slash").hidden = true;
+  aimed = at && (at.turns ? boxFor(at) : at) || boxes[0]; listBoxes(); $("switcher").showModal(); aim(aimed);
 }
 function listBoxes() {
   if (!boxes.length) return $("switcher").close();

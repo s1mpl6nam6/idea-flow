@@ -42,9 +42,25 @@ A box is a named frame around cards on the map.
 
 A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them.
 
-### Going to a box with the keyboard
+## Keyboard commands
 
-Press Ctrl+A, let go, then press `s`, as in tmux (a terminal program where one shortcut makes the next key a command). This lists the boxes on the map, also while you are typing or reading a chat on the full page. Move with the arrow keys or `j` and `k` and press Enter, or press the number of one of the first nine. Esc closes the list and puts you back where you were.
+Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal program where one shortcut makes the next key a command). This also works while you are typing. Esc cancels.
+
+### Moving through the tree
+
+| After Ctrl+A | Goes to |
+| --- | --- |
+| ↑ or `k` | the chat this one branched from |
+| ↓ or `j` | a chat that branched from this one: the one you came up from, or else the leftmost |
+| ← or `h`, → or `l` | the next chat on the same level |
+
+After a move you can keep pressing these keys without Ctrl+A, as long as you do not pause (0.7 seconds). In a text field only the arrow keys do this, so you can start typing.
+
+On the map, Enter opens the selected card. Going down from a folded card unfolds it. A minimized box or an archived card counts as one step, and Enter opens it. On the full page, the same keys change which chat you read.
+
+### Going to a box
+
+`s` lists the boxes on the map, also from the full page. Move with the arrow keys or `j` and `k` and press Enter, or press the number of one of the first nine. Esc closes the list and puts you back where you were.
 
 The map then shows that box, opened if it was minimized, with one of its cards selected. Enter opens the card, or if it is already open you can type in it right away.
 
