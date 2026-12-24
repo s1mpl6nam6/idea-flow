@@ -221,7 +221,7 @@ fn page(path: &str) -> Reply {
     let name = if name == "/" { "index.html" } else { name.trim_start_matches('/') };
     need_or(!name.split(['/', '\\']).any(|p| p == ".."), 404, "Not found.")?;
     let file = Public::get(name).ok_or_else(missing)?;
-    let kind = match Path::new(name).extension().and_then(|x| x.to_str()) { Some("html") => "text/html; charset=utf-8", Some("css") => "text/css", Some("js") => "text/javascript", Some("woff2") => "font/woff2", _ => "application/octet-stream" };
+    let kind = match Path::new(name).extension().and_then(|x| x.to_str()) { Some("html") => "text/html; charset=utf-8", Some("css") => "text/css", Some("js") => "text/javascript", Some("svg") => "image/svg+xml", Some("woff2") => "font/woff2", _ => "application/octet-stream" };
     let data = match file.data { std::borrow::Cow::Borrowed(b) => Bytes::from_static(b), std::borrow::Cow::Owned(b) => b.into() };
     Ok(reply(200, &[("content-type", kind), ("cache-control", "no-cache"), ("x-content-type-options", "nosniff"), ("content-security-policy", if name == "frame.html" { FRAME } else { PAGE })], data))
 }

@@ -31,7 +31,7 @@ The map is a technical drawing and each chat is a sheet on it. Dark only.
 - **Grid.** 24px cells with a stronger line every fifth. It is drawn on `#stage` and follows the camera, see `draw()` in `public/app.js`. The full page has no grid, so replies stay easy to read.
 - **Amber** (`--lit`) marks what is selected, focused or waiting for the person. Links, quotes and running work use cyan (`--link`). The main button in a group is filled with the text color.
 - **Who is talking.** What the person wrote is a filled block on the right, labelled You. Replies are plain text across the full width, labelled Claude or with the name of the GPT model. Instructions Claude wrote for an agent get a dashed outline and no fill, since the person did not write them.
-- **Claude at work** is a cyan spark that opens and closes (`--spark`) beside words with light passing over them. Use it only while something is running. With reduced motion it stays still, fully open.
+- **Activity** uses the four-branch desktop tree drawn in sixteen frames. The tree and text share a cyan-to-white shimmer. Its branches grow from the stem and fade from top to bottom beside the status text while a chat or agent works. With reduced motion the icon and text stay still.
 - **Surfaces** are gray with a trace of blue-green. Color belongs to lines, links and states.
 - **Paths**, the lines from a chat to its branches, are blue (`--path`) and 2px. While something is selected, its own path is amber and 3px, and the others turn a deeper blue (`--path-dim`) that still reads against the grid. They keep their width on screen when zoomed out.
 - **Other lines** are 1px. The selected card is 2.5px. Dashed means an agent or an archived card. Dash-dot means a worktree area.

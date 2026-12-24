@@ -1,14 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs><pattern id="g" x="100" y="100" width="103" height="103" patternUnits="userSpaceOnUse"><path d="M103 0H0V103" fill="none" stroke="#323e40" stroke-width="4"/></pattern>
-  <clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath></defs>
-  <g clip-path="url(#c)">
-    <rect x="100" y="100" width="824" height="824" fill="#1d2426"/><rect x="100" y="100" width="824" height="824" fill="url(#g)"/>
-    <g fill="none" stroke="#4eb9e4" stroke-width="34" stroke-linecap="round">
-      <path d="M512 400V640"/><path d="M512 400C512 540 300 500 270 640"/><path d="M512 400C512 540 724 500 754 640"/>
-    </g>
-    <g fill="#223134" stroke="#94acae" stroke-width="18">
-      <rect x="176" y="636" width="188" height="136" rx="6"/><rect x="660" y="636" width="188" height="136" rx="6"/><rect x="418" y="636" width="188" height="136" rx="6"/>
-    </g>
-    <rect x="386" y="238" width="252" height="168" rx="6" fill="#223134" stroke="#ffc861" stroke-width="26"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="0" y1="6.6" x2="16" y2="9.4">
+      <stop offset=".25" stop-color="#83d9e0"/>
+      <stop offset=".5" stop-color="#fff"/>
+      <stop offset=".75" stop-color="#83d9e0"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="190" fill="#1d2426"/>
+  <g transform="translate(192 192) scale(40)" fill="url(#shine)">
+    <path d="M6 0h4Q9 2 9 5H7Q7 2 6 0 M0 6h4v4H0zM12 6h4v4h-4zM3 12h4v4H3zM9 12h4v4H9z"/>
+    <path fill="none" stroke="url(#shine)" stroke-width="2"
+          d="M8 4Q8 8 2 8M8 4Q8 8 14 8M8 5C8 10 5 9 5 13M8 5C8 10 11 9 11 13"/>
   </g>
 </svg>
