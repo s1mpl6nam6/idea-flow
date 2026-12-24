@@ -53,6 +53,8 @@ Open **Manage current map** (⋯ beside the map selector) to rename the map or d
 
 On the map, a card is one chat until you change it. Click a card, or shift-click several, then:
 
+The buttons are icons in the bar at the top right. Point at one to see its name.
+
 - "Split into turns" gives each turn in the selected cards its own card. "Split card here", under a turn in an open card, splits at that one place.
 - "Join into one" shows a line of cards as a single chat, including a chat and a branch that follows from it. If the first chat also went on another way, that part gets its own card.
 - "Reset" goes back to one card per chat for the chats you selected.
@@ -94,11 +96,11 @@ A key is checked with the company, then kept in your Mac's keychain, where macOS
 
 ## Search chats
 
-Select **Search** in the top bar and enter a word or phrase. Search finds literal matches, ignoring case, in saved prompts and replies across all maps, including archived chats. Each result shows an excerpt. Select one to open the matching turn. Search runs locally without a model.
+Select **Search** (the magnifying glass) in the top bar and enter a word or phrase. Search finds literal matches, ignoring case, in saved prompts and replies across all maps, including archived chats. Each result shows an excerpt. Select one to open the matching turn. Search runs locally without a model.
 
 ## The guide
 
-The Guide uses its own model and sees every chat on every map and how they branch. Press "Guide", or Ctrl+A and then `g`, and ask for example:
+The Guide uses its own model and sees every chat on every map and how they branch. Press the robot in the top bar ("Meta Agent"), or Ctrl+A and then `g`, and ask for example:
 
 - "Take me to where I learned about compound interest." It opens that chat, on another map if need be, scrolls to the passage and marks it for a few seconds.
 - "Move all conversations where I talked about taxes into a box named Taxes." It makes the box or uses the one with that name. A box holds chats of one map, so if chats on several maps fit, each map gets its own.
@@ -122,7 +124,7 @@ What to know about it:
 
 ## Shared context
 
-Write down once what your chats should know: facts, decisions, how you like answers. Press "Context", or Ctrl+A and then `c`. It can hold text and up to 20 files: use the button, paste, or drop them on the window.
+Write down once what your chats should know: facts, decisions, how you like answers. Press "Context" (the book in the top bar), or Ctrl+A and then `c`. It can hold text and up to 20 files: use the button, paste, or drop them on the window.
 
 - **Every chat, on every map** is what all chats get.
 - **A box** can have its own, for the chats in it, on top of the first. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
@@ -279,7 +281,7 @@ Chats begun before this was added show these too, but Claude has not been told a
 
 ## Colors and highlights
 
-- **Cards:** on the map, click a card, or shift-click several, and press "Color". New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
+- **Cards:** on the map, click a card, or shift-click several, and press "Color", the dot in the bar at the top right. It shows the color the cards have, or a color wheel if they differ. New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
 - **Text:** select part of a prompt or a reply and pick a color. Click a highlight to change its color or remove it. Where a highlight overlaps a passage you branched from, clicking opens the branch, so select the text to change the highlight there.
 
 The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered too.
@@ -312,7 +314,7 @@ Chats that work in the same folder can overwrite each other's changes to a file.
 
 ## Importing Claude Code chats
 
-"Import" lists the chats Claude Code has saved on this computer. The one you pick is copied into a new map as a single card, and the original is never changed. Branching from an earlier message gives Claude the real transcript up to that point, including files it had read. Messages you had rewound are left out. Imported chats keep working in the folder they came from.
+"Import" (the arrow into a tray in the top bar) lists the chats Claude Code has saved on this computer. The one you pick is copied into a new map as a single card, and the original is never changed. Branching from an earlier message gives Claude the real transcript up to that point, including files it had read. Messages you had rewound are left out. Imported chats keep working in the folder they came from.
 
 ### From the cloud
 

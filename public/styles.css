@@ -220,8 +220,15 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 #map-name{min-width:0;padding:6px 9px}
 #map-delete,#map-delete-now,#map-settings-error{color:var(--bad)}
 #map-delete-now{padding:6px 9px;border:1px solid currentColor;background:var(--well)}
-#new,#import,#to-guide,#to-context,#to-search{flex:none;height:44px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
-#new:hover,#import:hover,#to-context:hover,#to-guide:hover,#to-guide[aria-expanded=true]{background:var(--hover)}
+/* the tools of the top bar: an icon each, and its name when pointed at */
+.tool{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
+.tool:hover,.tool[aria-expanded=true]{background:var(--hover)}
+.tool:active{background:var(--rule)}
+.tool svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.tip{position:absolute;left:50%;top:calc(100% + 8px);transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:5px 9px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);box-shadow:0 4px 18px #0009;font-size:14px;line-height:20px;white-space:nowrap;opacity:0;visibility:hidden;pointer-events:none}
+.tip kbd{font:12px/20px var(--mono);color:var(--quiet)}
+.tool:focus-visible .tip{opacity:1;visibility:visible}
+@media(hover:hover){.tool:hover .tip{opacity:1;visibility:visible;transition:opacity .12s ease-out .2s,visibility 0s .2s}}
 #usage{position:fixed;left:20px;bottom:20px;margin:0;font:12px/54px var(--mono);color:var(--quiet)}
 #tray{position:fixed;z-index:4;padding:4px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);box-shadow:0 4px 18px #0009;max-width:calc(100vw - 16px)}
 #tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px}
@@ -270,9 +277,16 @@ a mark[data-h]{color:#fff}
 #zoom{right:20px;top:20px}
 #shape{right:20px;top:76px;max-width:calc(100% - 40px);font-size:15px}
 #shape[hidden],#shape [hidden]{display:none}
-#shape span{padding:10px 14px;opacity:.75}
-#shape button{height:38px;padding:0 14px;border-radius:var(--r);white-space:nowrap}
-#shape button:hover{background:var(--hover)}
+#shape-info{padding:10px 14px;opacity:.75}
+#shape .tool{width:42px;height:38px;border:0;background:none}
+#shape .tool:hover{background:var(--hover)}
+#shape .tool:active{background:var(--rule)}
+#shape .solid{fill:var(--button)}
+#shape .tool:hover .solid{fill:var(--hover)}
+/* the color of the selected cards: a ring if they have none, a color wheel if they differ */
+.swatch{width:18px;height:18px;border:1.5px solid var(--quiet);border-radius:50%}
+.swatch[data-color]{border-color:var(--text);background:var(--tone)}
+.swatch[data-mixed]{border-color:var(--text);background:conic-gradient(#ff6b6b,#ffd166,#7ddf8a,#5cc8f2,#9d8cff,#f58ad0,#ff6b6b)}
 #zoom button{min-width:44px;height:42px;border-radius:var(--r);font-size:16px}
 #zoom button:hover,#play:hover{background:var(--hover)}
 #timeline{left:50%;bottom:20px;translate:-50% 0;width:min(520px,calc(100% - 40px));padding:4px 18px 4px 4px;gap:12px}
@@ -281,7 +295,7 @@ a mark[data-h]{color:#fff}
 #step{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--lit);cursor:pointer}
 #count{font:12px/16px var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:1080px){#usage{bottom:76px;line-height:24px}}
-@media(max-width:600px){#new,#import,#to-guide,#to-context,#to-search{padding:0 9px}#maps{max-width:92px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 32px)}}
+@media(max-width:600px){.tool{width:38px}#maps{max-width:92px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 32px)}}
 @media(prefers-contrast:more){:root{--quiet:#cfe0e0;--edge:#9cc4c6;--rule:#5f8f93;--line:#c4dcdc;--path:#8fd8f7;--path-dim:#74c4e6}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 #dock .compose div{margin-right:96px}
@@ -306,7 +320,7 @@ a mark[data-h]{color:#fff}
 .files img{display:block;height:150px;max-width:100%;object-fit:cover;border-radius:var(--r);border:1px solid var(--edge)}
 .dropping .frame path{stroke:var(--lit)!important;stroke-width:5!important}
 .files{align-items:flex-start}
-#shape span:empty{display:none}
+#shape-info:empty{display:none}
 
 /* status, hanging under a card's left corner */
 .state{position:absolute;left:0;top:calc(100% + 9px);display:flex;align-items:center;gap:7px;height:26px;padding:0 11px 0 9px;border:1px solid;border-radius:var(--r);background:var(--canvas);font:600 12px/16px var(--mono);white-space:nowrap}
@@ -541,9 +555,11 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 }
 
 /* Shared context. A filled dot means there is some. */
-#to-context{display:flex;align-items:center;gap:8px}
-#to-context i,.boxtools [data-do=context] i{flex:none;width:9px;height:9px;border:1.5px solid var(--quiet);border-radius:50%;background:none}
-#to-context.knows i,.knows [data-do=context] i{border-color:var(--good);background:var(--good)}
+.boxtools [data-do=context] i{flex:none;width:9px;height:9px;border:1.5px solid var(--quiet);border-radius:50%;background:none}
+.knows [data-do=context] i{border-color:var(--good);background:var(--good)}
+#to-context i{position:absolute;right:6px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--good);box-shadow:0 0 0 2px var(--button);display:none}
+#to-context.knows i{display:block}
+#to-context:hover i{box-shadow:0 0 0 2px var(--hover)}
 #context{width:min(640px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
 #context::backdrop{background:#0c1112b8}
 #context>div,#context form>div{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -588,7 +604,8 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 
 /* Combining chats */
 #edges .tie{stroke-dasharray:2 5}
-#shape button:disabled{opacity:.5;cursor:default}
+#shape .tool:disabled{cursor:default}
+#shape .tool:disabled svg{opacity:.45}
 .combine{color:var(--quiet);font-size:15px;line-height:21px;cursor:default}
 .combine label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--text)}
 .combine select{flex:1;min-width:160px;height:36px}

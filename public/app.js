@@ -237,6 +237,13 @@ const joinCards = list => reshape(at => {
   }
 });
 function splitAt(turnId) { reshape(at => at.get(turnId).i ? links.set(turnId, false) : links.delete(turnId)); }
+const colorsOf = list => [...new Set(list.map(n => toHex(n.turns[0]?.color) || null))];
+// The Color button shows the color the selected cards have.
+function showSwatch(list) {
+  const all = colorsOf(list), dot = $("color").firstChild, c = all.length === 1 && all[0];
+  dot.toggleAttribute("data-mixed", all.length > 1); dot.toggleAttribute("data-color", !!c); dot.style.setProperty("--tone", c || "");
+  $("color").setAttribute("aria-label", `Color: ${all.length > 1 ? "several" : c ? colorNames.get(c) || c : "none"}`);
+}
 function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
@@ -245,6 +252,7 @@ function showShape() {
   const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
   $("shape-info").textContent = list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("combine").hidden = !live || list.length < 2; $("combine").disabled = !!why;
+  showSwatch(list);
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
 
@@ -1468,7 +1476,7 @@ const onEvent = {
   spents({ spent }) { for (const n of nodes) for (const t of n.turns) if (spent[t.id]) t.spent = spent[t.id]; showScore(); },
   shown({ node, turn, shown }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.shown = shown; touch(n, t); } },
   asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
-  color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } },
+  color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } showSwatch(selected()); },
   seen({ turns }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.unseen = false; showState(n); } },
   marks({ turn, marks }) { const n = byTurn(turn), t = n?.turns.find(t => t.id === turn); if (t) { t.marks = marks; drawTurn(n, t); paint(); } },
   mode({ node, mode }) { for (const n of nodes) if (realId(n) === node) { settings(n).mode = mode; fillForms(n); } },
@@ -1813,7 +1821,7 @@ function placeTray() {
 function applyColor(color) { const c = choice; closeTray(); if (c) { used(color); c.color(color); } }
 function closeTray() { const back = choice?.back; getSelection().removeAllRanges(); hideSelection(); back?.focus({ preventScroll: true }); }
 $("color").onclick = e => {
-  const list = selected(), used = [...new Set(list.map(n => n.turns[0].color || null))], byKey = !e.detail;
+  const list = selected(), used = colorsOf(list), byKey = !e.detail;
   const set = color => post("color", { turns: list.flatMap(n => n.turns.map(t => t.id)), color });
   showTray($("color").getBoundingClientRect(), { below: true, now: used.length === 1 && used[0], color: set, clear: used.some(Boolean) && (() => set(null)), back: byKey ? $("color") : null });
   if (byKey) $("swatches").firstChild.focus({ preventScroll: true });

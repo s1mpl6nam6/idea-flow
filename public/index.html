@@ -24,11 +24,11 @@
   <h1 id="title"></h1>
   <select id="maps" aria-label="Current map" hidden></select>
   <button id="manage-maps" aria-label="Manage current map" title="Manage current map" hidden>⋯</button>
-  <button id="new" hidden>New chat</button>
-  <button id="import" hidden>Import</button>
-  <button id="to-context" title="What every chat, or every chat in a box, should know (Ctrl+A, then c)" hidden><i></i>Context</button>
-  <button id="to-search" type="button" aria-haspopup="dialog" aria-controls="keyword-search" hidden>Search</button>
-  <button id="to-guide" aria-expanded="false" aria-controls="guide" title="Find chats and sort them into boxes (Ctrl+A, then g)" hidden>Guide</button>
+  <button id="new" class="tool" aria-label="New chat" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3.5h14v10H9l-4 3.5v-3.5H3zM10 6v5M7.5 8.5h5"/></svg><span class="tip" aria-hidden="true">New chat</span></button>
+  <button id="import" class="tool" aria-label="Import" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10M6.2 8.8 10 12.6l3.8-3.8M3 12v5h14v-5"/></svg><span class="tip" aria-hidden="true">Import</span></button>
+  <button id="to-context" class="tool" aria-label="Context" aria-description="What every chat, or every chat in a box, should know" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.2C8 3.7 5.5 3.3 2.5 3.5v12c3-.2 5.5.2 7.5 1.7 2-1.5 4.5-1.9 7.5-1.7v-12c-3-.2-5.5.2-7.5 1.7zM10 5.2v12"/></svg><i></i><span class="tip" aria-hidden="true">Context<kbd>Ctrl+A, C</kbd></span></button>
+  <button id="to-search" class="tool" type="button" aria-label="Search" aria-haspopup="dialog" aria-controls="keyword-search" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"/><path d="m13 13 4.5 4.5"/></svg><span class="tip" aria-hidden="true">Search</span></button>
+  <button id="to-guide" class="tool" aria-label="Meta Agent" aria-description="Find chats and sort them into boxes" aria-expanded="false" aria-controls="guide" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="6.5" width="13" height="10" rx="2"/><path d="M10 6.5V3.8M1.5 10v3M18.5 10v3M7.3 10v1.3M12.7 10v1.3M8 14h4"/><circle cx="10" cy="2.8" r="1"/></svg><span class="tip" aria-hidden="true">Meta Agent<kbd>Ctrl+A, G</kbd></span></button>
   <button id="waiting" hidden></button>
 </header>
 
@@ -64,14 +64,14 @@
 
 <div id="shape" role="group" aria-label="Selected cards" hidden>
   <span id="shape-info" role="status"></span>
-  <button id="color" title="Color the selected cards">Color</button>
-  <button id="box" title="Put a box you can name around the selected cards">Box</button>
-  <button id="unbox" title="Take the selected cards out of their box">Take out of box</button>
-  <button id="split" title="Give every turn in the selection its own card">Split into turns</button>
-  <button id="join" title="Show the selected line of cards as a single chat">Join into one</button>
-  <button id="combine" title="Start a new chat that knows what is in all of the selected ones. They stay as they are.">Combine</button>
-  <button id="archive" title="Shrink the selected cards and everything under them to a small button. The chats stay as they are.">Archive</button>
-  <button id="reset" title="Go back to one card per chat here">Reset</button>
+  <button id="color" class="tool" aria-label="Color" aria-description="Color the selected cards"><i class="swatch"></i><span class="tip" aria-hidden="true">Color</span></button>
+  <button id="box" class="tool" aria-label="Box" aria-description="Put a box you can name around the selected cards"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11"/><path class="solid" d="M2.5 2.5h4v4h-4zM13.5 2.5h4v4h-4zM2.5 13.5h4v4h-4zM13.5 13.5h4v4h-4z"/></svg><span class="tip" aria-hidden="true">Box</span></button>
+  <button id="unbox" class="tool" aria-label="Take out of box" aria-description="Take the selected cards out of their box"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 4H3.5v12.5H16V11M12 3h5v5M17 3l-7.5 7.5"/></svg><span class="tip" aria-hidden="true">Take out of box</span></button>
+  <button id="split" class="tool" aria-label="Split into turns" aria-description="Give every turn in the selection its own card"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.5h12v4.5H4zM4 13h12v4.5H4z"/><path stroke-dasharray="2 2.5" d="M2 10h16"/></svg><span class="tip" aria-hidden="true">Split into turns</span></button>
+  <button id="join" class="tool" aria-label="Join into one" aria-description="Show the selected line of cards as a single chat"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h13v5h-13zM10 1.5v4M8 3.7l2 2 2-2M10 18.5v-4M8 16.3l2-2 2 2"/></svg><span class="tip" aria-hidden="true">Join into one</span></button>
+  <button id="combine" class="tool" aria-label="Combine" aria-description="Start a new chat that knows what is in all of the selected ones. They stay as they are."><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.5v2.5c0 4 6 3 6 7.5v5M16 2.5v2.5c0 4-6 3-6 7.5M7 14.7l3 3 3-3"/></svg><span class="tip" aria-hidden="true">Combine</span></button>
+  <button id="archive" class="tool" aria-label="Archive" aria-description="Shrink the selected cards and everything under them to a small button. The chats stay as they are."><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 3.5h15v4h-15zM4 7.5v9h12v-9M8 11h4"/></svg><span class="tip" aria-hidden="true">Archive</span></button>
+  <button id="reset" class="tool" aria-label="Reset" aria-description="Go back to one card per chat here"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.2 6.5A7 7 0 1 1 3 10.5M4 2.5v4.3h4.3"/></svg><span class="tip" aria-hidden="true">Reset</span></button>
 </div>
 
 <section id="score" aria-label="Usage of the selected cards" hidden>
