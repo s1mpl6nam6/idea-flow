@@ -468,6 +468,7 @@ fn does(app: &Shared, name: &str, a: &Value) -> Option<Result<String, String>> {
     let start = a["start"].as_i64().unwrap_or(0);
     let place = || place_for(app, s(a, "worktree"));
     Some(match name {
+        "usage" => usage(&app.state.lock(), a),
         "outline" => outline(&app.state.lock(), a),
         "search" => search(&app.state.lock(), a),
         "notes" => show_notes(&app.state.lock(), a),
@@ -503,7 +504,7 @@ fn saying(st: &State, name: &str, a: &Value) -> String {
 
 /// One message from Claude Code to the MCP server. Returns the status and the answer, if one is due.
 pub fn mcp(app: &Shared, secret: &str, e: &Value) -> (u16, Option<Value>) {
-    { let st = app.state.lock(); if secret != st.guide.key || st.guide.job.is_none() { return (404, None) } }
+    { let st = app.state.lock(); if secret != st.guide.key || !st.guide.job.as_ref().is_some_and(|j| j.proc.is_some() && !j.stopped) { return (404, None) } }
     if e["id"].is_null() { return (202, None) }
     let ok = |result: Value| (200, Some(json!({ "jsonrpc": "2.0", "id": e["id"], "result": result })));
     let said = |text: String| json!([{ "type": "text", "text": text }]);
@@ -545,6 +546,30 @@ fn run(app: &Shared, st: &mut State, turn: &str, page: String, map: String, chat
     let node = m.and_then(|m| m.node(&chat)).map(|n| format!(" The person is at the chat \"{}\" (chat {}).", title_of(n), short(&n.id))).unwrap_or_default();
     let earlier = if loose.is_empty() { String::new() } else { format!("<earlier_conversation>\n{}\n</earlier_conversation>\n\n", loose.join("\n")) };
     let content = format!("<now>\nToday is {}. {here}{node}\n</now>\n\n{earlier}{}", chrono::Local::now().format("%a %b %d %Y"), me.prompt);
+    if me.model.starts_with("ollama:") || me.model.starts_with("openai:") {
+        let model = me.model.clone();
+        let mut messages = vec![json!({"role":"system","content":include_str!("guide.md")})];
+        for t in past.iter().filter(|t| !t.reply.is_empty()) {
+            messages.push(json!({"role":"user","content":t.prompt}));
+            messages.push(json!({"role":"assistant","content":t.reply}));
+        }
+        let prompt = format!("<now>\nToday is {}. {here}{node}\n</now>\n\n{}", chrono::Local::now().format("%a %b %d %Y"), me.prompt);
+        messages.push(json!({"role":"user","content":prompt}));
+        let id = st.next();
+        st.guide.job = Some(Working { id, proc: None, turn: turn.into(), page, map, chat, stopped: false, base: None, session: None, result: None, problem: String::new() });
+        st.guide.save();
+        tell(app, st, turn);
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = provider_answer(&app, id, &model, messages);
+            let mut st = app.state.lock();
+            if let Some(j) = st.guide.job.as_mut().filter(|j| j.id == id) {
+                if result.is_ok() && !j.stopped { j.result = Some(json!({})); }
+                finish(&app, &mut st, result.err());
+            }
+        });
+        return;
+    }
     let config = st.guide.dir.join("mcp.json");
     let address = json!({ "mcpServers": { "map": { "type": "http", "url": format!("http://{}/mcp/{}", app.hosts()[1], st.guide.key) } } });
     if let Err(e) = write_secret(&config, &address.to_string()) { eprintln!("Could not write for the guide: {e}"); }
@@ -613,4 +638,151 @@ fn finish(app: &Shared, st: &mut State, failure: Option<String>) {
     else { t.status = "failed".into(); t.error = Some(if why.is_empty() { "Claude Code stopped without an answer.".into() } else { why }); }
     st.guide.save();
     tell(app, st, &j.turn);
+}
+
+#[derive(Default)]
+struct Usage { cost: f64, priced: usize, missing: usize, running: usize, input: u64, output: u64 }
+impl Usage {
+    fn count(&mut self, n: &Node) {
+        for t in &n.turns {
+            let spent = t.spent.as_ref().and_then(Option::as_ref);
+            if let Some(s) = spent {
+                self.input += s.fresh + s.read + s.write;
+                self.output += s.out;
+            }
+            if let Some(cost) = spent.and_then(|s| s.cost) {
+                self.cost += cost;
+                self.priced += 1;
+            } else if t.status != "running" && !(n.sub.is_some() && t.rewrite && spent.is_some()) {
+                self.missing += 1;
+            }
+            self.running += usize::from(t.status == "running");
+        }
+    }
+    fn describe(&self) -> String {
+        let price = if self.priced == 0 { "no recorded price".into() } else { format!("${:.4} recorded", self.cost) };
+        format!("{price}, {} turns missing a price, {} running, {} recorded input tokens, {} recorded output tokens",
+            self.missing, self.running, self.input, self.output)
+    }
+}
+
+fn usage(st: &State, args: &Value) -> Result<String, String> {
+    let ids = strings(&args["chats"]);
+    let mut pending = Vec::new();
+    if ids.is_empty() {
+        let maps = match s(args, "map") {
+            "all" => all(st),
+            "" => open_map(st).or_else(|| all(st).first().copied()).into_iter().collect(),
+            id => vec![must(st, id)?.m],
+        };
+        for m in maps { pending.extend(m.nodes.iter().map(|n| (m, n))); }
+    } else {
+        for id in ids { let (m, n, _) = must_node(st, &id)?; pending.push((m, n)); }
+    }
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    let mut total = Usage::default();
+    while let Some((m, n)) = pending.pop() {
+        if !seen.insert((&m.id, &n.id)) { continue }
+        if yes(args, "descendants") {
+            pending.extend(m.nodes.iter().filter(|child| child.parent.as_deref() == Some(&n.id)).map(|child| (m, child)));
+        }
+        let mut row = Usage::default();
+        row.count(n);
+        total.count(n);
+        rows.push((m, n, row));
+    }
+    if rows.is_empty() { return Ok("No chats to measure.".into()) }
+    rows.sort_by(|a, b| (b.2.priced > 0).cmp(&(a.2.priced > 0)).then(b.2.cost.total_cmp(&a.2.cost)));
+    let mut out = format!("Total across {} chats: {}.\nUSD estimates at API prices. Agent calls already attributed to the starting chat are counted there once.", rows.len(), total.describe());
+    for (m, n, row) in rows {
+        out += &format!("\n- \"{}\" (chat {}) on \"{}\": {}.", title_of(n), short(&n.id), flat(&m.title, 60), row.describe());
+    }
+    Ok(part(&out, args["start"].as_i64().unwrap_or(0)))
+}
+
+fn var(name: &str, fallback: &str) -> String { std::env::var(name).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.into()) }
+fn ollama_url() -> String { var("GUIDE_OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').into() }
+fn openai_key(app: &App) -> Option<String> {
+    std::env::var("GUIDE_OPENAI_API_KEY").ok().filter(|k| !k.is_empty()).or_else(|| app.keys.get("openai"))
+}
+fn gpt_models() -> Vec<String> {
+    let mut seen = HashSet::new();
+    var("GUIDE_OPENAI_MODELS", "gpt-5").split(',').map(str::trim).filter(|m| !m.is_empty() && seen.insert(m.to_string())).map(str::to_string).collect()
+}
+fn provider_http(seconds: u64) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+    ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(seconds)))
+        .max_redirects(0).http_status_as_error(false).tls_config(tls).build().into()
+}
+pub fn models(app: &App) -> Value {
+    let local = provider_http(2).get(format!("{}/api/tags", ollama_url())).call().ok()
+        .filter(|r| r.status().is_success()).and_then(|mut r| r.body_mut().read_to_string().ok())
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or_default();
+    json!({"ollama":list(&local, "models").iter().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>(),
+        "openai":if openai_key(app).is_some() { gpt_models() } else { Vec::new() }})
+}
+
+fn provider_answer(app: &Shared, id: u64, model: &str, mut messages: Vec<Value>) -> Result<(), String> {
+    let (provider, name) = model.split_once(':').ok_or("Unknown Guide provider.")?;
+    let (url, key, label) = if provider == "openai" {
+        let key = openai_key(app).ok_or("Configure an OpenAI API key for the Guide.")?;
+        if !gpt_models().iter().any(|m| m == name) { return Err("Configure this GPT model in GUIDE_OPENAI_MODELS.".into()) }
+        ("https://api.openai.com/v1/chat/completions".into(), Some(key), "OpenAI")
+    } else {
+        (format!("{}/v1/chat/completions", ollama_url()), None, "Ollama")
+    };
+    let specs: Vec<Value> = serde_json::from_str(include_str!("guide-tools.json")).unwrap();
+    let tools: Vec<Value> = specs.iter().map(|t| json!({"type":"function","function":{
+        "name":t["name"],"description":t["description"],"parameters":t["inputSchema"]
+    }})).collect();
+    let active = |st: &State| st.guide.job.as_ref().filter(|j| j.id == id && !j.stopped).map(|j| j.turn.clone()).ok_or("Guide stopped.");
+    let http = provider_http(180);
+    for _ in 0..20 {
+        active(&app.state.lock())?;
+        let mut body = json!({"model":name,"messages":messages,"tools":tools,"stream":false});
+        let mut req = http.post(&url).header("content-type", "application/json");
+        if let Some(key) = &key {
+            req = req.header("authorization", format!("Bearer {key}"));
+            body["store"] = false.into();
+        }
+        let mut response = req.send(body.to_string().as_bytes()).map_err(|_| format!("Could not reach {label}."))?;
+        if !response.status().is_success() {
+            let hint = if key.is_some() { "Check the API key, model access and billing." } else { "Check that the model is installed and supports tools." };
+            return Err(format!("{label} returned HTTP {}. {hint}", response.status().as_u16()));
+        }
+        let data: Value = response.body_mut().read_to_string().ok().and_then(|raw| serde_json::from_str(&raw).ok())
+            .ok_or_else(|| format!("{label} returned an invalid answer."))?;
+        let choice = &data["choices"][0];
+        let message = &choice["message"];
+        let text = s(message, "content");
+        {
+            let mut st = app.state.lock();
+            let turn = active(&st)?;
+            if !text.is_empty() {
+                if st.guide.turn(&turn).is_some_and(|t| !t.reply.is_empty()) { add(app, &mut st, &turn, "\n\n"); }
+                add(app, &mut st, &turn, text);
+            }
+        }
+        if s(choice, "finish_reason") == "length" { return Err(format!("{label} reached its response limit.")) }
+        let calls = list(message, "tool_calls");
+        if calls.is_empty() { return if text.is_empty() { Err(format!("{label} returned no answer.")) } else { Ok(()) } }
+        messages.push(json!({"role":"assistant","content":message["content"],"tool_calls":calls}));
+        for call in calls {
+            let name = s(&call["function"], "name");
+            let args = serde_json::from_str::<Value>(s(&call["function"], "arguments")).ok().filter(Value::is_object);
+            let result = if let Some(args) = args {
+                {
+                    let mut st = app.state.lock();
+                    let turn = active(&st)?;
+                    let about = flat(&saying(&st, name, &args), 200);
+                    if let Some(t) = st.guide.turn(&turn) { t.tools.push(Said { name: name.into(), about }); }
+                    tell(app, &mut st, &turn);
+                }
+                does(app, name, &args).unwrap_or_else(|| Err("Unknown Guide tool.".into())).unwrap_or_else(|e| e)
+            } else { "Tool arguments must be a JSON object.".into() };
+            messages.push(json!({"role":"tool","tool_call_id":call["id"],"content":result}));
+        }
+    }
+    Err("The Guide reached its tool call limit.".into())
 }

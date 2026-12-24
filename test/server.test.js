@@ -3,14 +3,31 @@ const fs = require("fs"), os = require("os"), path = require("path"), http = req
 // The server to test: the one named by BLUETREE_SERVER, or the Node version.
 const [PROGRAM, ...START] = process.env.BLUETREE_SERVER ? [path.resolve(process.env.BLUETREE_SERVER)] : [process.execPath, path.join(__dirname, "../server.js")];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d"), home = path.join(tmp, "home");
-let server, base;
+let server, base, ollama;
+const ollamaRequests = [];
 before(async () => {
   fs.mkdirSync(sessions); fs.mkdirSync(home);
-  server = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env,
+  let providerEnv = {};
+  if (process.env.BLUETREE_SERVER) {
+    ollama = http.createServer(async (req, res) => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/api/tags") return res.end(JSON.stringify({ models: [{ name: "local:latest" }] }));
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      ollamaRequests.push(body);
+      const message = body.messages.at(-1).role === "tool" ? { content: "Checked usage." } :
+        { tool_calls: [{ id: "costs", type: "function", function: { name: "usage", arguments: "{}" } }] };
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+    await new Promise(resolve => ollama.listen(0, "127.0.0.1", resolve));
+    providerEnv = { GUIDE_OLLAMA_URL: `http://127.0.0.1:${ollama.address().port}`, GUIDE_OPENAI_API_KEY: "test-key", GUIDE_OPENAI_MODELS: "gpt-5" };
+  }
+  server = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env, ...providerEnv,
     CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, HOME: home, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
   base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
 });
-after(() => { server.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { ollama?.close(); server.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 const post = async (url, body = {}, headers = {}) => {
   const r = await fetch(`${base}/api/${url}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
@@ -617,4 +634,26 @@ test("maps are brought along from another data folder, once, with their files", 
   assert.equal(await (await fetch(`${base}/api/maps/${id}/files/f1`)).text(), "hi"); assert.equal(fs.readFileSync(path.join(old, id + ".json"), "utf8"), was);
   assert.deepEqual((({ brought, here }) => [brought, here])(await post("bring", { folder: old })), [0, 1]);
   assert.equal((await post("bring", { folder: sessions })).code, 400); assert.ok(!fs.existsSync(path.join(data, "empty.json")));
+});
+
+test("Rust Guide discovers providers and reports map usage through Ollama", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const { id } = await post("maps");
+  await ask(id, "cost-chat", "SPEND");
+  const catalog = await (await fetch(base + "/api/guide/models")).json();
+  assert.deepEqual(catalog, { ollama: ["local:latest"], openai: ["gpt-5"] });
+  await post("guide/clear");
+  assert.equal((await post("guide/ask", { prompt: "What did this map cost?", page: "p", map: id, model: "ollama:local:latest" })).code, 200);
+  let turn;
+  for (let i = 0; i < 100; i++) {
+    turn = JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns.at(-1);
+    if (turn.status !== "running") break;
+    await new Promise(r => setTimeout(r, 30));
+  }
+  assert.equal(turn.status, "done", turn.error);
+  assert.equal(turn.reply, "Checked usage.");
+  const result = ollamaRequests.at(-1).messages.at(-1);
+  assert.equal(result.tool_call_id, "costs");
+  assert.match(result.content, /Total across 1 chats/);
+  assert.match(result.content, /SPEND/);
+  assert.match(result.content, /\$0\.2500 recorded/);
 });

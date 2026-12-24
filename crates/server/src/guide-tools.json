@@ -1,4 +1,5 @@
 [
+ {"name": "usage", "description": "Reports per-chat token counts and estimated USD at API prices, highest known cost first, with a total. Defaults to the open map.", "inputSchema": {"type": "object", "properties": {"map": {"type": "string", "description": "Map ID, or all for every map"}, "chats": {"type": "array", "description": "Specific chat IDs", "items": {"type": "string"}}, "descendants": {"type": "boolean", "description": "Include branches and agents beneath those chats"}, "start": {"type": "integer", "description": "Continue a truncated report at this position"}}}},
  {
   "name": "outline",
   "description": "Shows the tree of chats on a map: how they branch, their prompts, dates and boxes. Without a map: a list of all maps, and the tree of the open one.",

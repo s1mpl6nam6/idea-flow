@@ -119,6 +119,7 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
                 bring::bring(&app, &from)
             }).await?);
         }
+        ("guide", false) if id == "models" => return good(aside(move || Ok(guide::models(&app))).await?),
         ("guide", true) => { let b = body(req).await?; return good(aside(move || guided(&app, &id, &b)).await?) }
         ("keys", true) => {
             let b = body(req).await?;

@@ -36,7 +36,7 @@ const PROTOCOL: [&str; 8] = ["-p", "--input-format", "stream-json", "--output-fo
 
 /// With these set, Claude Code would bill an API account in place of the signed-in plan. So only a chat that is meant to gets a key.
 pub fn env(key: Option<String>) -> Env {
-    Env { without: vec!["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], with: key.map(|k| vec![("ANTHROPIC_API_KEY".into(), k)]).unwrap_or_default() }
+    Env { without: vec!["GUIDE_OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], with: key.map(|k| vec![("ANTHROPIC_API_KEY".into(), k)]).unwrap_or_default() }
 }
 fn missing(claude: &str) -> String { format!("Could not find \"{claude}\". Install Claude Code and run \"claude\" once to sign in, or set CLAUDE_BIN to its full path.") }
 pub fn why(claude: &str, e: &std::io::Error) -> String { if e.kind() == std::io::ErrorKind::NotFound { missing(claude) } else { e.to_string() } }

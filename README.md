@@ -111,7 +111,7 @@ What to know about it:
 - **It searches the text of prompts and replies,** trying related words, and reads the chats that look right. It does not see the steps Claude took or what is inside attachments. Claude Code chats have to be imported first.
 - **Choose a model in the Guide panel.** Sonnet is the default and uses your Claude Code plan. The choice is saved in your browser and applies to the Guide.
 - **Ollama.** Run Ollama and pull a model that supports tool calling. Installed models appear when you open the Guide. Bluetree connects to `http://127.0.0.1:11434` by default. Set `GUIDE_OLLAMA_URL` before starting the server if Ollama listens elsewhere. Choose a local model to keep the Guide's requests on your machine.
-- **GPT.** Set `GUIDE_OPENAI_API_KEY` in the server environment. The picker shows `gpt-5` by default. Set `GUIDE_OPENAI_MODELS` to a comma-separated list of model IDs that support tools in Chat Completions. OpenAI bills these requests through its API. The selected provider receives the Guide conversation and any chat excerpts or file contents returned by its tools.
+- **GPT.** Use your OpenAI API key saved in Bluetree settings, or set `GUIDE_OPENAI_API_KEY` in the server environment. The picker shows `gpt-5` by default. Set `GUIDE_OPENAI_MODELS` to a comma-separated list of model IDs that support tools in Chat Completions. OpenAI bills these requests through its API. The selected provider receives the Guide conversation and any chat excerpts or file contents returned by its tools.
 - It remembers what you said to it until you press "Clear".
 
 ## Shared context

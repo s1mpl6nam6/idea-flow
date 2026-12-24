@@ -71,7 +71,7 @@ fn label(rule: &[String]) -> String {
 
 fn env(key: Option<String>) -> Env {
     // With these set, Codex could bill an API account in place of the signed-in plan.
-    Env { without: vec!["OPENAI_API_KEY", "CODEX_API_KEY", KEY], with: key.map(|k| vec![(KEY.into(), k)]).unwrap_or_default() }
+    Env { without: vec!["GUIDE_OPENAI_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", KEY], with: key.map(|k| vec![(KEY.into(), k)]).unwrap_or_default() }
 }
 
 /// Where Codex was found.
