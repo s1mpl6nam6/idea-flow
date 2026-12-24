@@ -12,7 +12,9 @@ if (a.includes("--teleport")) {                    // a picker that needs a term
     const registered = get("--teleport") === "session_Registered";
     const d2 = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", registered ? "another-project" : process.cwd().replace(/[^a-zA-Z0-9]/g, "-")); fs.mkdirSync(d2, { recursive: true });
     const line = (type, uuid, parentUuid, content) => JSON.stringify({ type, uuid, parentUuid, cwd: "/home/user/repo", message: { role: type, model: "claude-opus-9", content } });
-    fs.writeFileSync(path.join(d2, id + ".jsonl"), [line("user", "u1", null, "from the cloud"), line("assistant", "a1", "u1", [{ type: "text", text: "cloud reply" }]), line("user", "u2", "a1", "second"), line("assistant", "a2", "u2", [{ type: "text", text: "more" }])].join("\n") + "\n");
+    const history = [line("user", "u1", null, "from the cloud"), line("assistant", "a1", "u1", [{ type: "text", text: "cloud reply" }]), line("user", "u2", "a1", "second"), line("assistant", "a2", "u2", [{ type: "text", text: "more" }])];
+    const compact = { ...JSON.parse(history[0]), isCompactSummary: true };
+    fs.writeFileSync(path.join(d2, id + ".jsonl"), (registered ? [JSON.stringify(compact), history[1]] : history).join("\n") + "\n");
     if (registered) {
       const registry = path.join(process.env.CLAUDE_CONFIG_DIR, "sessions");
       fs.mkdirSync(registry, { recursive: true });

@@ -621,6 +621,7 @@ test("a cloud chat is copied through a terminal in the page, into a worktree, an
     await watch(t.id, "<found>");
     await watch(t.id, "<found>"); // the desktop webview can reconnect after the copy
     const { id } = await post(`teleport/${t.id}/import`);
+    assert.match(saved(id).nodes[0].turns[0].prompt, /summary of earlier messages/);
     assert.equal(saved(id).nodes[0].turns[0].reply, "cloud reply");
   }
 });
