@@ -22,7 +22,8 @@
 
 <header id="top">
   <h1 id="title"></h1>
-  <select id="maps" aria-label="Conversation" hidden></select>
+  <select id="maps" aria-label="Current map" hidden></select>
+  <button id="manage-maps" aria-label="Manage current map" title="Manage current map" hidden>⋯</button>
   <button id="new" hidden>New chat</button>
   <button id="import" hidden>Import</button>
   <button id="to-context" title="What every chat, or every chat in a box, should know (Ctrl+A, then c)" hidden><i></i>Context</button>
@@ -102,6 +103,21 @@
   <h3>On this computer</h3>
   <input id="find" type="search" placeholder="Search by title or folder" aria-label="Search chats">
   <ul id="found"></ul>
+</dialog>
+<dialog id="map-settings" aria-labelledby="map-settings-title">
+  <div><h2 id="map-settings-title">Manage map</h2><button id="map-settings-close" class="link">Close</button></div>
+  <form id="map-rename">
+    <label for="map-name">Map name</label>
+    <input id="map-name" maxlength="120" required autofocus>
+    <button class="send">Rename</button>
+  </form>
+  <button id="map-delete" class="link">Delete map…</button>
+  <section id="map-delete-check" hidden>
+    <p id="map-delete-warning"></p>
+    <button id="map-delete-now" aria-describedby="map-delete-warning">Delete permanently</button>
+    <button id="map-delete-cancel" class="link">Cancel</button>
+  </section>
+  <p id="map-settings-error" role="alert" hidden></p>
 </dialog>
 <dialog id="teleport" aria-labelledby="teleport-title">
   <div><h2 id="teleport-title">Copy a cloud chat</h2><button id="teleport-close" class="link">Close</button></div>

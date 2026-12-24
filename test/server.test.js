@@ -83,6 +83,24 @@ test("delete removes a chat and its branches, and the first chat removes the map
   await post(`maps/${id}/delete`, { node: "b" }); assert.deepEqual(saved(id).nodes.map(n => n.id), ["a"]);
   await post(`maps/${id}/delete`, { node: "a" }); assert.ok(!fs.existsSync(path.join(data, id + ".json")));
 });
+test("maps can be renamed before the first prompt and deleted with their contents", { skip: !process.env.BLUETREE_SERVER && "desktop feature" }, async () => {
+  const { id } = await post("maps"), { id: empty } = await post("maps");
+  const action = (name, body) => post(`maps/${id}/${name}`, body);
+  const list = async () => (await (await fetch(`${base}/api/maps`)).json()).maps;
+  assert.equal((await action("rename", { title: "   " })).code, 400);
+  assert.equal((await action("rename", { title: "  Project notes  " })).title, "Project notes");
+  assert.equal(saved(id).title, "Project notes");
+  assert.equal((await action("prompt", { node: "a", prompt: "SLOW", model: "haiku" })).code, 200);
+  assert.equal((await action("delete-map")).code, 409);
+  await action("stop", { node: "a" });
+  await settle(id, "a");
+  assert.equal((await list()).find(m => m.id === id).title, "Project notes");
+  assert.equal((await action("delete-map")).code, 200);
+  assert.ok(!fs.existsSync(path.join(data, id + ".json")));
+  assert.equal((await action("rename", { title: "Gone" })).code, 404);
+  assert.equal((await post(`maps/${empty}/delete-map`)).code, 200);
+  assert.ok(!(await list()).some(m => [id, empty].includes(m.id)));
+});
 test("other websites and odd requests are turned away", async () => {
   assert.equal((await post("maps", {}, { origin: "https://evil.example" })).code, 403);
   assert.equal((await post("maps", {}, { "content-type": "text/plain" })).code, 415);

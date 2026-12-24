@@ -207,6 +207,17 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 [data-view=read] #top{max-width:calc(100% - 40px)}
 #title{margin:0;font-size:20px;line-height:44px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #maps{height:44px;min-width:0;max-width:340px;font-size:16px;font-weight:600;text-overflow:ellipsis}
+#manage-maps{flex:none;width:34px;height:44px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
+#manage-maps:hover{background:var(--hover)}
+#map-settings{width:min(420px,calc(100% - 32px));padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#map-settings::backdrop{background:#0c1112b8}
+#map-settings>div{display:flex;align-items:center;justify-content:space-between}
+#map-settings h2{margin:0;font-size:20px}
+#map-rename{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:16px 0}
+#map-rename label{grid-column:1/-1}
+#map-name{min-width:0;padding:6px 9px}
+#map-delete,#map-delete-now,#map-settings-error{color:var(--bad)}
+#map-delete-now{padding:6px 9px;border:1px solid currentColor;background:var(--well)}
 #new,#import,#to-guide,#to-context{flex:none;height:44px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
 #new:hover,#import:hover,#to-context:hover,#to-guide:hover,#to-guide[aria-expanded=true]{background:var(--hover)}
 #usage{position:fixed;left:20px;bottom:20px;margin:0;font:12px/54px var(--mono);color:var(--quiet)}
