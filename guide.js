@@ -2,13 +2,14 @@
 // boxes, and read (never change) the projects the chats work in. Its tools live here and reach Claude Code as an MCP server (the way to give Claude tools)
 // on this server's own port, behind a secret address.
 const fs = require("node:fs"), path = require("node:path"), { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
+const Models = require("./guide-models.js");
 const Trees = require("./worktrees.js"), Project = require("./project.js");
 
 const PAGE = 30000, LINES = 40000;                   // characters: one go at reading chats, and at an outline
 const short = id => id.slice(0, 11), flat = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 const day = at => at ? new Date(at).toISOString().slice(0, 10) : "";
 
-const SYSTEM = `You are the guide in Idea flow, an app where a person has chats with Claude that branch into trees on maps. You see every chat on every map. You take no part in them: you help the person find things and keep the maps tidy. You have only the tools given here.
+const SYSTEM = `You are the guide in Bluetree, an app where a person has chats with Claude that branch into trees on maps. You see every chat on every map. You take no part in them: you help the person find things and keep the maps tidy. You have only the tools given here.
 
 Finding things
 - The person rarely remembers the exact words. Search with their words plus synonyms, related terms, names and other spellings, all in one call. If that finds little, look at the outline and try again.
@@ -28,6 +29,9 @@ Projects: worktrees and files
 - Work that is not committed is not merged either, and is lost if the worktree is removed, so always mention it.
 - You cannot merge, commit or remove anything. If the person wants that, name the chat to ask in.
 
+Usage
+- For questions about what chats cost or which used the most, call usage. Its dollar figures are estimates at API prices. Missing prices make a total a lower bound. Agent costs are attributed to the chat that started them.
+
 Answering
 - Be brief. Link every chat you name as [short title](#go-ID), with the ID of a chat, turn or box. Never show an ID any other way.
 - After changing boxes, say which chats went in, which came out of another box, and any borderline ones you left out.
@@ -37,6 +41,8 @@ Answering
 const str = description => ({ type: "string", description }), ids = description => ({ type: "array", items: { type: "string" }, description });
 const PLACE = "Branch or folder of a worktree or project. Leave out for where the chat the person is at works.";
 const TOOLS = [
+  { name: "usage", description: "Shows per-chat recorded API-price estimates and token usage, highest known cost first, plus the total. Defaults to all chats on the open map.",
+    inputSchema: { type: "object", properties: { map: str("Map ID, or all for every map"), chats: ids("Specific chat IDs, across maps"), descendants: { type: "boolean", description: "Include branches and agents beneath the specified chats" }, start: { type: "integer", description: "Where to continue if the result was cut off" } } } },
   { name: "outline", description: "Shows the tree of chats on a map: how they branch, their prompts, dates and boxes. Without a map: a list of all maps, and the tree of the open one.",
     inputSchema: { type: "object", properties: { map: str("Map ID"), brief: { type: "boolean", description: "Leave out the prompts after the first, for a large map" } } } },
   { name: "search", description: "Finds chats whose prompts or replies contain any of the words. Matches the start of words, ignoring case and accents, so \"learn\" also finds \"learning\". Best matches first, grouped by chat.",
@@ -138,6 +144,48 @@ module.exports = app => {
   }
   const part = (text, start) => { const from = Math.max(0, start | 0), end = from + PAGE; return text.slice(from, end) + (text.length > end ? `\n\n(Cut off. ${text.length - end} characters left: call again with start ${end}.)` : ""); };
 
+  function usage({ map, chats, descendants, start }) {
+    const pairs = new Map();
+    function add(m, node) {
+      if (pairs.has(node)) return;
+      pairs.set(node, m);
+      if (descendants && chats?.length) for (const child of m.nodes) if (child.parent === node.id) add(m, child);
+    }
+    if (chats?.length) for (const id of chats) {
+      const { m, node } = must(id, "node");
+      add(m, node);
+    }
+    else for (const m of map === "all" ? all() : [map ? must(map).m : nowAt().m]) {
+      for (const node of m?.nodes || []) add(m, node);
+    }
+    if (!pairs.size) return "No chats to measure.";
+    const total = { cost: 0, priced: 0, missing: 0, input: 0, output: 0, running: 0 };
+    const rows = [...pairs].map(([node, m]) => {
+      const counts = { cost: 0, priced: 0, missing: 0, input: 0, output: 0, running: 0 };
+      for (const t of node.turns) {
+        const s = t.spent;
+        if (s?.cost != null) { counts.cost += s.cost; counts.priced++; }
+        else if (t.status !== "running" && !(node.sub && t.rewrite && s)) counts.missing++;
+        if (t.status === "running") counts.running++;
+        counts.input += (s?.fresh || 0) + (s?.read || 0) + (s?.write || 0);
+        counts.output += s?.out || 0;
+      }
+      for (const key of Object.keys(total)) total[key] += counts[key];
+      return { counts, label: `"${titleOf(node)}" (chat ${short(node.id)}) on "${flat(m.title, 60)}"` };
+    });
+    const describe = s => [
+      s.priced ? `$${s.cost.toFixed(4)} recorded` : "no recorded price",
+      s.missing && `${s.missing} turns missing a price`,
+      s.running && `${s.running} turns running`,
+      `${s.input} recorded input tokens, ${s.output} recorded output tokens`,
+    ].filter(Boolean).join("; ");
+    rows.sort((a, b) => Number(Boolean(b.counts.priced)) - Number(Boolean(a.counts.priced)) || b.counts.cost - a.counts.cost);
+    return part([`Total across ${pairs.size} chats: ${describe(total)}.`,
+      "USD estimates at API prices. Agent calls already attributed to the starting chat are counted there once.",
+      ...rows.map(({ label, counts }) => `- ${label}: ${describe(counts)}.`),
+    ].join("\n"), start);
+  }
+
   /* the projects the chats work in */
 
   const nowAt = () => { const m = app.maps.get(job?.at.map) || all()[0]; return { m, node: m?.nodes.find(n => n.id === job?.at.chat) }; };
@@ -230,14 +278,19 @@ module.exports = app => {
     change(m, () => { if (remove) for (const t of m.nodes.flatMap(n => n.turns)) { if (t.box === b.id) t.box = null; } if (name) b.title = flat(name, 200); if (color) b.color = color; }); return "Done.";
   }
 
-  const does = { outline, search, read, go: a => go(job.page, a), box, unbox, change_box: changeBox, worktrees, changes, find_files: findFiles, read_file: readFile };
+  const does = { outline, search, read, usage, go: a => go(job.page, a), box, unbox, change_box: changeBox, worktrees, changes, find_files: findFiles, read_file: readFile };
   const saying = { search: a => [].concat(a.words || []).join(", "), read: a => [].concat(a.ids || []).map(id => { const x = find(id); return x?.node ? titleOf(x.node) : ""; }).filter(Boolean).join(", "),
     go: a => { const x = find(a.id); return x?.box?.title || (x?.node && flat(x.turn?.prompt || titleOf(x.node), 90)) || x?.m.title || ""; }, box: a => a.name, change_box: a => a.name || find(a.box)?.box?.title || "", outline: a => a.map ? find(a.map)?.m.title : "",
     changes: a => [a.file, a.worktree].filter(Boolean).join(" in "), find_files: a => [a.name, ...[].concat(a.words || [])].filter(Boolean).join(", "), read_file: a => a.file };
 
+  function noteTool(turn, name, args) {
+    let about = ""; try { about = flat(saying[name]?.(args), 200); } catch {}
+    turn.tools.push({ name, about }); tell(turn);
+  }
+
   // One message from Claude Code to the MCP server. Returns the answer, or null when none is due.
   async function mcp(secret, e) {
-    if (secret !== key || !job) return { status: 404 };
+    if (secret !== key || !job?.child || job.stopped) return { status: 404 };
     if (e.id == null) return { status: 202 };
     const ok = result => ({ status: 200, body: { jsonrpc: "2.0", id: e.id, result } });
     if (e.method === "initialize") return ok({ protocolVersion: e.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "idea-flow", version: "1" } });
@@ -259,6 +312,7 @@ module.exports = app => {
     const loose = past.slice(last + 1).filter(t => t.reply).map(t => `<user>\n${t.prompt}\n</user>\n<assistant>\n${t.reply}\n</assistant>`).join("\n");
     const m = app.maps.get(at.map), node = m?.nodes.find(n => n.id === at.chat);
     const now = `<now>\nToday is ${new Date().toDateString()}. ${m ? `The open map is "${flat(m.title, 80)}" (map ${short(m.id)}).` : ""}${node ? ` The person is at the chat "${titleOf(node)}" (chat ${short(node.id)}).` : ""}\n</now>\n\n`;
+    if (/^(ollama|openai):/.test(turn.model)) return runProvider(turn, page, at, past, now);
     fs.writeFileSync(CONFIG, JSON.stringify({ mcpServers: { map: { type: "http", url: `http://${app.hosts()[1]}/mcp/${key}` } } }), { mode: 0o600 });
     const argv = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", turn.model, "--system-prompt", SYSTEM,
       "--tools", "", "--strict-mcp-config", "--mcp-config", CONFIG, "--allowedTools", "mcp__map", "--system-prompt-snapshot", "off", ...(base ? ["--resume", base.session, "--fork-session"] : [])];
@@ -274,8 +328,7 @@ module.exports = app => {
         if (e.event.type === "content_block_delta" && e.event.delta.type === "text_delta") add(e.event.delta.text);
       }
       if (e.type === "assistant") for (const b of e.message.content) if (b.type === "tool_use") {
-        const name = b.name.replace(/^mcp__map__/, ""); let about = ""; try { about = flat(saying[name]?.(b.input || {}), 200); } catch {}
-        turn.tools.push({ name, about }); tell(turn);
+        noteTool(turn, b.name.replace(/^mcp__map__/, ""), b.input || {});
       }
       if (e.type === "result") { result = e; child.stdin.end(); }
     });
@@ -294,7 +347,38 @@ module.exports = app => {
     child.on("error", e => finish(e.code === "ENOENT" ? `Could not find "${app.claude}". Install Claude Code and run "claude" once to sign in.` : e.message));
     child.on("close", () => finish());
   }
-  const stop = () => { if (job) { job.stopped = true; job.child.kill(); } };
+  async function runProvider(turn, page, at, past, now) {
+    const controller = new AbortController(), me = job = { controller, turn, page, at, stopped: false };
+    save(); tell(turn);
+    const messages = [{ role: "system", content: SYSTEM },
+      ...past.filter(t => t.reply).flatMap(t => [{ role: "user", content: t.prompt }, { role: "assistant", content: t.reply }]),
+      { role: "user", content: now + turn.prompt }];
+    const tools = TOOLS.map(({ name, description, inputSchema }) => ({
+      type: "function", function: { name, description, parameters: inputSchema },
+    }));
+    try {
+      await Models.answer({ model: turn.model, messages, tools, signal: controller.signal,
+        add(text) {
+          const delta = (turn.reply ? "\n\n" : "") + text;
+          turn.reply += delta; app.tellAll({ type: "guideDelta", turn: turn.id, text: delta });
+        },
+        call(name, args) {
+          if (!Object.hasOwn(does, name)) throw new Error("Unknown Guide tool.");
+          noteTool(turn, name, args);
+          return does[name](args);
+        },
+      });
+      turn.status = "done";
+    } catch (error) {
+      turn.status = me.stopped ? "stopped" : "failed";
+      if (!me.stopped) turn.error = error.message;
+    } finally {
+      if (job === me) job = null;
+      if (turns.includes(turn)) { save(); tell(turn); }
+    }
+  }
+
+  const stop = () => { if (job) { job.stopped = true; job.child?.kill(); job.controller?.abort(); } };
   const clear = () => { stop(); turns = []; save(); app.tellAll({ type: "guide", turns: [] }); };
-  return { ask, busy: () => !!job, clear, go, mcp, state, stop, undo };
+  return { ask, models: Models.models, busy: () => !!job, clear, go, mcp, state, stop, undo };
 };

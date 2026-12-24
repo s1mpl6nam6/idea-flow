@@ -2,7 +2,7 @@
 const Guide = (() => {
   const $ = id => document.getElementById(id), { esc } = Text, WIDTH = 380;
   const EXAMPLES = ["Take me to where I learned about ", "Put all chats about  in a box", "What have I been working on lately?", "Which worktrees are not merged yet?"];
-  const DID = { outline: "Looked at the tree", search: "Searched for", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
+  const DID = { usage: "Checked chat usage", outline: "Looked at the tree", search: "Searched for", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
     worktrees: "Checked the worktrees", changes: "Looked at the changes", find_files: "Looked for files", read_file: "Read the file" };
   let turns = [], app = null;                          // app = { api, notice, page, at, store, models, resized }
   const panel = $("guide"), log = $("guide-log"), form = panel.querySelector("form"), input = form.querySelector("textarea"), model = form.querySelector("select"), send = form.querySelector(".send");
@@ -12,7 +12,7 @@ const Guide = (() => {
   function open(on) {
     if (on === isOpen()) { if (on) input.focus(); return; }
     panel.hidden = !on; document.body.classList.toggle("guided", on); $("to-guide").setAttribute("aria-expanded", on); app.store.set("guide", on ? "1" : "");
-    if (on) { if (!turns.length) draw(); log.scrollTop = 1e9; input.focus({ preventScroll: true }); } else $("to-guide").focus({ preventScroll: true });
+    if (on) { loadModels(); if (!turns.length) draw(); log.scrollTop = 1e9; input.focus({ preventScroll: true }); } else $("to-guide").focus({ preventScroll: true });
     app.resized();
   }
   function fill(el, t) {
@@ -51,6 +51,33 @@ const Guide = (() => {
   };
   input.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy()) form.requestSubmit(); } };
   model.onchange = () => app.store.set("guide-model", model.value);
+
+  function selectModel(value) {
+    model.querySelector("[data-unlisted]")?.remove();
+    if (/^(ollama|openai):/.test(value) && !Array.from(model.options).some(o => o.value === value)) {
+      const [provider, ...name] = value.split(":");
+      const option = new Option((provider === "ollama" ? "Ollama" : "OpenAI") + " · " + name.join(":"), value);
+      option.dataset.unlisted = "";
+      model.append(option);
+    }
+    model.value = value;
+    if (!model.value) model.value = "sonnet";
+  }
+
+  async function loadModels() {
+    const { ollama, openai } = await app.api("guide/models").catch(() => ({}));
+    if (!ollama || !openai) return;
+    const selected = app.store.get("guide-model") || model.value;
+    for (const group of model.querySelectorAll("optgroup")) group.remove();
+    for (const [label, prefix, names] of [["Ollama", "ollama", ollama], ["OpenAI", "openai", openai]]) {
+      if (!names.length) continue;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const name of names) group.append(new Option(label + " · " + name, prefix + ":" + name));
+      model.append(group);
+    }
+    selectModel(selected);
+  }
   log.onclick = e => {
     const hint = e.target.closest(".hint button"), link = e.target.closest(".reply a"), undo = e.target.closest(".undo");
     if (hint) { const s = EXAMPLES[hint.dataset.i], at = s.indexOf("about ") + 6; input.value = s; input.focus(); if (at > 5) input.setSelectionRange(at, at); }
@@ -62,7 +89,8 @@ const Guide = (() => {
   return { on, open, isOpen, covers: () => isOpen() && !wide(), width: () => isOpen() && wide() ? WIDTH : 0, holds: el => panel.contains(el),
     start(with_) {
       app = with_; $("to-guide").hidden = false;
-      model.innerHTML = app.models.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join(""); model.value = app.store.get("guide-model") || "sonnet"; if (!model.value) model.value = "sonnet";
+      model.innerHTML = app.models.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join(""); selectModel(app.store.get("guide-model") || "sonnet");
+      loadModels();
       draw(); if (app.store.get("guide") && wide()) { panel.hidden = false; document.body.classList.add("guided"); $("to-guide").setAttribute("aria-expanded", true); }
     } };
 })();

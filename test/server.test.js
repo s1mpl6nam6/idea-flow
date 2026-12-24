@@ -439,3 +439,58 @@ test("worktrees: agents work where the chat that started them does, or in one of
   assert.equal(last.status, "done"); assert.equal(last.place.tree, path.join(dir2, ".claude/worktrees/agent-task1"));
   assert.equal(saved(other).nodes[0].turns[0].place.branch, "main");
 });
+
+test("Ollama and GPT run Guide tools and carry the conversation across providers", async t => {
+  const key = process.env.GUIDE_OPENAI_API_KEY;
+  process.env.GUIDE_OPENAI_API_KEY = "test-key";
+  t.after(() => {
+    if (key === undefined) delete process.env.GUIDE_OPENAI_API_KEY;
+    else process.env.GUIDE_OPENAI_API_KEY = key;
+  });
+  const openGuide = require("../guide.js");
+  const map = { id: "map-test", title: "Test map", nodes: [
+    { id: "root", turns: [{ prompt: "Root", status: "done", spent: { cost: 1.25, fresh: 50 } }] },
+    { id: "branch", parent: "root", turns: [{ prompt: "Branch", status: "done", spent: { out: 5 } }] },
+    { id: "agent", parent: "root", sub: {}, turns: [{ prompt: "Agent", status: "done", spent: {}, rewrite: true }] },
+  ] };
+  const broadcasts = [];
+  const guide = openGuide({ dir: path.join(tmp, "provider-guide"), maps: new Map([[map.id, map]]),
+    tellAll: event => broadcasts.push(event) });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/api/tags")) return Response.json({ models: [{ name: "local:latest" }] });
+    const body = JSON.parse(options.body);
+    requests.push({ url, headers: options.headers, body });
+    const last = body.messages.at(-1);
+    if (last.role === "tool") {
+      assert.match(last.content, /Total across 3 chats: \$1\.2500 recorded; 1 turns missing a price/);
+      assert.match(last.content, /50 recorded input tokens, 5 recorded output tokens/);
+      return Response.json({ choices: [{ message: { content: "Found the map." } }] });
+    }
+    return Response.json({ choices: [{ message: { content: null, tool_calls: [
+      { id: "call-1", type: "function", function: { name: "usage", arguments: JSON.stringify({ chats: ["root", "branch"], descendants: true }) } },
+    ] } }] });
+  });
+  assert.deepEqual((await guide.models()).ollama, ["local:latest"]);
+  const [gpt] = (await guide.models()).openai;
+  const askGuide = async (model, prompt) => {
+    guide.ask({ model, prompt, page: "p1", at: { map: map.id } });
+    for (let i = 0; i < 100 && guide.busy(); i++) await new Promise(r => setTimeout(r, 10));
+    const turn = guide.state().at(-1);
+    assert.equal(turn.status, "done", turn.error);
+    assert.equal(turn.reply, "Found the map.");
+    assert.deepEqual(turn.tools.map(tool => tool.name), ["usage"]);
+  };
+  await askGuide("ollama:local:latest", "Find my map");
+  await askGuide("openai:" + gpt, "Find it again");
+  assert.equal(requests.length, 4);
+  assert.equal(requests[0].headers.authorization, undefined);
+  assert.equal(requests[0].body.model, "local:latest");
+  assert.equal(requests[2].url, "https://api.openai.com/v1/chat/completions");
+  assert.equal(requests[2].headers.authorization, "Bearer test-key");
+  assert.equal(requests[2].body.store, false);
+  assert.deepEqual(requests[2].body.messages.slice(1, 3), [
+    { role: "user", content: "Find my map" }, { role: "assistant", content: "Found the map." },
+  ]);
+  assert.equal(broadcasts.filter(event => event.type === "guideDelta").length, 2);
+});

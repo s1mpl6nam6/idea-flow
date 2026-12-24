@@ -204,7 +204,7 @@ function combined(m, from, ids) {
 function childEnv() {
   const env = { ...process.env };
   // With these set, Claude Code would bill an API account in place of the signed-in plan.
-  delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN; delete env.GUIDE_OPENAI_API_KEY;
   return env;
 }
 
@@ -786,6 +786,7 @@ const server = http.createServer(async (req, res) => {
       for (const list of listeners.values()) for (const res of list) write(res, { type: "context", text: everyChat });
       return json(200, { ok: true });
     }
+    if (kind === "guide" && id === "models" && req.method === "GET") return json(200, await Guide.models());
     if (kind === "guide") { const act = need(req.method === "POST" && Object.hasOwn(guideActions, id || "") && guideActions[id], "Not found.", 404); act(await body(req)); return json(200, { ok: true }); }
     if (kind === "import" && req.method === "POST") return json(200, actions["POST import"](await body(req)));
     need(kind === "maps", "Not found.", 404);

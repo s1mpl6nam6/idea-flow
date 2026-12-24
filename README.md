@@ -22,7 +22,7 @@ This only changes how the map looks, and is remembered in your browser. Replying
 
 ## The guide
 
-The guide is a separate Claude that sees every chat on every map and how they branch. Press "Guide", or Ctrl+A and then `g`, and ask for example:
+The Guide uses its own model and sees every chat on every map and how they branch. Press "Guide", or Ctrl+A and then `g`, and ask for example:
 
 - "Take me to where I learned about compound interest." It opens that chat, on another map if need be, scrolls to the passage and marks it for a few seconds.
 - "Move all conversations where I talked about taxes into a box named Taxes." It makes the box or uses the one with that name. A box holds chats of one map, so if chats on several maps fit, each map gets its own.
@@ -36,8 +36,11 @@ What to know about it:
 - **It can read project files** when a question needs them: those in the folders your maps work in and in their worktrees. Finding and sorting chats does not use them. The panel shows each file it opens. Files that git ignores are left out, and so are common names for secrets, such as `.env` or `*.pem`.
 - **What counts as merged:** it tries the merge without touching your folders. If that would change nothing, the work is merged, also when it was squashed into one commit. The main branch on your computer counts, and the one on GitHub as of your last `git fetch`.
 - **It cannot change anything but boxes.** It cannot edit files, merge, write in chats or delete them, and it has no access to the web or your MCP servers.
+- **It can compare chat usage.** Ask which chats cost the most on this map or across all maps, or ask for a chat and its branches. The Guide reports recorded token counts and estimates at API prices, and flags turns with missing prices.
 - **It searches the text of prompts and replies,** trying related words, and reads the chats that look right. It does not see the steps Claude took or what is inside attachments. Claude Code chats have to be imported first.
-- **It uses your plan.** Reading many long chats takes more of it. The model is chosen in the panel and starts as Sonnet.
+- **Choose a model in the Guide panel.** Sonnet is the default and uses your Claude Code plan. The choice is saved in your browser and applies to the Guide.
+- **Ollama.** Run Ollama and pull a model that supports tool calling. Installed models appear when you open the Guide. Bluetree connects to `http://127.0.0.1:11434` by default. Set `GUIDE_OLLAMA_URL` before starting the server if Ollama listens elsewhere. Choose a local model to keep the Guide's requests on your machine.
+- **GPT.** Set `GUIDE_OPENAI_API_KEY` in the server environment. The picker shows `gpt-5` by default. Set `GUIDE_OPENAI_MODELS` to a comma-separated list of model IDs that support tools in Chat Completions. OpenAI bills these requests through its API. The selected provider receives the Guide conversation and any chat excerpts or file contents returned by its tools.
 - It remembers what you said to it until you press "Clear".
 
 ## Shared context
