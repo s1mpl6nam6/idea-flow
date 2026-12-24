@@ -310,6 +310,8 @@ Chats that work in the same folder can overwrite each other's changes to a file.
 
 "Import" can also copy a chat from claude.ai/code. Paste its link, or leave that empty to pick from a list. If the chat worked on a git project, give the folder of your copy of it. If it had no project, leave the folder empty to use your home folder. Bluetree runs `claude --teleport` there and shows its terminal, so you answer its questions yourself. Once the chat has been copied, "Open as a map" appears.
 
+In the desktop app, "Open as a map" can also find the transcript when Claude Code saves it under a different local project folder. The imported map still uses the folder you chose for teleport.
+
 - In a git project, Claude Code only lists cloud chats of that project, and the chat's branch has to be on GitHub.
 - In a git project this happens in a new worktree by default, because it switches branches.
 - Replies in the map work in the folder you gave, so without one they work in your home folder. Claude Code asks whether to trust the home folder every time.

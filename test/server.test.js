@@ -614,6 +614,15 @@ test("a cloud chat is copied through a terminal in the page, into a worktree, an
     const { id } = await post(`teleport/${n.id}/import`), map = saved(id); assert.equal(map.folder, want);
     const r = await ask(id, map.nodes[0].id, "go on"); assert.equal(r.got.cwd, fs.realpathSync(want));
   }
+  if (process.env.BLUETREE_SERVER) {
+    const t = await post("teleport", { session: "session_Registered" });
+    await watch(t.id, "PICK");
+    await post(`teleport/${t.id}/input`, { data: "\r" });
+    await watch(t.id, "<found>");
+    await watch(t.id, "<found>"); // the desktop webview can reconnect after the copy
+    const { id } = await post(`teleport/${t.id}/import`);
+    assert.equal(saved(id).nodes[0].turns[0].reply, "cloud reply");
+  }
 });
 
 test("notes and to-do lists are saved with the map, and the guide can find and read them", async () => {
