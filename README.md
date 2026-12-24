@@ -42,6 +42,14 @@ A box is a named frame around cards on the map.
 
 A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them.
 
+### Going to a box with the keyboard
+
+Press Ctrl+A, let go, then press `s`, as in tmux (a terminal program where one shortcut makes the next key a command). This lists the boxes on the map, also while you are typing or reading a chat on the full page. Move with the arrow keys or `j` and `k` and press Enter, or press the number of one of the first nine. Esc closes the list and puts you back where you were.
+
+The map then shows that box, opened if it was minimized, with one of its cards selected. Enter opens the card, or if it is already open you can type in it right away.
+
+Ctrl+A no longer goes to the start of the line in text fields (or selects all, on Windows and Linux). Press it twice for that.
+
 ## Worktrees
 
 A git worktree is a second copy of the project folder with its own git branch, so chats can work on different branches at the same time. This needs a map whose folder is in a git project.

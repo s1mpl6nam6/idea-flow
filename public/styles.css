@@ -315,8 +315,10 @@ a mark[data-h]{color:#fff}
 .box{position:absolute;left:0;top:0;border:1.5px solid var(--frame);border-radius:var(--r);background:color-mix(in oklch,var(--frame) 7%,transparent);--frame:var(--edge);--name:var(--text)}
 .box[data-color]{--frame:oklch(from var(--tone) max(l,.5) c h)}
 .box[data-ink]{--name:oklch(from var(--ink-tone) max(l,.65) c h)}
-.head{position:absolute;left:0;top:0;height:56px;width:calc((100% - 330px)/var(--inv));display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;transform:scale(var(--inv));transform-origin:0 100%}
-.far .head{width:calc(100%/var(--inv))}
+.head{position:absolute;left:0;top:0;height:56px;width:calc(100%/var(--inv));display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;transform:scale(var(--inv));transform-origin:0 100%}
+/* room for the tools, while they show */
+#world:not(.far) .box:is(:hover,:focus-within) .head{width:calc((100% - 330px)/var(--inv))}
+@media(hover:none){#world:not(.far) .head{width:calc((100% - 330px)/var(--inv))}}
 .head input{flex:1;min-width:0;height:40px;padding:0 8px;border:1px solid transparent;border-radius:var(--r);background:none;color:var(--name);font:600 22px/28px "Instrument Sans",system-ui,sans-serif;text-overflow:ellipsis;cursor:text}
 .head input::placeholder{color:var(--quiet);font-weight:500}
 .head input:hover{border-color:var(--rule)}
@@ -391,3 +393,26 @@ a mark[data-h]{color:#fff}
 #tree-name{flex:1;min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:inherit;font:15px var(--mono)}
 #tree-dirty{display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer}
 #tree-copy{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:var(--lit)}
+
+/* keyboard commands: the list of boxes, and the readout while a command key is awaited */
+#switcher{width:min(560px,calc(100% - 32px));max-height:min(640px,calc(100% - 48px));padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#switcher[open]{display:flex;flex-direction:column;gap:12px}
+#switcher::backdrop{background:#04141ab8}
+#switcher h2{margin:0;font-size:20px;line-height:26px}
+#switcher p{margin:0;color:var(--quiet);font-size:14px}
+#switcher kbd{font:13px/20px var(--mono)}
+#switcher p kbd{color:var(--text)}
+#box-list{list-style:none;margin:0;padding:0;overflow-y:auto;outline:none}
+#box-list li{display:flex;align-items:center;gap:12px;padding:9px 12px;border:1px solid transparent;border-radius:var(--r);cursor:pointer;--frame:var(--edge);--name:var(--text)}
+#box-list [data-color]{--frame:oklch(from var(--tone) max(l,.5) c h)}
+#box-list [data-ink]{--name:oklch(from var(--ink-tone) max(l,.65) c h)}
+#box-list li:hover{background:var(--hover)}
+#box-list [aria-selected=true]{border-color:var(--lit);background:var(--hover)}
+#box-list kbd{flex:none;width:1ch;color:var(--quiet)}
+#box-list i{flex:none;width:18px;height:14px;border:2px solid var(--frame);border-radius:var(--r)}
+#box-list b{flex:1;min-width:0;color:var(--name);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#box-list span{flex:none;color:var(--quiet);font:12px/16px var(--mono)}
+#box-list [data-state=needs]{color:var(--lit)}
+#box-list [data-state=failed]{color:var(--bad)}
+#prefix{position:fixed;z-index:9;left:20px;bottom:20px;padding:8px 12px;border-radius:var(--r);background:var(--lit);color:var(--dark);font:600 13px/18px var(--mono);white-space:pre}
+#prefix:empty{display:none}

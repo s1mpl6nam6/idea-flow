@@ -1379,7 +1379,7 @@ const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n)
 function fillBoxes(list) {
   for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
   boxes = list.map(({ id, title, color, ink, small }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small }));
-  boxes.forEach(showBox);
+  boxes.forEach(showBox); if ($("switcher").open) listBoxes();
 }
 function newBox(id) {
   const b = { id, x: 0, y: 0, w: LID_W, h: LID_H, o: 0, e: 0 }, el = b.el = document.createElement("div");
@@ -1410,9 +1410,12 @@ function showBox(b) {
   b.el.classList.toggle("small", !!b.small); if (document.activeElement !== b.name) b.name.value = b.title;
   showLid(b);
 }
-function showLid(b) {
+function boxFacts(b) {
   const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  const title = b.title || "Unnamed box", count = plural(list.length, "card");
+  return { title: b.title || "Unnamed box", count: plural(list.length, "card"), kind, label };
+}
+function showLid(b) {
+  const { title, count, kind, label } = boxFacts(b);
   b.lid.dataset.state = kind; b.lid.querySelector("b").textContent = title; b.lid.querySelector("span").textContent = count;
   b.lid.title = label ? `${title} (${label})` : title; b.lid.setAttribute("aria-label", `Open box ${title}, ${count}${label ? `, ${label}` : ""}`);
 }
@@ -1467,6 +1470,80 @@ addEventListener("pointermove", e => {
 });
 addEventListener("pointerup", e => { if (e.pointerId === area?.id) endDrag(true); });
 addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(false); });
+
+/* ---------- keyboard commands ---------- */
+
+// As in tmux: Ctrl+A makes the next key a command. Pressing it twice does what Ctrl+A does without this page.
+const commands = { s: { name: "boxes", run: openSwitcher } };
+let prefixed = false;
+function setPrefix(on) {
+  prefixed = on;
+  $("prefix").textContent = on ? "Ctrl+A  " + Object.entries(commands).map(([key, c]) => `${key} ${c.name}`).join("  ") : "";
+}
+addEventListener("keydown", e => {
+  if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+  const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a";
+  if (!prefixed) {
+    if (!start || area || drawing || document.querySelector("dialog[open]")) return;
+    e.preventDefault(); e.stopPropagation(); return setPrefix(true);
+  }
+  setPrefix(false);
+  if (start) return;
+  const command = Object.hasOwn(commands, key) && !e.altKey && commands[key];
+  if (e.metaKey && !command) return;                         // such as Cmd+R
+  e.preventDefault(); e.stopPropagation(); if (command) command.run();
+}, true);
+addEventListener("pointerdown", () => setPrefix(false), true);
+addEventListener("blur", () => setPrefix(false));
+
+let aimed = null;                                          // the box marked in the list
+function openSwitcher() {
+  if (!boxes.length) return notice("There are no boxes on this map yet. On the map, press Draw box and drag over some cards.");
+  const at = view === "read" ? focus : picked; hideSelection(); $("slash").hidden = true;
+  aimed = at && boxFor(at) || boxes[0]; listBoxes(); $("switcher").showModal(); aim(aimed);
+}
+function listBoxes() {
+  if (!boxes.length) return $("switcher").close();
+  $("box-list").replaceChildren(...boxes.map((b, i) => {
+    const li = document.createElement("li"), { title, count, kind, label } = boxFacts(b);
+    li.id = "to-" + b.id; li.role = "option"; li.innerHTML = "<kbd></kbd><i></i><b></b><span></span>";
+    if (b.color) { li.dataset.color = b.color; li.style.setProperty("--tone", toHex(b.color)); }
+    if (b.ink) { li.dataset.ink = b.ink; li.style.setProperty("--ink-tone", toHex(b.ink)); }
+    li.children[0].textContent = i < 9 ? i + 1 : ""; li.children[2].textContent = title;
+    li.children[3].textContent = [label, count, b.small && "minimized"].filter(Boolean).join(", "); li.children[3].dataset.state = kind;
+    li.onclick = () => goToBox(b); return li;
+  }));
+  aim(boxes.includes(aimed) ? aimed : boxes[0]);
+}
+function aim(b) {
+  aimed = b; $("box-list").setAttribute("aria-activedescendant", "to-" + b.id);
+  [...$("box-list").children].forEach((li, i) => { li.ariaSelected = boxes[i] === b; if (boxes[i] === b) li.scrollIntoView({ block: "nearest" }); });
+}
+$("switcher").onkeydown = e => {
+  if (e.isComposing || e.metaKey || e.altKey) return;
+  const i = boxes.indexOf(aimed), to = { ArrowDown: i + 1, j: i + 1, ArrowUp: i - 1, k: i - 1, Home: 0, End: boxes.length - 1 }[e.key];
+  if (to != null) aim(boxes[(to + boxes.length) % boxes.length]);
+  else if (e.key === "Enter") goToBox(aimed);
+  else if (/^[1-9]$/.test(e.key)) { if (boxes[e.key - 1]) goToBox(boxes[e.key - 1]); }
+  else if (e.key === "q") $("switcher").close();
+  else return;
+  e.preventDefault();
+};
+$("switcher").onclick = e => { if (e.target === $("switcher")) $("switcher").close(); };       // beside the list
+function goToBox(b) {
+  $("switcher").close();
+  const list = inBox(b), before = picked && boxFor(picked) === b ? picked : null; if (!list.length) return;
+  if (view === "read") setView("map");
+  if (!list.some(reached)) {                                 // folded or archived away, or later than the replay has come
+    const away = []; for (let a = list[0].up; a; a = a.up) if (archived(a)) away.push(a);
+    if (away.length) putAway(away, false);
+    unhide(list[0]);
+  }
+  if (b.small) minimize(b, false);
+  const open = list.filter(n => shown(n) && !archived(n)), n = open.includes(before) ? before : open[0] || null, instant = !n || n.o < 0.01;
+  picked = n; layout(); paint(); untouched = false; animate({ camera: frameOn([b]), pin: null, instant }); look();
+  (n?.opened ? n.input : n?.el.querySelector(".open"))?.focus({ preventScroll: true });
+}
 
 /* ---------- replay ---------- */
 

@@ -97,6 +97,12 @@
   </form>
   <p>A worktree is a second copy of the project folder with its own git branch, so chats can work on different branches at once. Files git ignores, such as <code>node_modules</code>, are not in it.</p>
 </dialog>
+<dialog id="switcher" aria-labelledby="switcher-title">
+  <h2 id="switcher-title">Go to a box</h2>
+  <ul id="box-list" role="listbox" tabindex="0" autofocus aria-labelledby="switcher-title"></ul>
+  <p><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> to move, <kbd>Enter</kbd> or a number to go, <kbd>Esc</kbd> to close</p>
+</dialog>
+<div id="prefix" role="status"></div>
 <ul id="slash" role="listbox" aria-label="Commands" hidden></ul>
 <div id="notice" role="alert" hidden></div>
 
