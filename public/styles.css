@@ -218,7 +218,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 #map-name{min-width:0;padding:6px 9px}
 #map-delete,#map-delete-now,#map-settings-error{color:var(--bad)}
 #map-delete-now{padding:6px 9px;border:1px solid currentColor;background:var(--well)}
-#new,#import,#to-guide,#to-context{flex:none;height:44px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
+#new,#import,#to-guide,#to-context,#to-search{flex:none;height:44px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
 #new:hover,#import:hover,#to-context:hover,#to-guide:hover,#to-guide[aria-expanded=true]{background:var(--hover)}
 #usage{position:fixed;left:20px;bottom:20px;margin:0;font:12px/54px var(--mono);color:var(--quiet)}
 #tray{position:fixed;z-index:4;padding:4px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);box-shadow:0 4px 18px #0009;max-width:calc(100vw - 16px)}
@@ -279,7 +279,7 @@ a mark[data-h]{color:#fff}
 #step{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--lit);cursor:pointer}
 #count{font:12px/16px var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:1080px){#usage{bottom:76px;line-height:24px}}
-@media(max-width:600px){#new,#import,#to-guide,#to-context{padding:0 9px}#maps{max-width:92px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 32px)}}
+@media(max-width:600px){#new,#import,#to-guide,#to-context,#to-search{padding:0 9px}#maps{max-width:92px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 32px)}}
 @media(prefers-contrast:more){:root{--quiet:#cfe0e0;--edge:#9cc4c6;--rule:#5f8f93;--line:#c4dcdc;--path:#8fd8f7;--path-dim:#74c4e6}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 #dock .compose div{margin-right:96px}
