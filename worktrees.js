@@ -22,7 +22,7 @@ function where(folder) {
 
 const git = (dir, args, input) => new Promise((resolve, reject) => {
   const child = execFile("git", ["-C", dir, ...args], { maxBuffer: 1 << 29, encoding: "buffer", windowsHide: true }, (e, out, err) =>
-    e ? reject(new Error(err.toString().trim().split("\n").at(-1).replace(/^(fatal|error): /, "") || e.message)) : resolve(out));
+    e ? reject(Object.assign(new Error(err.toString().trim().split("\n").at(-1).replace(/^(fatal|error): /, "") || e.message), { code: e.code, out })) : resolve(out));
   child.stdin.on("error", () => {}); child.stdin.end(input);
 });
 const INSIDE = ".claude/worktrees", SKIP = ["--", ".", `:(exclude)${INSIDE}`];
@@ -73,4 +73,4 @@ async function add({ from, branch, existing, copy }) {
   return fs.existsSync(same) ? same : made;
 }
 
-module.exports = { where, list, changes, add, hide };
+module.exports = { git, where, list, changes, add, hide };

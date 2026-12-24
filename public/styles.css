@@ -157,7 +157,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 #zoom #read{padding-inline:16px;white-space:nowrap;width:auto}
 
 /* the full page */
-[data-view=read] :is(#stage,#zoom,#shape,#timeline,#usage){visibility:hidden;pointer-events:none}
+[data-view=read] :is(#stage,#zoom,#shape,#score,#timeline,#usage){visibility:hidden;pointer-events:none}
 [data-view=map] #reader{visibility:hidden}
 #flow{position:fixed;inset:0;overflow-y:auto;padding:88px 20px 240px;font-size:17px;line-height:27px;scrollbar-color:var(--rule) transparent}
 #flow:focus-visible{outline:0}
@@ -198,8 +198,8 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 [data-view=read] #top{max-width:calc(100% - 40px)}
 #title{margin:0;font-size:20px;line-height:44px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #maps{height:44px;min-width:0;max-width:340px;font-size:16px;font-weight:600;text-overflow:ellipsis}
-#new,#import{flex:none;height:44px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
-#new:hover,#import:hover{background:var(--hover)}
+#new,#import,#to-guide,#to-context{flex:none;height:44px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button)}
+#new:hover,#import:hover,#to-context:hover,#to-guide:hover,#to-guide[aria-expanded=true]{background:var(--hover)}
 #usage{position:fixed;left:20px;bottom:20px;margin:0;font:12px/54px var(--mono);color:var(--quiet)}
 #tray{position:fixed;z-index:4;padding:4px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);box-shadow:0 4px 18px #0009;max-width:calc(100vw - 16px)}
 #tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px}
@@ -259,7 +259,7 @@ a mark[data-h]{color:#fff}
 #step{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--lit);cursor:pointer}
 #count{font:12px/16px var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:1080px){#usage{bottom:76px;line-height:24px}}
-@media(max-width:600px){#new,#import{padding:0 10px}#maps{max-width:110px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 32px)}}
+@media(max-width:600px){#new,#import,#to-guide,#to-context{padding:0 9px}#maps{max-width:92px}#title,#maps{font-size:16px}#usage{display:none}#top{gap:6px}#waiting{position:fixed;left:20px;top:72px}[data-view=map] :is(#new,#import){display:none}#flow{font-size:16px;line-height:25px}#dock{width:calc(100% - 32px)}}
 @media(prefers-contrast:more){:root{--quiet:#cfe0e0;--edge:#9cc4c6;--rule:#5f8f93;--line:#c4dcdc}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 #dock .compose div{margin-right:96px}
@@ -318,17 +318,22 @@ a mark[data-h]{color:#fff}
 .box[data-ink]{--name:oklch(from var(--ink-tone) max(l,.65) c h)}
 .head{position:absolute;left:0;top:0;height:56px;width:calc(100%/var(--inv));display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;transform:scale(var(--inv));transform-origin:0 100%}
 /* room for the tools, while they show */
-#world:not(.far) .box:is(:hover,:focus-within) .head{width:calc((100% - 330px)/var(--inv))}
-@media(hover:none){#world:not(.far) .head{width:calc((100% - 330px)/var(--inv))}}
+#world:not(.far) .box.knows .head{width:calc((100% - 116px)/var(--inv))}
+#world:not(.far) .box:is(:hover,:focus-within) .head{width:calc((100% - 318px)/var(--inv))}
+@media(hover:none){#world:not(.far) .box .head{width:calc((100% - 318px)/var(--inv))}}
+/* the name needs the room while it is being written */
+#world:not(.far) .box:has(.head input:focus) .head{width:calc(100%/var(--inv))}
+#world:not(.far) .box:has(.head input:focus) .boxtools{visibility:hidden}
 .head input{flex:1;min-width:0;height:40px;padding:0 8px;border:1px solid transparent;border-radius:var(--r);background:none;color:var(--name);font:600 22px/28px "Instrument Sans",system-ui,sans-serif;text-overflow:ellipsis;cursor:text}
 .head input::placeholder{color:var(--quiet);font-weight:500}
 .head input:hover{border-color:var(--rule)}
 .head input:focus{background:var(--well);border-color:var(--edge)}
 .head button{flex:none;width:32px;height:32px;border:1px solid var(--frame);border-radius:var(--r);background:var(--canvas);font-size:18px;font-weight:600;line-height:28px}
 .box button:hover{background:var(--hover)}
-.boxtools{position:absolute;right:10px;top:12px;display:flex;gap:6px;opacity:0;transition:opacity .15s}
-.box:hover .boxtools,.box:focus-within .boxtools{opacity:1}
-@media(hover:none){.boxtools{opacity:1}}
+.boxtools{position:absolute;right:10px;top:12px;display:flex;gap:6px}
+.boxtools button{opacity:0;transition:opacity .15s}
+.box:is(:hover,:focus-within) .boxtools button,.box.knows [data-do=context]{opacity:1}
+@media(hover:none){.boxtools button{opacity:1}}
 /* zoomed out there is no room in the title bar, so the tools sit on top of the box */
 .far .boxtools{top:0;right:0;padding-bottom:6px;transform:translateY(-100%) scale(calc(var(--inv)*1.5));transform-origin:100% 100%}
 .boxtools button{display:flex;align-items:center;gap:7px;height:32px;padding:0 10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--button);font-size:14px;white-space:nowrap}
@@ -428,3 +433,98 @@ a mark[data-h]{color:#fff}
 .agents .on span{font-weight:600}
 .state[data-state=working]{height:32px;padding:0 13px 0 9px;font-size:14px;background:color-mix(in oklch,var(--link) 14%,var(--canvas))}
 @media(prefers-reduced-motion:reduce){.wait.on::before,.wait.on span,.agents .on :is(i,span),.state::before,.state span,.mini i,.lid i{animation:none!important}}
+
+/* Pictures, drawings and pages in replies. On white, which is what most of them are made for. */
+.show{margin:14px 0;color:var(--quiet);font-size:14px;line-height:20px}
+.show>p{margin:0;padding:10px 14px;border:1px dashed var(--rule)}
+.show .sheet{border:1px solid var(--edge);border-radius:var(--r);background:#fff;overflow:hidden}
+.show .sheet>p{margin:0;padding:12px 14px;color:#333}
+.show img,.large img{color-scheme:light}                  /* drawings that adapt to dark mode stay readable on white */
+.show img{display:block;max-width:100%;max-height:600px;margin:0 auto;object-fit:contain}
+.page{display:block;width:100%;height:240px;border:0;background:#fff;color-scheme:light}
+.show figcaption{display:flex;gap:16px;padding:6px 0;user-select:none;-webkit-user-select:none}
+.show figcaption span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.show figcaption .link::after{inset:-8px}
+.show a{color:var(--link)}.show a.link:not(:hover){text-decoration:none}
+.show pre{max-height:360px;overflow:auto;margin:0;color:var(--text)}
+.made>.files{margin-bottom:12px}.made>.files:empty{display:none}
+.steps .files{margin:6px 0}
+.large{width:calc(100% - 48px);max-width:none;height:calc(100% - 48px);max-height:none;padding:0;border:1px solid var(--line);background:#fff}
+.large[open]{display:flex;flex-direction:column}
+.large::backdrop{background:#04141ab8}
+.large>div{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 12px;background:var(--card);color:var(--text)}
+.large>img{flex:1;min-height:0;width:100%!important;object-fit:contain}
+.large>.page{flex:1;height:auto}
+
+/* The guide: a panel on the right. In a wide window everything else moves over for it. */
+#guide{--w:380px;position:fixed;z-index:6;right:0;top:0;bottom:0;width:min(var(--w),100%);display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--card);font-size:15px;line-height:22px}
+#guide .bar{display:flex;align-items:center;gap:20px;padding:20px 20px 12px}
+#guide .bar b{flex:1;font-size:18px}
+#guide-log{flex:1;min-height:0;overflow-y:auto;padding:4px 20px 16px;scrollbar-color:var(--rule) transparent}
+#guide-log:focus-visible{outline-offset:-3px}
+.exchange+.exchange{margin-top:24px;padding-top:20px;border-top:1px solid var(--rule)}
+#guide .words{white-space:pre-wrap;overflow-wrap:anywhere}
+#guide .did{margin:10px 0 0}#guide .did:empty{display:none}
+#guide .did span{display:block}
+#guide .did b{color:var(--text);font-weight:400}
+#guide .reply h1,#guide .reply h2,#guide .reply h3{font-size:16px;line-height:22px}
+#guide .undo{margin-top:8px}
+.hint{display:grid;gap:10px;color:var(--quiet)}.hint p{margin:0 0 6px}.hint .plain{color:var(--text)}
+#guide .compose{padding:8px 20px 12px;border-top:1px solid var(--rule)}
+#guide .compose div{justify-content:space-between}
+mark[data-found]{background:var(--lit);color:var(--dark);border:0}
+.turn.found{outline:2px solid var(--lit);outline-offset:10px}
+@media(min-width:1001px){
+  .guided #flow{right:380px}
+  .guided #dock{left:calc(50% - 190px);width:min(760px,calc(100% - 420px))}
+  .guided #dock::before{inset-inline:-20px}
+  .guided #zoom,.guided #shape{right:400px}
+  .guided #shape{max-width:calc(100% - 420px)}
+  .guided #top{max-width:calc(100% - 710px)}
+  .guided[data-view=read] #top{max-width:calc(100% - 420px)}
+  .guided #timeline{left:calc(50% - 190px);width:min(520px,calc(100% - 420px))}
+}
+
+/* Shared context. A filled dot means there is some. */
+#to-context{display:flex;align-items:center;gap:8px}
+#to-context i,.boxtools [data-do=context] i{flex:none;width:9px;height:9px;border:1.5px solid var(--quiet);border-radius:50%;background:none}
+#to-context.knows i,.knows [data-do=context] i{border-color:var(--good);background:var(--good)}
+#context{width:min(640px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#context::backdrop{background:#04141ab8}
+#context>div,#context form>div{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#context h2{margin:0;font-size:20px;line-height:26px}
+#context form{display:grid;gap:8px;margin-top:14px}
+#context label{font-weight:600}
+#context select,#context textarea{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);font:inherit}
+#context select{height:44px;padding:0 10px}
+#context textarea{line-height:22px;resize:vertical;min-height:120px}
+#context p,#context-said{margin:0;color:var(--quiet);font-size:14px}
+#context-said{flex:1;min-width:0}
+#context .send:disabled{opacity:.45;cursor:default}
+.told{margin-bottom:6px;color:var(--quiet);font-size:13px;line-height:18px}
+.told summary{cursor:pointer}
+.told pre{margin:4px 0 10px;padding:8px 10px;max-height:220px;overflow:auto;background:var(--well);color:var(--text);font:13px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
+.told div{margin-top:6px;text-align:start}
+
+/* The score card: what the selected cards used. */
+#score{position:fixed;right:20px;bottom:20px;width:300px;max-width:calc(100% - 40px);border:1px solid var(--edge);border-radius:var(--r);background:var(--card);font-size:14px;line-height:20px}
+#score[hidden],#score-body[hidden]{display:none}
+#score-top{display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px}
+#score-top:hover{background:var(--hover)}
+#score-top span{flex:1;text-align:end;color:var(--quiet);font:12px/20px var(--mono)}
+#score-top i{width:8px;height:8px;margin:0 3px 4px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg}
+#score-top[aria-expanded=false] i{rotate:225deg;margin:4px 3px 0}
+#score-body{padding:0 14px 12px;border-top:1px solid var(--rule)}
+#score p{display:flex;justify-content:space-between;margin:8px 0}
+#score b,#score td{font-variant-numeric:tabular-nums}
+#score small{font-size:inherit;font-weight:400;color:var(--quiet)}
+#score .meter{height:4px;background:var(--well)}#score .meter i{display:block;height:100%;min-width:2px;background:var(--link)}
+#score .context{border-bottom:1px solid var(--rule)}
+#score table{width:100%;border-collapse:collapse;margin-top:6px}
+#score th{padding:2px 0;text-align:start;font-weight:400}#score td,#score thead th{padding:2px 0 2px 10px;text-align:end;white-space:nowrap}
+#score thead th,#score .sub{color:var(--quiet)}#score .sub th{padding-inline-start:14px}
+#score .gap{margin:8px 0 0;color:var(--quiet)}
+.guided #score{right:400px}
+@media(max-width:1200px){#score{bottom:86px}}
+@media(max-width:1580px){.guided #score{bottom:86px}}
+@media(max-width:1000px){.guided #score{display:none}}

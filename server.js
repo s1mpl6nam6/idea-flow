@@ -8,7 +8,7 @@
 // resumes the session of the turn it follows with --fork-session, which copies that history into a new
 // session. So each turn is a snapshot that any number of branches can start from, and branches never
 // see each other.
-const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js");
+const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js"), openGuide = require("./guide.js"), news = require("./context.js");
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 const { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
 
@@ -38,22 +38,29 @@ const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 if (!fs.existsSync(FOLDER)) { console.error(`No such folder: ${FOLDER}`); process.exit(1); }
 fs.mkdirSync(DATA, { recursive: true });
 
-const STYLE = "The person is talking to you through a branching chat canvas. Replies are shown as Markdown, with LaTeX between $ or $$ signs. Answer in full in your reply text.";
+const STYLE = "The person is talking to you through a branching chat canvas. Replies are shown as Markdown, with LaTeX between $ or $$ signs. Answer in full in your reply text."
+  + " To show the person a picture, drawing, chart or page, put it in the reply itself: ![title](/path/to/file) for a png, jpg, gif, webp, svg, html or pdf file (path in <> if it has spaces), or the source in a ```svg block or in a ```html block that starts with <!doctype html>."
+  + " Drawings and pages appear on white. Pages can run scripts but must be one self-contained file: no storage or network, except scripts and styles from cdnjs, jsdelivr and unpkg.";
 const SHARED = " Other chats may be working in this folder too, so to work on another git branch, enter a new worktree and leave the branch checked out here as it is.";
 
 /* ---------- saved maps ---------- */
 // map  { id, title, updated, folder, nodes: [node], boxes: [box] }
-// box  { id, title, color, ink, small }           a named frame around cards: color = outline, ink = title, small = minimized
+// box  { id, title, color, ink, small, context }  a named frame around cards: color = outline, ink = title, small = minimized, context = what its chats should know
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
-// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, color, box, unseen, marks, files, began, before, place }
+// turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, window, spent, color, box, unseen, marks, files, began, before, place, shown }
 //      place = where it works { folder, branch, tree }, kept up to date while it runs, so also where the next prompt starts
 //              tree = the top folder of its git worktree, left out when that is the one the map itself is in
 //      before = the place it came from, began = the folder it was started in
 //      box = the id of the box it is in. The next turn, branches and agents that follow from it start in the same one
 //      unseen = it finished or failed and the person has not looked at it yet
 //      files = attachments { id, name, type, size, view }, kept in data/files
+//      shown = copies of the files the reply shows, by the path it gives. A step's `pics` are pictures its tool gave back
+//      knows = which shared context the chat has after this turn, told = the text of it if this turn brought it. See context.js
 //      by = "claude" if Claude wrote the prompt, as it does for the agents it starts
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
+//      tokens = the size of its context at the end, window = how large that can get
+//      spent = what it used { calls, fresh, read, write, out, think, first, cost }, see sessions.js. null = not known.
+//              cost = dollars at API prices, agents it started included, so their own turns have none
 //      tools = the steps Claude took, asks = things it is waiting for the person to answer
 //      file = for an agent's turns: its transcript in data/imports, which the next prompt carries on from
 //      sent = for a message to an agent at work: waiting, passed or failed
@@ -77,6 +84,9 @@ const own = new Set(fs.existsSync(OWN) ? fs.readFileSync(OWN, "utf8").split("\n"
 for (const m of maps.values()) for (const n of m.nodes) for (const t of n.turns) if (t.session) own.add(t.session);
 const Files = openFiles(path.join(DATA, "files"));
 Files.sweep(maps, id => fs.existsSync(path.join(DATA, id + ".json")));
+const CONTEXT = path.join(DATA, "context.md");        // what every chat on every map should know
+let everyChat = ""; try { everyChat = fs.readFileSync(CONTEXT, "utf8"); } catch {}
+const newsFor = (m, turn, knows) => news(knows, everyChat, (m.boxes || []).find(b => b.id === turn.box));
 const fileOf = m => path.join(DATA, m.id + ".json");
 function save(m, quiet) {                            // quiet = not a reason to move it up the list
   if (!maps.has(m.id)) return;
@@ -96,6 +106,59 @@ function see(m, turns) {
   turns = turns.filter(t => t.unseen); if (!turns.length) return;
   for (const t of turns) t.unseen = false;
   save(m, true); tell(m, { type: "seen", turns: turns.map(t => t.id) });
+}
+
+/* ---------- what Claude shows ---------- */
+
+const SHOWS = /\.(png|jpe?g|gif|webp|svg|html?|pdf)$/i;
+const plainPath = s => { try { return decodeURIComponent(s); } catch { return s; } };
+// Copies the files a reply shows, as in ![title](chart.png), so it still shows them once they are changed or gone.
+function keepShown(m, node, turn) {
+  let changed = false;
+  for (const [, to] of (turn.reply || "").replace(/^ *(```|~~~)[\s\S]*?(^ *\1|$(?![\s\S]))/gm, "").matchAll(/!\[[^\]\n]*\]\(\s*(<[^<>\n]+>|(?:[^()\s]|\([^()\s]*\))+)/g)) {
+    const key = plainPath(to.replace(/^<|>$/g, "")); if (!SHOWS.test(key) || /^(https?|data):/i.test(key)) continue;
+    const file = path.resolve(turn.place?.folder || turn.began || folderOf(m), key.replace(/^file:\/\//, "").replace(/^~(?=\/)/, require("node:os").homedir()));
+    try {
+      const s = fs.statSync(file), stamp = `${s.mtimeMs} ${s.size}`, old = turn.shown?.[key]; if (!s.isFile() || old?.stamp === stamp) continue;
+      turn.shown = { ...turn.shown, [key]: { ...Files.keep(m.id, path.basename(file), file), stamp } }; changed = true;
+      if (old) Files.remove(m.id, old.id);
+    } catch {}                                       // not there, or too large: the page says so
+  }
+  if (changed) tell(m, { type: "shown", node: node.id, turn: turn.id, shown: turn.shown });
+}
+// Moves the pictures a tool gave back out of the step and into files.
+function keepPictures(m, st) {
+  const images = st.images; delete st.images; if (!images) return;
+  st.pics = images.flatMap((x, i) => { try { return [Files.keep(m.id, `${st.name.replace(/^mcp__/, "")}-${i + 1}.${/^image\/(\w+)/.exec(x.media_type)?.[1] || "png"}`, Buffer.from(x.data, "base64"))]; } catch { return []; } });
+}
+// Claude Code's own artifacts are published from a file, which is shown here too.
+function keepArtifact(m, st, file, folder) {
+  if (st.error || !file || !SHOWS.test(file)) return;
+  try { st.pics = [Files.keep(m.id, path.basename(file), path.resolve(folder, file))]; } catch {}
+}
+
+/* ---------- usage of turns from before it was counted ---------- */
+
+// Looks it up in what Claude Code has saved, once per turn, a little at a time so that nothing else has to wait.
+const recalling = new Set();
+async function recall(m) {
+  const list = m.nodes.flatMap(n => n.turns).filter(t => t.spent === undefined && t.status !== "running"); if (!list.length || recalling.has(m.id)) return;
+  recalling.add(m.id);
+  try {
+    const saved = new Map(Sessions.files().map(f => [f.id, f.file])), read = async f => (await fs.promises.readFile(f, "utf8")).split("\n").filter(l => l.trim()), found = {};
+    let imported = null;
+    for (const t of list) {
+      let spent = null;
+      try {
+        if (saved.has(t.session)) spent = Sessions.lastSpent(await read(saved.get(t.session)));
+        else if (t.file) spent = Sessions.lastSpent(await read(path.join(IMPORTS, t.file)));
+        else if (t.cut) spent = (imported ||= Sessions.parsed(await read(importOf(m))).turns).find(x => x.cut === t.cut)?.spent || null;
+      } catch {}
+      if (t.spent === undefined && t.status !== "running") found[t.id] = t.spent = spent;
+      await new Promise(setImmediate);
+    }
+    save(m, true); tell(m, { type: "spents", spent: found });
+  } finally { recalling.delete(m.id); }
 }
 
 /* ---------- running Claude ---------- */
@@ -158,8 +221,11 @@ function run(m, node, turn) {
   const moved = old && (old.folder !== turn.began || old.branch !== turn.place.branch)
     && `[From Idea flow, not typed by the person: this chat now works in ${turn.began}${turn.place.branch ? `, on git branch ${turn.place.branch}` : ""}. Use this folder and not ${old.folder === turn.began ? "the branch from before" : old.folder}. Files may differ from what you saw earlier.]`;
   const pathsOnly = turn.toolset !== "none" && /image|pdf|document|page|too (large|long)/i.test(turn.error || "");   // tried before, and it was refused
-  Object.assign(turn, { status: "running", reply: "", error: null, session: null, file: null, sent: null, unseen: false, tools: [], asks: [],
+  for (const f of Files.filesOf({ ...turn, files: [] })) Files.remove(m.id, f.id);
+  Object.assign(turn, { status: "running", reply: "", shown: undefined, error: null, session: null, file: null, sent: null, unseen: false, tools: [], asks: [],
     marks: (turn.marks || []).filter(h => h.part === "prompt") });          // the reply they were on is being replaced
+  const { note, ...fresh } = newsFor(m, turn, base?.knows); turn.told = undefined; Object.assign(turn, fresh);
+  if (note && prompt.startsWith("/")) turn.knows = base?.knows;                // a command may not pass it on to Claude, so it comes again
   const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
     ...(any ? ["--add-dir", Files.dir(m.id)] : []), "--append-system-prompt", STYLE + (Trees.where(turn.began).repo && (turn.toolset || "full") === "full" ? SHARED : ""), ...TOOLS[turn.toolset || "full"]];
   if (turn.agent) argv.push("--agent", turn.agent);
@@ -187,6 +253,8 @@ function run(m, node, turn) {
 
   let problem = "", session = null, result = null, over = false;
   const add = text => { turn.reply += text; tell(m, { type: "delta", node: node.id, turn: turn.id, text }); };
+  const ended = (st, b, at) => { Sessions.outcome(st, b); keepPictures(m, st); if (st.shows) { keepArtifact(m, st, st.shows, at.turn.place.folder); delete st.shows; } };
+  const begun = (b, at) => { const st = Sessions.step(b, at.turn.place.folder); if (b.name === "Artifact") st.shows = b.input?.file_path; at.turn.tools.push(st); tellTool(st, at); return st; };
   const main = { node, turn }, tellTool = (tool, at = main) => tell(m, { type: "tool", node: at.node.id, turn: at.turn.id, tool });
   // Claude can change where it works in the middle of a prompt, by entering a worktree or switching branches.
   const follow = (at, folder = at.turn.place.folder) => {
@@ -196,7 +264,13 @@ function run(m, node, turn) {
   };
   const movedTo = (st, e) => { const key = st && !st.error && { EnterWorktree: "worktreePath", ExitWorktree: "restoredCwd" }[st.name]; return (key && e.tool_use_result?.[key]) || undefined; };
   job.showAsks = ({ node, turn }) => { turn.asks = [...job.asks.values()].filter(a => a.at.turn === turn).map(a => a.shown); tell(m, { type: "asks", node: node.id, turn: turn.id, asks: turn.asks }); };
-  const size = u => (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
+
+  const already = turn.spent, calls = new Map(); let calling = null, model = null;   // trying again adds to what was used before
+  const count = (at, all, id, u, before) => {
+    Sessions.call(all, id, u); const c = all.get(id), t = at.turn; if (!c) return;
+    t.tokens = c.fresh + c.read + c.write + c.out; t.spent = { ...Sessions.spent(all, before), ...(t.spent?.cost != null ? { cost: t.spent.cost } : {}) };
+    tell(m, { type: "spent", node: at.node.id, turn: t.id, tokens: t.tokens, window: t.window, spent: t.spent });
+  };
 
   /* agents that Claude starts: each is shown as a chat of its own */
   const working = () => [...job.subs.values()].filter(s => s.turn.status === "running");
@@ -205,8 +279,9 @@ function run(m, node, turn) {
   let closing = 0;
   const settle = wait => { clearTimeout(closing); if (job.idle && (!working().length || job.stopped)) closing = setTimeout(() => { if (job.idle) child.stdin.end(); }, wait); };
   const newTurn = (s, prompt, more) => {
+    s.calls = new Map();
     s.turn = { id: randomUUID(), prompt, quote: null, reply: "", model: turn.model, mode: turn.mode, agent: s.node.sub.type === "general-purpose" ? "" : s.node.sub.type,
-      effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, by: more ? undefined : "claude", ...more };
+      effort: turn.effort, toolset: turn.toolset, at: Date.now(), status: "running", error: null, session: null, tools: [], asks: [], rewrite: true, knows: s.turn?.knows, by: more ? undefined : "claude", ...more };
     const from = s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from) || turn;
     s.turn.place = s.turn.before = { ...from.place }; s.turn.began = from.place.folder;
     s.turn.color = s.node.turns.at(-1)?.color || null; s.turn.box = (s.node.turns.at(-1) || m.nodes.flatMap(n => n.turns).find(t => t.id === s.node.from))?.box || null; s.node.turns.push(s.turn); running.set(s.turn.id, job); save(m);
@@ -243,7 +318,7 @@ function run(m, node, turn) {
     const t = s.turn;
     t.status = status === "completed" ? "done" : status === "failed" ? "failed" : "stopped";
     if (t.status === "failed") t.error = summary || "The agent stopped because of an error.";
-    if (t.sent === "waiting") { t.sent = "failed"; t.status = "stopped"; }
+    if (t.sent === "waiting") { t.sent = "failed"; t.status = "stopped"; t.knows = null; t.told = undefined; }
     else if (!t.reply && t.status === "done") t.reply = summary || "";
     for (const [id, a] of job.asks) if (a.at.turn === t) job.asks.delete(id);
     t.asks = []; t.unseen = t.status !== "stopped"; running.delete(t.id);
@@ -251,18 +326,20 @@ function run(m, node, turn) {
     if (!fs.existsSync(s.turn.place.folder)) s.turn.place = placeOf(m, fs.existsSync(s.turn.began) ? s.turn.began : folderOf(m));   // its own worktree was cleaned up
     follow(s);
     try { copy(s); } catch {}
-    save(m); tell(m, { type: "turn", node: s.node.id, turn: t });
+    if (s.calls?.size) try { Sessions.recount(s.calls, transcript(s) || []); t.spent = Sessions.spent(s.calls); } catch {}
+    keepShown(m, s.node, t); save(m); tell(m, { type: "turn", node: s.node.id, turn: t });
     settle(8000);
   };
   // Claude Code has no direct line to an agent at work, so the chat that started it is asked to pass the message on.
   job.message = (node, prompt, files) => {
     const [task, s] = [...job.subs].find(([, s]) => s.node === node), was = s.turn;
     was.status = "done"; running.delete(was.id); tell(m, { type: "turn", node: node.id, turn: was });
-    newTurn(s, prompt, { sent: "waiting", model: was.model, files }); tell(m, { type: "turn", node: node.id, turn: s.turn });
+    const { note, ...fresh } = newsFor(m, was, was.knows);
+    newTurn(s, prompt, { sent: "waiting", model: was.model, files, ...fresh }); tell(m, { type: "turn", node: node.id, turn: s.turn });
     // An agent that Claude is waiting for has to move to the background first, or Claude cannot read this until it ends.
     if (node.sub.tool) send({ type: "control_request", request_id: "back" + s.turn.id, request: { subtype: "background_tasks", tool_use_id: node.sub.tool } });
     job.idle = false; clearTimeout(closing);
-    send({ type: "user", message: { role: "user", content: `I have a message for the agent "${node.sub.title}" (agent id ${task}). Pass it on word for word with SendMessage, then carry on as before.\n\n<message>\n${prompt}${files.length ? "\n\nAttached files:\n" + files.map(f => "- " + Files.find(m.id, f.id)?.file).join("\n") : ""}\n</message>` } });
+    send({ type: "user", message: { role: "user", content: `I have a message for the agent "${node.sub.title}" (agent id ${task}). Pass it on word for word with SendMessage, then carry on as before.\n\n<message>\n${prompt}${files.length ? "\n\nAttached files:\n" + files.map(f => "- " + Files.find(m.id, f.id)?.file).join("\n") : ""}${note ? "\n\n" + note : ""}\n</message>` } });
   };
   job.stopAgent = node => { for (const [task, s] of job.subs) if (s.node === node) send({ type: "control_request", request_id: "end" + s.turn.id, request: { subtype: "stop_task", task_id: task } }); };
   const fromAgent = e => {
@@ -270,16 +347,16 @@ function run(m, node, turn) {
     const content = e.message?.content; if (!s || !Array.isArray(content)) return;
     const t = s.turn;
     if (e.type === "assistant") {
-      if (e.message.usage) t.tokens = size(e.message.usage);
+      if (e.message.usage && s.calls) count(s, s.calls, e.message.id, e.message.usage);
       t.model = Sessions.alias(e.message.model) || t.model;
     }
     for (const b of content) {
       if (e.type === "assistant" && b.type === "text" && b.text.trim()) {
-        const text = (t.reply ? "\n\n" : "") + b.text.trim(); t.reply += text; tell(m, { type: "delta", node: s.node.id, turn: t.id, text });
+        const text = (t.reply ? "\n\n" : "") + b.text.trim(); t.reply += text; tell(m, { type: "delta", node: s.node.id, turn: t.id, text }); keepShown(m, s.node, t);
       }
-      if (b.type === "tool_use") { const st = Sessions.step(b, t.place.folder); t.tools.push(st); tellTool(st, s); }
+      if (b.type === "tool_use") begun(b, s);
       const st = b.type === "tool_result" && s.node.turns.flatMap(t => t.tools).find(x => x.id === b.tool_use_id);
-      if (st) { Sessions.outcome(st, b); tellTool(st, { node: s.node, turn: s.node.turns.find(t => t.tools.includes(st)) }); }
+      if (st) { ended(st, b, s); tellTool(st, { node: s.node, turn: s.node.turns.find(t => t.tools.includes(st)) }); }
       if (b.type === "tool_result") { if (!s.located) try { locate(s); } catch {} follow(s, movedTo(st, e)); }
     }
   };
@@ -310,32 +387,40 @@ function run(m, node, turn) {
       session = e.session_id;
       if (!own.has(session)) { own.add(session); fs.appendFile(OWN, session + "\n", () => {}); }
     }
-    if (e.type === "system" && e.subtype === "compact_boundary") turn.compacted = true;
+    if (e.type === "system" && e.subtype === "compact_boundary") { turn.compacted = true; turn.knows = null; }   // the summary may have lost the shared context
     if (e.type === "stream_event") {
       const ev = e.event;
+      if (ev.type === "message_start" && ev.message?.usage) { model = ev.message.model; count(main, calls, calling = ev.message.id, ev.message.usage, already); }
+      if (ev.type === "message_delta" && ev.usage && calling) count(main, calls, calling, ev.usage, already);
       if (ev.type === "content_block_start" && ev.content_block.type === "text" && turn.reply) add("\n\n");
       if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") add(ev.delta.text);
     }
     if (e.type === "assistant") {
       const u = e.message.usage;
-      if (u) turn.tokens = size(u);
-      for (const b of e.message.content) if (b.type === "tool_use") { const st = Sessions.step(b, turn.place.folder); turn.tools.push(st); tellTool(st); if (b.name === "SendMessage") st.to = b.input?.to; }
+      if (u) count(main, calls, e.message.id, u, already);
+      for (const b of e.message.content) if (b.type === "tool_use") { const st = begun(b, main); if (b.name === "SendMessage") st.to = b.input?.to; } else if (b.type === "text") keepShown(m, node, turn);
     }
     if (e.type === "user" && Array.isArray(e.message?.content)) for (const b of e.message.content) {
       const st = b.type === "tool_result" && turn.tools.find(t => t.id === b.tool_use_id);
       if (!st) continue;
-      Sessions.outcome(st, b); tellTool(st);
+      ended(st, b, main); tellTool(st);
       follow(main, movedTo(st, e));
       const s = st.to && !st.error && job.subs.get(st.to);
       if (s && s.turn.sent === "waiting") { s.turn.sent = "passed"; tell(m, { type: "turn", node: s.node.id, turn: s.turn }); }
     }
-    if (e.type === "result") { result = e; job.idle = true; settle(0); }
+    if (e.type === "result") {
+      // The total Claude Code gives includes the chat it resumed, so only what is new since its last result is added.
+      const since = Object.values(e.model_usage_since_last_result || {}), size = (e.modelUsage?.[model] || Object.values(e.modelUsage || {})[0])?.contextWindow;
+      if (size) turn.window = size;
+      if (turn.spent && since.length) turn.spent.cost = (turn.spent.cost || 0) + since.reduce((s, x) => s + (x.costUSD || 0), 0);
+      if (turn.spent) tell(m, { type: "spent", node: node.id, turn: turn.id, tokens: turn.tokens, window: turn.window, spent: turn.spent });
+      result = e; job.idle = true; settle(0); }
   };
   readLines(child.stdout, l => { let e; try { e = JSON.parse(l); } catch { problem += l + "\n"; return; } onEvent(e); });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", d => problem = (problem + d).slice(-4000));
   child.stdin.on("error", () => {});
   send({ type: "control_request", request_id: "start", request: { subtype: "initialize" } });
-  const more = [...(files.length ? Files.blocks(m.id, files, pathsOnly) : []), ...(moved ? [{ type: "text", text: moved }] : [])];
+  const more = [...(files.length ? Files.blocks(m.id, files, pathsOnly) : []), ...(moved ? [{ type: "text", text: moved }] : []), ...(note ? [{ type: "text", text: note }] : [])];
   send({ type: "user", message: { role: "user", content: more.length ? [...more, { type: "text", text: prompt }] : prompt } });
 
   const finish = failure => {
@@ -355,7 +440,7 @@ function run(m, node, turn) {
       if (!turn.reply) turn.reply = result.result || (turn.compacted ? "The chat so far was summarised to free up context." : "");
     } else if (job.stopped) { turn.status = "stopped"; turn.session = result ? session : null; }   // a clean stop keeps its context
     else { turn.status = "failed"; turn.error = why || "Claude Code stopped without an answer."; }
-    turn.unseen = turn.status !== "stopped";
+    turn.spent ??= null; turn.unseen = turn.status !== "stopped"; keepShown(m, node, turn);
     save(m); tell(m, { type: "turn", node: node.id, turn });
   };
   child.on("error", e => finish(e.code === "ENOENT"
@@ -426,11 +511,28 @@ function goodFolder(m, folder) {
   need(at?.repo && at.repo === Trees.where(home).repo, "That folder is not part of this project."); return folder;
 }
 
+const goodContext = s => { need(s.length <= 50000, "Context can be up to 50,000 characters.", 413); return s.trim(); };
+
 function tellBoxes(m) {
   const turns = m.nodes.flatMap(n => n.turns).filter(t => t.box);
   m.boxes = (m.boxes || []).filter(b => turns.some(t => t.box === b.id));
   tell(m, { type: "boxes", boxes: m.boxes, inside: Object.fromEntries(turns.map(t => [t.id, t.box])) });
 }
+
+const Guide = openGuide({ folderOf,  dir: path.join(DATA, "guide"), maps, claude: CLAUDE, extra, env: childEnv, readLines, tellBoxes, save, hosts: () => hosts(),
+  own: id => { if (!own.has(id)) { own.add(id); fs.appendFile(OWN, id + "\n", () => {}); } },
+  tellAll: data => { for (const list of listeners.values()) for (const res of list) write(res, data); },
+  tellPage: (page, data) => { const res = [...listeners.values()].flatMap(list => [...list]).filter(res => res.page === page); res.forEach(r => write(r, data)); return res.length > 0; } });
+const guideActions = {
+  ask(b) {
+    const prompt = need(text(b.prompt, 20000), "Write a question first."); need(goodId(b.page), "Bad page id."); need(goodName(b.model), "Unknown model.");
+    need(!Guide.busy(), "The guide is still working on your last question.", 409); Guide.ask({ prompt, page: b.page, model: b.model, at: { map: b.map, chat: b.chat } });
+  },
+  stop() { Guide.stop(); },
+  clear() { Guide.clear(); },
+  undo(b) { need(!Guide.busy(), "Wait for the guide to finish first.", 409); need(Guide.undo(b.turn), "There is nothing to undo.", 404); },
+  go(b) { need(goodId(b.page) && goodId(b.id), "Bad id."); try { Guide.go(b.page, { id: b.id }); } catch { throw new Refused(404, "That chat is gone."); } },
+};
 
 const actions = {
   "POST maps"() {
@@ -458,6 +560,7 @@ const actions = {
         m.nodes.push(node); left = left.filter(x => x !== a); more = true; break;
       }
     }
+    for (const n of m.nodes) for (const t of n.turns) { for (const st of t.tools) keepPictures(m, st); keepShown(m, n, t); }
     maps.set(m.id, m); save(m); return { id: m.id };
   },
   // Adds a turn to `node`. If that node does not exist yet it is created under `parent`, after turn `from`.
@@ -566,6 +669,7 @@ const actions = {
     if (typeof b.title === "string") box.title = text(b.title, 200);
     for (const k of ["color", "ink"]) if (k in b) box[k] = b[k] || null;
     if (typeof b.small === "boolean") box.small = b.small;
+    if (typeof b.context === "string") box.context = goodContext(b.context) || undefined;
     for (const t of add) t.box = box.id;
     for (const t of b.gone ? turns : pick(b.out)) if (t.box === box.id) t.box = null;
     tellBoxes(m); save(m); return { ok: true };
@@ -599,7 +703,7 @@ const actions = {
     for (const n of m.nodes) if (gone.has(n.id)) stop(n.turns.at(-1).id);
     for (const n of m.nodes) if (gone.has(n.id)) for (const t of n.turns) {
       if (t.file) fs.rmSync(path.join(IMPORTS, t.file), { force: true });
-      for (const f of t.files || []) Files.remove(m.id, f.id);
+      for (const f of Files.filesOf(t)) Files.remove(m.id, f.id);
     }
     m.nodes = m.nodes.filter(n => !gone.has(n.id));
     if (m.nodes.length) { tellBoxes(m); save(m); } else { maps.delete(m.id); fs.rmSync(fileOf(m), { force: true }); fs.rmSync(importOf(m), { force: true }); Files.removeAll(m.id); }
@@ -615,6 +719,9 @@ async function body(req) {
 }
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2" };
+// Pages Claude made run in frame.html. The browser treats it as another site, so they cannot reach this app or its data.
+const CDN = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com";
+const FRAME = `sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: ${CDN}; style-src 'unsafe-inline' ${CDN} https://fonts.googleapis.com; font-src data: ${CDN} https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`;
 const hosts = () => { const p = server.address().port; return [`localhost:${p}`, `127.0.0.1:${p}`]; };
 
 const server = http.createServer(async (req, res) => {
@@ -625,16 +732,25 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.origin) need(hosts().some(h => req.headers.origin === "http://" + h), "Not allowed.", 403);
 
     const url = new URL(req.url, "http://localhost"), [, api, kind, id, action, part] = url.pathname.split("/");
+    // The guide's tools. Its Claude Code finds the secret address in a file only this user can read.
+    if (api === "mcp") { need(req.method === "POST" && !req.headers.origin, "Not found.", 405); const r = await Guide.mcp(kind, await body(req)); res.writeHead(r.status, { "content-type": "application/json" }); return res.end(r.body ? JSON.stringify(r.body) : ""); }
     if (api !== "api") {
       const file = path.join(PUBLIC, path.normalize(decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname)));
       need(file.startsWith(PUBLIC + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile(), "Not found.", 404);
       res.writeHead(200, {
         "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-cache", "x-content-type-options": "nosniff",
-        "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "content-security-policy": file === path.join(PUBLIC, "frame.html") ? FRAME : "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       });
       return fs.createReadStream(file).pipe(res);
     }
     if (kind === "sessions" && req.method === "GET") return json(200, { sessions: Sessions.list(own) });
+    if (kind === "context" && req.method === "POST") {
+      const { text } = await body(req); need(typeof text === "string", "Expected text."); everyChat = goodContext(text);
+      fs.writeFileSync(CONTEXT + ".tmp", everyChat); fs.renameSync(CONTEXT + ".tmp", CONTEXT);
+      for (const list of listeners.values()) for (const res of list) write(res, { type: "context", text: everyChat });
+      return json(200, { ok: true });
+    }
+    if (kind === "guide") { const act = need(req.method === "POST" && Object.hasOwn(guideActions, id || "") && guideActions[id], "Not found.", 404); act(await body(req)); return json(200, { ok: true }); }
     if (kind === "import" && req.method === "POST") return json(200, actions["POST import"](await body(req)));
     need(kind === "maps", "Not found.", 404);
     if (!id) {
@@ -646,7 +762,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && action === "events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       if (!listeners.has(id)) listeners.set(id, new Set());
-      listeners.get(id).add(res); write(res, { type: "map", map: m, home: homeOf(m), usage });
+      res.page = url.searchParams.get("page");
+      listeners.get(id).add(res); write(res, { type: "map", map: m, home: homeOf(m), usage, guide: Guide.state(), context: everyChat });
+      recall(m).catch(e => console.error("Could not look up usage: " + e.message));
       const beat = setInterval(() => res.write(": hi\n\n"), 25000);
       return req.on("close", () => { clearInterval(beat); listeners.get(id).delete(res); });
     }
@@ -656,10 +774,11 @@ const server = http.createServer(async (req, res) => {
       need(goodId(part) && Files.find(id, part), "That file is gone.", 404); return json(200, await Files.addView(id, part, req));
     }
     if (action === "files" && req.method === "GET") {
-      const f = need(goodId(part) && Files.find(id, part), "That file is gone.", 404), small = f.view && url.searchParams.has("view");
-      // Only images and PDFs open in the browser. Anything else, such as a web page, is downloaded and never run here.
-      res.writeHead(200, { "content-type": small ? "image/jpeg" : f.type || "application/octet-stream", "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400",
-        "content-disposition": `${f.type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16))}` });
+      const f = need(goodId(part) && Files.find(id, part), "That file is gone.", 404), small = f.view && url.searchParams.has("view"), drawing = !f.type && /\.svg$/i.test(f.name);
+      // Only images and PDFs open in the browser, and an SVG without its scripts. Anything else, such as a web page, is downloaded and never run here.
+      res.writeHead(200, { "content-type": small ? "image/jpeg" : drawing ? "image/svg+xml" : f.type || "application/octet-stream",
+        "cross-origin-resource-policy": "same-origin", ...(drawing ? { "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}), "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400",
+        "content-disposition": `${f.type || drawing ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16))}` });
       return fs.createReadStream(small ? Files.viewOf(id, part) : f.file).pipe(res);
     }
     if (req.method === "GET" && action === "catalog") return json(200, await catalog(folderOf(m), url.searchParams.has("fresh")));
@@ -682,7 +801,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`Folder: ${FOLDER}`);
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => {
-  for (const j of running.values()) j.child.kill();
+  for (const j of running.values()) j.child.kill(); Guide.stop();
   for (const m of maps.values()) if (m.nodes.some(n => n.turns.at(-1)?.status === "running")) save(m);
   process.exit(0);
 });

@@ -20,6 +20,39 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 
 This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
+## The guide
+
+The guide is a separate Claude that sees every chat on every map and how they branch. Press "Guide", or Ctrl+A and then `g`, and ask for example:
+
+- "Take me to where I learned about compound interest." It opens that chat, on another map if need be, scrolls to the passage and marks it for a few seconds.
+- "Move all conversations where I talked about taxes into a box named Taxes." It makes the box or uses the one with that name. A box holds chats of one map, so if chats on several maps fit, each map gets its own.
+- "What did I decide about the database?" It answers with links to the chats.
+- "Which worktrees are not merged yet?" It lists the ones with commits or uncommitted changes that the main branch does not have, whether merging would conflict, and the chats that worked there.
+
+What to know about it:
+
+- **It moves whole chats.** If one turn in a long chat fits, the whole chat goes in the box. A chat is in one box at a time, so it leaves the one it was in.
+- **"Undo box changes"** under an answer puts the boxes back. Changes you made yourself since then stay.
+- **It can read project files** when a question needs them: those in the folders your maps work in and in their worktrees. Finding and sorting chats does not use them. The panel shows each file it opens. Files that git ignores are left out, and so are common names for secrets, such as `.env` or `*.pem`.
+- **What counts as merged:** it tries the merge without touching your folders. If that would change nothing, the work is merged, also when it was squashed into one commit. The main branch on your computer counts, and the one on GitHub as of your last `git fetch`.
+- **It cannot change anything but boxes.** It cannot edit files, merge, write in chats or delete them, and it has no access to the web or your MCP servers.
+- **It searches the text of prompts and replies,** trying related words, and reads the chats that look right. It does not see the steps Claude took or what is inside attachments. Claude Code chats have to be imported first.
+- **It uses your plan.** Reading many long chats takes more of it. The model is chosen in the panel and starts as Sonnet.
+- It remembers what you said to it until you press "Clear".
+
+## Shared context
+
+Write down once what your chats should know: facts, decisions, how you like answers. Press "Context", or Ctrl+A and then `c`.
+
+- **Every chat, on every map** is one text that all chats get.
+- **A box** can have its own, for the chats in it, on top of the first. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
+
+After a change, each chat gets the new version with its next prompt, including old and imported chats and agents you write to. It replaces the version the chat had, and clearing it tells the chat that it is gone. The same happens when a chat is moved into, out of or between boxes with context. A chat that is working when you save gets it with your next prompt there.
+
+The text is sent only when it changed for that chat, so it does not cost anything again on every prompt. It is sent once more after a chat was summarised to free up space, and after a `/` command, which may not pass it on. "Sent with your shared context" above a prompt shows what went along.
+
+Removing a box deletes its context, and so does taking out its last chat. The guide does not get shared context. The text for every chat is in `data/context.md`; change it in the app, because the file is read only when the server starts.
+
 ## Status
 
 On the map, a label under a card shows where it stands:
@@ -29,18 +62,33 @@ On the map, a label under a card shows where it stands:
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
 
+## Usage
+
+Select one or more cards on the map and a score card in the bottom right corner shows what they used. If other cards follow from them, a second column adds every branch and agent underneath. It updates while Claude works. Click its title to shrink it to one line.
+
+| Line | What it counts |
+| --- | --- |
+| Context now | How much Claude had in front of it at the end of the last turn, out of the most it can take. For several cards, the largest one, because branches share their history |
+| Fed in at the start | What the first turn on the card was given: instructions, tools and everything said before it |
+| Tokens in | Everything sent to Claude, split into new and from cache (sent before and remembered). Each call sends the whole context again, so this grows much faster than the context |
+| Tokens out | Everything Claude wrote, thinking included |
+| Calls | How often Claude was called. Every round of tool use is another call |
+| At API prices | What it would cost with an API key. Your plan covers it. Agents are counted with the chat that started them, so an agent's own card shows "–" |
+
+Tries that failed or were stopped count too, as far as Claude Code reported them. For turns from before this was added, the tokens are looked up in Claude Code's saved chats, without a price ("over $1.20" means some turns have none). Turns it has already deleted are listed as "without a record".
+
 ## Boxes
 
 A box is a named frame around cards on the map.
 
 - **Make one:** press "Draw box" and drag over the cards, or select cards and press "Box". Then type a name. A card counts as inside when its middle is. Shift-drag over the canvas selects cards without making a box.
-- **Outline** and **Text**, shown when you point at the box, color its frame and its name.
+- **The two dots,** shown when you point at the box, color its frame and its name.
 - **Change what is in it:** drag a corner. Cards that would join are outlined and cards that would leave fade. When you let go, the box fits itself to its cards and moves the others outside. "Take out of box" does the same for selected cards.
 - **It follows its cards.** Opening, closing or adding chats resizes it. New prompts and branches from a chat in a box start in the same box.
 - **Minimize** (−) shrinks it to its name. Arrows lead from it to any chats that follow from it but are not inside. A dot shows if a chat inside is working, needs you or finished. Click it to open it again.
 - **Remove box** leaves the chats alone.
 
-A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them.
+A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them, except for the [shared context](#shared-context) you give a box.
 
 ## Keyboard commands
 
@@ -53,6 +101,8 @@ Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal pr
 | ↑ or `k` | the chat this one branched from |
 | ↓ or `j` | a chat that branched from this one: the one you came up from, or else the leftmost |
 | ← or `h`, → or `l` | the next chat on the same level |
+
+`g` opens and closes [the guide](#the-guide). `c` opens the [shared context](#shared-context).
 
 After a move you can keep pressing these keys without Ctrl+A, as long as you do not pause (0.7 seconds). In a text field only the arrow keys do this, so you can start typing.
 
@@ -95,6 +145,18 @@ Use the paperclip, paste into the prompt box, or drop files on the page or on a 
 - Claude sees images, PDFs up to 10 MB and text files up to 60 kB directly. Large images are shown to it at 2,000 pixels.
 - For every file Claude also gets the path of the full copy, so it can open other types with its tools or copy a file into your project. With tools set to "None", it cannot open those.
 - Files are copied to `data/files/`. Deleting a chat deletes its files.
+
+## Pictures, drawings and pages
+
+Claude can show things inside a reply. Ask for a chart, a diagram or a small interactive page, or for a file in the project to be shown.
+
+- **What it can show:** images (PNG, JPEG, GIF, WebP), SVG drawings and HTML pages with working scripts. PDFs get a link that opens them. Images from the web are links too, because loading one tells that site you are reading the chat.
+- **Code, Enlarge and Download** are under each one. "Code" is for drawings and pages only.
+- **Pictures from tools,** such as screenshots, appear above the reply. Pictures Claude only opened are inside its steps.
+- **Files are copied** to `data/files/` when Claude shows them, up to 50 MB each, so an old reply looks the same after the file changes or is deleted. Deleting a chat deletes the copies.
+- **Pages are walled off** from Idea flow, your files and the network. They can load scripts, styles and fonts from cdnjs, jsdelivr and unpkg, and Google Fonts. They cannot save anything, and a page that needs other files next to it, such as its own `style.css`, shows without them.
+
+Chats begun before this was added show these too, but Claude has not been told about it there. Ask it to put an `svg` or `html` code block in its reply.
 
 ## Colors and highlights
 
@@ -143,7 +205,7 @@ Measured with Sonnet, Claude Code 2.1.357, no CLAUDE.md or MCP servers. Your own
 | Read files and search the web | 7,100 |
 | Everything (default) | 21,000, the same as Claude Code itself |
 
-Idea flow itself adds 66 tokens, a short note about how replies are displayed, and in a git project about 35 more about worktrees. Each prompt also takes about a second to start. A branch reuses the prompt cache of the chat it came from. Switching model does not, so the new model reads the whole history afresh once.
+Idea flow itself adds about 230 tokens, a note about how replies are displayed and how to show pictures and pages, and in a git project about 35 more about worktrees. Each prompt also takes about a second to start. A branch reuses the prompt cache of the chat it came from. Switching model does not, so the new model reads the whole history afresh once.
 
 ## How separate contexts work
 
@@ -154,11 +216,17 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 ## Files
 
 - `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
-- `files.js`: keeps attached files and turns them into what Claude is given
+- `files.js`: keeps attached files and what Claude shows, and turns attachments into what Claude is given
 - `worktrees.js`: finds, makes and tells apart git worktrees
+- `context.js`: works out which shared context a chat has yet to be given
+- `guide.js`: the guide and its tools for finding chats and changing boxes. Its talk is kept in `data/guide/`
+- `project.js`: what the guide can read of a project: unmerged worktrees and files
 - `sessions.js`: finds and reads saved Claude Code chats
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes
+- `public/guide.js`: the guide's panel
+- `public/show.js`: pictures, drawings and pages in replies
+- `public/frame.html`: where pages Claude made run, walled off from the rest
 - `public/sample.js`: what you see when `public/index.html` is opened without the server
 - `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, Instrument Sans
 - `npm test`: server tests, using a stand-in for Claude

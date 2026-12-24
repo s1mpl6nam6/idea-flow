@@ -1,4 +1,4 @@
-// Files attached to prompts. Each is kept in data/files/<map>/<id>/<its name>. Images that are too large for Claude
+// Files attached to prompts, and what Claude showed in its replies. Each is kept in data/files/<map>/<id>/<its name>. Images that are too large for Claude
 // also have a smaller copy, made by the page, in data/files/<map>/<id>.view.jpg.
 const fs = require("node:fs"), path = require("node:path"), { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
@@ -23,6 +23,9 @@ function cleanName(name) {
   return s;
 }
 
+// Everything kept for a turn: what the person attached, what the reply shows, and pictures that tools gave back.
+const filesOf = t => [...(t.files || []), ...Object.values(t.shown || {}), ...(t.tools || []).flatMap(s => s.pics || [])];
+
 module.exports = root => {
   const dir = map => path.join(root, map), viewOf = (map, id) => path.join(dir(map), id + ".view.jpg");
   async function write(stream, file) {
@@ -43,6 +46,13 @@ module.exports = root => {
     const id = randomUUID(), folder = path.join(dir(map), id); fs.mkdirSync(folder, { recursive: true });
     try { await write(stream, path.join(folder, cleanName(name))); } catch (e) { fs.rmSync(folder, { recursive: true, force: true }); throw e; }
     return info(find(map, id));
+  }
+  // Keeps a copy of something Claude shows: a file on this computer, or the data itself.
+  function keep(map, name, from) {
+    if ((Buffer.isBuffer(from) ? from.length : fs.statSync(from).size) > MAX) throw tooBig();
+    const id = randomUUID(), folder = path.join(dir(map), id), file = path.join(folder, cleanName(name)); fs.mkdirSync(folder, { recursive: true });
+    try { Buffer.isBuffer(from) ? fs.writeFileSync(file, from) : fs.copyFileSync(from, file); return info(find(map, id)); }
+    catch (e) { fs.rmSync(folder, { recursive: true, force: true }); throw e; }
   }
   async function addView(map, id, stream) {
     await write(stream, viewOf(map, id));
@@ -79,7 +89,7 @@ module.exports = root => {
     let dirs = []; try { dirs = fs.readdirSync(root); } catch {}
     for (const map of dirs) {
       if (!maps.has(map) && known(map)) continue;     // a map that could not be read keeps its files
-      const used = new Set((maps.get(map)?.nodes || []).flatMap(n => n.turns.flatMap(t => (t.files || []).map(f => f.id))));
+      const used = new Set((maps.get(map)?.nodes || []).flatMap(n => n.turns.flatMap(t => filesOf(t).map(f => f.id))));
       for (const f of fs.readdirSync(dir(map))) {
         const id = f.replace(/\.view\.jpg$/, "");
         try { if (!used.has(id) && Date.now() - fs.statSync(path.join(dir(map), f)).mtimeMs > 864e5) remove(map, id); } catch {}
@@ -87,5 +97,5 @@ module.exports = root => {
       try { fs.rmdirSync(dir(map)); } catch {}        // only goes if it is empty
     }
   }
-  return { add, addView, blocks, dir, find, info, remove, sweep, viewOf, removeAll: map => fs.rmSync(dir(map), { recursive: true, force: true }) };
+  return { add, addView, blocks, dir, filesOf, find, info, keep, remove, sweep, viewOf, removeAll: map => fs.rmSync(dir(map), { recursive: true, force: true }) };
 };

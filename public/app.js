@@ -8,7 +8,8 @@ const CLOSED_W = 420, CLOSED_H = 150, CELL_H = 36, HANG = 43, SHEET = 5, GRID = 
 const MINI_W = 168, MINI_H = 30;                            // an archived card
 const GAP_X = 90, GAP_Y = 150, BEND = 76;
 const TOP = 84, FOOT = 96, SIDE = 28;
-const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2));
+const room = () => innerWidth - Guide.width();             // the part of the window that the guide's panel leaves free
+const openW = () => Math.max(300, Math.min(640, room() - SIDE * 2));
 const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG));
 
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
@@ -351,7 +352,7 @@ $("places").onclose = () => { placing = null; };
 
 // n.files = what is attached to the prompt being written: { key, name, size, done } and, once saved, what the server says about it
 const bytes = b => b < 1000 ? `${b} B` : b < 1e6 ? `${Math.round(b / 1000)} kB` : `${(b / 1e6).toFixed(1)} MB`;
-const isImage = f => !!f.view || !!f.type?.startsWith("image/");
+const isImage = f => !!f.view || !!f.type?.startsWith("image/") || /\.svg$/i.test(f.name);
 const fileUrl = (f, view) => `/api/maps/${mapId}/files/${f.id}${view ? "?view" : ""}`;
 const picture = f => `<img src="${esc(fileUrl(f, true))}" alt="${esc(f.name)}" draggable="false">`;
 function fillChips(form, n) {
@@ -362,6 +363,8 @@ function showChips(n) {
   for (const f of forms(n)) fillChips(f, n);
   if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
 }
+const fileLinks = list => list.map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+const looked = s => s.name === "Read" && !!s.pics?.length;
 async function upload(url, data) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data }), out = await res.json();
   if (!res.ok) throw new Error(out.error); return out;
@@ -471,9 +474,9 @@ function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
-  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
     <div class="who">${n.sub ? esc(agentName(n)) : "Claude"}</div><details class="steps" hidden><summary></summary><div></div></details>
-    <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
+    <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
 // Prompts used to be shown with a ">" in front, and saved highlights still count it.
@@ -487,18 +490,29 @@ function fillTurn(el, n, t) {
   part("you", JSON.stringify(lit("prompt")), box => { box.textContent = t.prompt; highlight(box, lit("prompt").map(inPrompt)); });
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
-  part("files", (t.files || []).map(x => x.id).join() || "-", box => {
-    box.innerHTML = (t.files || []).map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
+  part("told", t.told ? JSON.stringify(t.told) : "-", box => {
+    box.hidden = !t.told; if (!t.told) return; const { every, box: inside, title } = t.told;
+    box.querySelector("summary").textContent = every || inside ? "Sent with your shared context" : "Told that the shared context is gone";
+    box.querySelector("div").innerHTML = [["Every chat", every], [title ? `Box “${title}”` : "Its box", inside]].filter(x => x[1]).map(([who, s]) => `<b>${esc(who)}</b><pre>${esc(s)}</pre>`).join("");
   });
-  part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "")).join() + t.status, box => {
+  part("files", (t.files || []).map(x => x.id).join() || "-", box => {
+    box.innerHTML = fileLinks(t.files || []);
+  });
+  part("steps", tools.map(s => s.name + (s.out?.length ?? "") + (s.error ? "!" : "") + (s.pics?.length || "")).join() + t.status, box => {
     box.hidden = !tools.length; if (!tools.length) return;
     const open = new Set([...box.querySelectorAll("div>details[open]")].map(d => d.dataset.i)), now = tools.at(-1);
     box.querySelector("summary").textContent = t.status === "running" ? `${toolName(now.name)} ${now.about}` : plural(tools.length, "step");
-    box.querySelector("div").innerHTML = tools.map((s, i) => `<details data-i="${i}"${open.has(String(i)) ? " open" : ""}><summary class="${s.error ? "bad" : ""}"><b>${esc(toolName(s.name))}</b> ${esc(s.about)}</summary>${diff(s)}${s.out ? `<pre class="out">${esc(s.out)}</pre>` : ""}</details>`).join("");
+    box.querySelector("div").innerHTML = tools.map((s, i) => `<details data-i="${i}"${open.has(String(i)) ? " open" : ""}><summary class="${s.error ? "bad" : ""}"><b>${esc(toolName(s.name))}</b> ${esc(s.about)}</summary>${diff(s)}${s.out ? `<pre class="out">${esc(s.out)}</pre>` : ""}${looked(s) ? `<div class="files">${fileLinks(s.pics)}</div>` : ""}</details>`).join("");
   });
-  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || "") + JSON.stringify(lit("reply")), box => {
+  // What tools made, such as screenshots, is in plain sight. Pictures Claude only opened are with the step. Of an artifact published again, the last one counts.
+  const made = tools.filter((s, i) => s.pics?.length && !looked(s) && !(s.name === "Artifact" && tools.slice(i + 1).some(x => x.name === s.name && x.about === s.about && x.pics))).flatMap(s => s.pics);
+  part("made", made.map(f => f.id).join() || "-", box => {
+    box.innerHTML = `<div class="files">${fileLinks(made.filter(isImage))}</div>`;
+    for (const f of made) if (!isImage(f)) box.append(Show.make({ kind: "file", href: f.name }, { files: { [f.name]: f }, url: fileUrl }));
+  });
+  part("reply", t.reply + "\u0000" + kids.map(k => k.id).join() + (next?.quote || "") + JSON.stringify(lit("reply")) + Object.values(t.shown || {}).map(f => f.id).join() + (t.status === "running"), box => {
     const sel = getSelection(); if (!sel.isCollapsed && box.contains(sel.anchorNode)) return false;
-    Text.render(box, t.reply);
+    Text.render(box, t.reply, { files: t.shown || {}, url: fileUrl, busy: t.status === "running" });
     for (const k of kids) if (k.turns[0].quote) Text.mark(box, k.turns[0].quote, { q: k.id });
     if (next?.quote) Text.mark(box, next.quote, { q: "" });       // followed up inside the same chat
     highlight(box, lit("reply"));
@@ -890,7 +904,7 @@ function frameOn(list, max = 1) {
   if (!list.length) return { ...cam };
   const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w));
   const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + HANG));
-  const w = innerWidth - SIDE * 2, h = innerHeight - TOP - FOOT;
+  const w = room() - SIDE * 2, h = innerHeight - TOP - FOOT;
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
   return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
@@ -906,7 +920,7 @@ function home(n) {
 // Leaves the view alone if the card will be fully readable where it is, so chats can sit side by side.
 function reveal(n) {
   const x = n.x + (n.w - n.to.w) / 2, y = n.y, X = cam.x + x * cam.k, Y = cam.y + y * cam.k;
-  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
+  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < room() && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
   untouched = false;
   animate(fits ? { camera: null, pin: n } : { camera: frameOn([n]), pin: null });
 }
@@ -916,7 +930,7 @@ function zoomAt(k, x, y) {
   cam.x = x - (x - cam.x) * k / cam.k; cam.y = y - (y - cam.y) * k / cam.k; cam.k = k; draw();
 }
 function zoomBy(f) {
-  const k = clampK(cam.k * f), x = innerWidth / 2, y = innerHeight / 2; untouched = false;
+  const k = clampK(cam.k * f), x = room() / 2, y = innerHeight / 2; untouched = false;
   animate({ camera: { k, x: x - (x - cam.x) * k / cam.k, y: y - (y - cam.y) * k / cam.k } });
 }
 
@@ -942,8 +956,47 @@ function paint() {
   $("timeline").hidden = total < 2;
   $("step").max = total; $("step").value = step;
   $("count").textContent = `${grouped ? "Card" : "Chat"} ${step} of ${total}`;
-  showShape();
+  showShape(); showScore();
 }
+
+/* the score card: what the selected cards used, and with everything under them */
+
+const short = n => n < 1000 ? String(n) : n < 99950 ? (n / 1000).toFixed(1).replace(".0", "") + "k" : n < 999500 ? Math.round(n / 1000) + "k" : (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M";
+function addUp(cards) {
+  const all = { calls: 0, fresh: 0, read: 0, write: 0, out: 0, think: 0, cost: null, turns: 0, unknown: 0, unpriced: 0 };
+  for (const n of cards) for (const t of n.turns) {
+    const s = t.spent; all.turns++;
+    if (!s) { if (t.status !== "running") all.unknown++; continue; }
+    for (const k of ["calls", "fresh", "read", "write", "out", "think"]) all[k] += s[k] || 0;
+    if (s.cost != null) all.cost += s.cost;
+    else if (t.status !== "running" && !(n.sub && t.rewrite)) all.unpriced++;      // agents are priced with the chat that started them
+  }
+  return all;
+}
+const scoreOpen = () => (store.get("score") || (innerWidth < 700 ? "closed" : "open")) === "open";
+function showScore() {
+  const list = view === "map" ? selected() : [], box = $("score"); box.hidden = !list.length; if (!list.length) return;
+  const more = [...new Set(list.flatMap(n => [n, ...below(n)]))].filter(n => n.turns.length), one = addUp(list), all = more.length > list.length && addUp(more);
+  const open = scoreOpen(), total = s => s.fresh + s.read + s.write;
+  $("score-top").setAttribute("aria-expanded", open); $("score-body").hidden = !open;
+  $("score-top").querySelector("span").textContent = open ? `${list.length > 1 ? `${list.length} cards, ` : ""}${plural(one.turns, "turn")}` : `${short(total(one))} in, ${short(one.out)} out`;
+  if (!open) return;
+  // Contexts do not add up, since branches share their history. Of several cards the largest is shown.
+  const end = list.map(n => n.turns.findLast(t => t.tokens)).filter(Boolean).sort((a, b) => b.tokens - a.tokens)[0], first = list.length === 1 && list[0].turns[0].spent?.first;
+  const full = end?.window && Math.min(100, end.tokens / end.window * 100);
+  const price = s => s.cost == null ? "–" : (s.unpriced || s.unknown ? "over " : "") + (s.cost < 0.01 ? (s.unpriced || s.unknown ? "$0" : "under $0.01") : "$" + s.cost.toFixed(2));
+  const row = (name, tip, value, sub) => `<tr${sub ? ' class="sub"' : ""} title="${esc(tip)}"><th scope="row">${name}</th><td>${value(one)}</td>${all ? `<td>${value(all)}</td>` : ""}</tr>`;
+  const missing = (all || one).unknown;
+  $("score-body").innerHTML = (end ? `<div class="context" title="How much Claude had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
+    + `<table>${all ? `<thead><tr><td></td><th scope="col">Selected</th><th scope="col" title="The selected cards and every branch and agent that follows from them">With ${more.length - list.length} under</th></tr></thead>` : ""}<tbody>`
+    + row("Tokens in", "Everything sent to Claude. Each call sends the whole context again, so this grows much faster than the context.", s => short(total(s)))
+    + row("New", "Read for the first time", s => short(s.fresh + s.write), true) + row("From cache", "Sent before and remembered, which counts for about a tenth", s => short(s.read), true)
+    + row("Tokens out", "Everything Claude wrote: replies, tool calls and thinking", s => short(s.out)) + row("Thinking", "The part of it that was thinking", s => short(s.think), true)
+    + row("Calls", "How often Claude was called. Every round of tool use is another call.", s => s.calls.toLocaleString("en-US"))
+    + row("At API prices", "What this would cost with an API key. Your plan covers it. Agents are counted with the chat that started them.", price)
+    + `</tbody></table>${missing ? `<p class="gap">${plural(missing, "turn")} without a record, not counted</p>` : ""}`;
+}
+$("score-top").onclick = () => { store.set("score", scoreOpen() ? "closed" : "open"); showScore(); };
 
 function pick(n) { picked = n; paint(); }
 function setOpen(n, on) {
@@ -1010,6 +1063,22 @@ function showSource(n, turnId) {
   (m || box)?.scrollIntoView({ block: "center", inline: "nearest" }); stage.scrollTo(0, 0);
 }
 
+// Takes the person to a turn, or a box, that the guide found. It may be on another map, which has to load first.
+let going = null;
+function arrive() {
+  const to = going; if (!to || to.map !== mapId) return; going = null;
+  if (Guide.covers()) Guide.open(false);
+  const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
+  if (to.box) { const b = boxes.find(b => b.id === to.box); if (b) goToBox(b); return back(); }
+  const n = to.turn && byTurn(to.turn); if (!n) return back();
+  goTo(n); n.fresh = false; back();
+  const el = (view === "read" ? $("column") : n.chat)?.querySelector(`[data-turn="${to.turn}"]`); if (!el) return;
+  for (const box of to.quote ? [el.querySelector(".reply"), el.querySelector(".you")] : []) if (!el.querySelector("mark[data-found]")) Text.mark(box, to.quote.replace(/\*\*|`/g, ""), { found: "" });
+  const marks = [...el.querySelectorAll("mark[data-found]")];
+  (marks[0] || el).scrollIntoView({ block: marks.length ? "center" : "start" }); stage.scrollTo(0, 0); el.classList.toggle("found", !marks.length);
+  setTimeout(() => { el.classList.remove("found"); for (const m of marks) { const up = m.parentNode; m.replaceWith(...m.childNodes); up?.normalize(); } }, 6000);
+}
+
 /* ---------- talking to the server ---------- */
 
 let noticeTimer = 0;
@@ -1070,6 +1139,12 @@ function discard(n) {
   if (view === "read") setFocus(up);
 }
 
+// A picture or page got its size after it was drawn, so the card it is on may need to grow.
+document.addEventListener("grown", e => {
+  const n = byId(e.target.closest(".node")?.dataset.id); if (!n?.opened) return;
+  const was = n.fh, at = n.chat.scrollTop; measure(n); n.chat.scrollTop = at; if (was !== n.fh) { layout(); animate(); }
+});
+
 let dirty = new Map(), dirtyTimer = 0;
 const inTrail = n => { for (let a = focus; a; a = starts(a) ? null : a.up) if (a === n) return true; return false; };
 // Streamed text arrives faster than it is worth redrawing.
@@ -1092,7 +1167,13 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); },
+  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = e.context || ""; showContext(); arrive(); },
+  context({ text }) { everyChat = text; showContext(); },
+  ...Guide.on,
+  guideGo(e) {
+    going = e; if (e.map === mapId) return arrive();
+    if ([...$("maps").options].some(o => o.value === e.map)) openMap(e.map); else listMaps(e.map).catch(() => {});      // made in another window
+  },
   boxes({ boxes: list, inside }) {
     for (const n of nodes) for (const t of n.turns) t.box = inside[t.id] || null;
     fillBoxes(list); if (picked && !shown(picked)) picked = null;
@@ -1137,6 +1218,12 @@ const onEvent = {
     const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (!t) return;
     const i = t.tools.findIndex(x => x.id === tool.id); i < 0 ? t.tools.push(tool) : t.tools[i] = tool; touch(n, t);
   },
+  spent({ turn, tokens, window, spent }) {
+    const n = byTurn(turn), t = n?.turns.find(t => t.id === turn); if (!t) return;
+    Object.assign(t, { tokens, window, spent }); fillForms(n); showScore();
+  },
+  spents({ spent }) { for (const n of nodes) for (const t of n.turns) if (spent[t.id]) t.spent = spent[t.id]; showScore(); },
+  shown({ node, turn, shown }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.shown = shown; touch(n, t); } },
   asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
   color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } },
   seen({ turns }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.unseen = false; showState(n); } },
@@ -1199,10 +1286,11 @@ function load(map, smooth = false) {
 }
 
 let stream = null;
+const PAGE_ID = newId();                                    // so the guide moves the window that asked, and no other
 function openMap(id) {
   stream?.close(); store.set("map", id); catalog = null;
   $("maps").value = id;
-  stream = new EventSource(`/api/maps/${id}/events`);
+  stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
   stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
 }
 /* agents, commands, models and MCP servers that Claude Code has in this folder */
@@ -1385,14 +1473,14 @@ const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n)
 
 function fillBoxes(list) {
   for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
-  boxes = list.map(({ id, title, color, ink, small }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small }));
-  boxes.forEach(showBox); if ($("switcher").open) listBoxes();
+  boxes = list.map(({ id, title, color, ink, small, context }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small, context }));
+  boxes.forEach(showBox); showContext(); if ($("switcher").open) listBoxes();
 }
 function newBox(id) {
   const b = { id, x: 0, y: 0, w: LID_W, h: LID_H, o: 0, e: 0 }, el = b.el = document.createElement("div");
   el.className = "box";
   el.innerHTML = `<div class="head"><button data-do="small" aria-label="Minimize this box" title="Minimize">−</button><input maxlength="200" placeholder="Name this box" aria-label="Box name" spellcheck="false" autocomplete="off"></div>
-    <div class="boxtools"><button data-do="color"><i></i>Outline</button><button data-do="ink"><i></i>Text</button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button></div>
+    <div class="boxtools"><button data-do="color" title="Outline color" aria-label="Outline color"><i></i></button><button data-do="ink" title="Name color" aria-label="Name color"><i></i></button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button><button data-do="context" title="What every chat in this box should know"><i></i>Context</button></div>
     <button class="lid" data-do="open"><i></i><b></b><span></span></button>${["nw", "ne", "sw", "se"].map(c => `<div class="grip" data-c="${c}" title="Drag to choose which cards are in the box"></div>`).join("")}`;
   b.name = el.querySelector("input"); b.lid = el.querySelector(".lid");
   const send = data => post("box", { box: id, ...data });
@@ -1402,7 +1490,11 @@ function newBox(id) {
     const button = e.target.closest("[data-do]"), what = button?.dataset.do; if (!button) return;
     e.stopPropagation(); if (dragged && e.detail) return;  // the end of a drag
     if (what === "small" || what === "open") { minimize(b, what === "small"); if (!e.detail) (b.small ? b.lid : el.querySelector("[data-do=small]")).focus({ preventScroll: true }); }
-    else if (what === "gone") send({ gone: true });
+    else if (what === "context") openContext(b.id);
+    else if (what === "gone") {
+      if (!b.context || button.dataset.sure) return send({ gone: true });
+      button.dataset.sure = 1; button.textContent = "Delete its context too?"; setTimeout(() => { delete button.dataset.sure; button.textContent = "Remove box"; }, 4000);
+    }
     else {
       showTray(button.getBoundingClientRect(), { below: true, now: b[what], color: c => send({ [what]: c }), clear: b[what] && (() => send({ [what]: null })), back: e.detail ? null : button });
       if (!e.detail) $("swatches").firstChild.focus({ preventScroll: true });
@@ -1414,12 +1506,12 @@ function newBox(id) {
 function showBox(b) {
   const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
   set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
-  b.el.classList.toggle("small", !!b.small); if (document.activeElement !== b.name) b.name.value = b.title;
+  b.el.classList.toggle("small", !!b.small); b.el.classList.toggle("knows", !!b.context); if (document.activeElement !== b.name) b.name.value = b.title;
   showLid(b);
 }
 function boxFacts(b) {
   const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  return { title: b.title || "Unnamed box", count: plural(list.length, "card"), kind, label };
+  return { title: b.title || "Unnamed box", count: plural(list.length, "card") + (b.context ? " + context" : ""), kind, label };
 }
 function showLid(b) {
   const { title, count, kind, label } = boxFacts(b);
@@ -1439,6 +1531,46 @@ $("unbox").onclick = () => { for (const b of new Set(selected().map(boxFor).filt
 $("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-pressed") !== "true");
 let drawing = false;
 function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
+
+/* ---------- shared context: what every chat, or every chat in a box, should know ---------- */
+
+let everyChat = "";
+const unsaved = new Map();                                 // "" for every chat, or a box id -> text not saved yet, kept when the window is closed
+const savedContext = id => id ? boxes.find(b => b.id === id)?.context || "" : everyChat;
+function openContext(id = "") { fillContext(id); $("context-said").textContent = ""; if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
+function fillContext(id) {
+  if (id && !boxes.some(b => b.id === id)) id = "";
+  const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : savedContext(x) ? " ✓" : ""}</option>`;
+  $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
+  $("context-for").value = id; const text = unsaved.get(id) ?? savedContext(id); if ($("context-text").value !== text) $("context-text").value = text;
+  $("context-text").placeholder = id ? "What should the chats in this box know?" : "What should all your chats know? Facts, decisions, how you like answers…";
+  $("context-why").textContent = `${id ? "Chats in this box get this on top of what every chat gets." : "Every chat gets this."} They see a change with their next prompt.`;
+  $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id);
+}
+function showContext() {
+  $("to-context").classList.toggle("knows", !!everyChat || boxes.some(b => b.context));
+  for (const id of unsaved.keys()) if (id && !boxes.some(b => b.id === id)) unsaved.delete(id);
+  if ($("context").open) fillContext($("context-for").value);
+}
+$("to-context").onclick = () => openContext(view === "map" && picked && boxFor(picked)?.id || "");
+$("context-close").onclick = () => $("context").close();
+$("context-for").onchange = e => { $("context-said").textContent = ""; fillContext(e.target.value); };
+$("context-text").oninput = e => {
+  const id = $("context-for").value, text = e.target.value; text === savedContext(id) ? unsaved.delete(id) : unsaved.set(id, text);
+  $("context-said").textContent = ""; fillContext(id);
+};
+$("context-text").onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("context").querySelector("form").requestSubmit(); } };
+$("context-undo").onclick = () => { const id = $("context-for").value; unsaved.delete(id); fillContext(id); $("context-text").focus(); };
+$("context").querySelector("form").onsubmit = async e => {
+  e.preventDefault(); const id = $("context-for").value, text = unsaved.get(id); if (text == null) return;
+  try {
+    await (id ? api(`maps/${mapId}/box`, { box: id, context: text }) : api("context", { text }));
+    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = text.trim(); showBox(b); } } else everyChat = text.trim();
+    if (unsaved.get(id) === text) unsaved.delete(id); showContext();
+    const n = nodes.filter(n => busy(n) && (!id || boxFor(n)?.id === id)).length;
+    $("context-said").textContent = `Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`;
+  } catch (e) { $("context-said").textContent = e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`; }
+};
 
 // Dragging out an area, either over the canvas (to select cards or make a box) or by a corner of a box. A card
 // counts as inside when its middle is, and is marked while dragging if letting go would change something for it.
@@ -1485,7 +1617,7 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
 const AGAIN = 700;
 let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
-function setPrefix(on, text = "Ctrl+A  s boxes  ↑↓←→ move") {
+function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  ↑↓←→ move") {
   clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
 }
 addEventListener("keydown", e => {
@@ -1499,7 +1631,7 @@ addEventListener("keydown", e => {
   }
   setPrefix(false);
   if (start) return;
-  const command = move ? () => go(move) : key === "s" && !e.altKey && openSwitcher;
+  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext());
   if (e.metaKey && !command) return;                         // such as Cmd+R
   e.preventDefault(); e.stopPropagation(); if (command) command();
   if (move) { setPrefix(true, "↑↓←→ move"); moving = setTimeout(() => setPrefix(false), AGAIN); }
@@ -1543,8 +1675,8 @@ function visit(s) {
   layout(); paint(); untouched = false;
   // Keeps the zoom, and moves the map only if the stop is not wholly in view.
   const c = camTo || cam, { x, y, w, h } = s.to, X = c.x + x * c.k, Y = c.y + y * c.k;
-  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= innerWidth - SIDE && Y + h * c.k <= innerHeight - FOOT;
-  animate({ camera: fits ? { ...c } : { k: c.k, x: innerWidth / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k }, pin: null, instant: hidden });
+  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= room() - SIDE && Y + h * c.k <= innerHeight - FOOT;
+  animate({ camera: fits ? { ...c } : { k: c.k, x: room() / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k }, pin: null, instant: hidden });
   (!card ? s.lid || s.el.querySelector(".mini") : s.opened ? s.input : s.el.querySelector(".open"))?.focus({ preventScroll: true }); look();
 }
 
@@ -1739,8 +1871,12 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = !live;
-  if (live) return listMaps();
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
+  if (live) {
+    Guide.start({ api, notice, store, page: PAGE_ID, models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
+      resized: () => { if (!nodes.length) return; for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
+    return listMaps();
+  }
   $("title").textContent = window.SAMPLE.title;
   load(window.SAMPLE);
 }
