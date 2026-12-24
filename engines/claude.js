@@ -19,10 +19,10 @@ const TOOLS = {
 module.exports = app => {
 const { extra, SKIP, IMPORTS, SHELF, Files, running, save, tell, readLines, newsFor, folderOf, placeOf, samePlace, importOf, keepShown, keepPictures, keepArtifact } = app;
 
-function childEnv() {
+function childEnv(key) {
   const env = { ...process.env };
-  // With these set, Claude Code would bill an API account in place of the signed-in plan.
-  delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN;
+  // With these set, Claude Code would bill an API account in place of the signed-in plan. So only a chat that is meant to gets a key.
+  delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN; if (key) env.ANTHROPIC_API_KEY = key;
   return env;
 }
 
@@ -30,7 +30,8 @@ const PROTOCOL = ["-p", "--input-format", "stream-json", "--output-format", "str
 
 // blocks = what goes along before the prompt: files, shared context, notes. dirs = folders outside its own that it may read.
 function run({ m, node, turn, base, prompt, blocks, dirs, instructions }) {
-  const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", turn.model, "--permission-mode", turn.mode || "default",
+  const [, via, name] = /^(claude-api:)?(.*)$/.exec(turn.model), key = via ? app.keyOf("anthropic") : null;   // via = billed to an API key, and so are its agents
+  const argv = [...PROTOCOL, "--include-partial-messages", "--forward-subagent-text", "--model", name, "--permission-mode", turn.mode || "default",
     ...(dirs.length ? ["--add-dir", ...dirs] : []), "--append-system-prompt", instructions, ...TOOLS[turn.toolset || "full"]];
   if (turn.agent) argv.push("--agent", turn.agent);
   if (turn.effort) argv.push("--effort", turn.effort);
@@ -49,7 +50,7 @@ function run({ m, node, turn, base, prompt, blocks, dirs, instructions }) {
     } catch { base.cut = null; return app.run(m, node, turn); }
   }
   if (base) argv.push("--resume", cutFile || base.session || path.join(IMPORTS, base.file), "--fork-session");
-  const child = spawn(CLAUDE, [...argv, ...extra], { cwd: turn.began, env: childEnv(), windowsHide: true });
+  const child = spawn(CLAUDE, [...argv, ...extra], { cwd: turn.began, env: childEnv(key), windowsHide: true });
   const send = o => { if (child.stdin.writable) child.stdin.write(JSON.stringify(o) + "\n"); };
   const job = { stopped: false, asks: new Map(), subs: new Map(), idle: false };   // subs = agents by task id
   running.set(turn.id, job);
@@ -152,7 +153,7 @@ function run({ m, node, turn, base, prompt, blocks, dirs, instructions }) {
     const t = s.turn;
     if (e.type === "assistant") {
       if (e.message.usage && s.calls) count(s, s.calls, e.message.id, e.message.usage);
-      t.model = Sessions.alias(e.message.model) || t.model;
+      const model = Sessions.alias(e.message.model); if (model) t.model = (via || "") + model;
     }
     for (const b of content) {
       if (e.type === "assistant" && b.type === "text" && b.text.trim()) {
@@ -168,7 +169,7 @@ function run({ m, node, turn, base, prompt, blocks, dirs, instructions }) {
   const onEvent = e => {
     if (e.type === "rate_limit_event") {
       const w = e.rate_limit_info?.unifiedWindows;
-      if (w) app.setUsage(m, { hours: w.five_hour?.utilization, week: w.seven_day?.utilization });
+      if (w && !via) app.setUsage("claude", { hours: w.five_hour?.utilization, week: w.seven_day?.utilization });
     }
     if (e.type === "control_request" && e.request?.subtype === "can_use_tool") {
       const q = e.request, st = Sessions.step({ name: q.tool_name, input: q.input }, (job.subs.get(q.agent_id) || main).turn.place.folder);
@@ -310,5 +311,23 @@ function catalog(folder, fresh) {
   return wait;
 }
 
-return { name: "Claude Code", bin: CLAUDE, env: childEnv, toolsets: Object.keys(TOOLS), run, catalog };
+// How much of the plan is used. Asking uses no tokens. Nothing is reported for an account without a plan, or if Claude Code is too old to say.
+function usage() {
+  return new Promise(resolve => {
+    const child = spawn(CLAUDE, [...PROTOCOL, "--tools", "", "--strict-mcp-config", ...extra], { cwd: app.DATA, env: childEnv(), windowsHide: true });
+    const send = (request_id, subtype) => { if (child.stdin.writable) child.stdin.write(JSON.stringify({ type: "control_request", request_id, request: { subtype } }) + "\n"); };
+    const done = () => { clearTimeout(limit); child.kill(); resolve(); }, limit = setTimeout(done, 20000);
+    child.stdin.on("error", () => {}); child.on("error", done); child.on("close", done);
+    readLines(child.stdout, l => {
+      let e; try { e = JSON.parse(l); } catch { return; } if (e.type !== "control_response") return;
+      if (e.response.request_id === "start") return send("usage", "get_usage");
+      const r = e.response.response?.rate_limits, part = w => w?.utilization == null ? null : w.utilization / 100;
+      if (r?.five_hour || r?.seven_day) app.setUsage("claude", { hours: part(r.five_hour), week: part(r.seven_day) });
+      done();
+    });
+    send("start", "initialize");
+  });
+}
+
+return { name: "Claude Code", usage, bin: CLAUDE, env: () => childEnv(), toolsets: Object.keys(TOOLS), run, catalog };
 };

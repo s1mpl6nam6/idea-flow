@@ -90,7 +90,7 @@
 </dialog>
 <dialog id="options" aria-labelledby="options-title">
   <div><h2 id="options-title">Options</h2><button id="options-close" class="link">Close</button></div>
-  <form>
+  <form id="o-form">
     <label for="o-model">Model</label><select id="o-model"></select>
     <label for="o-mode">Permissions</label><select id="o-mode"></select>
     <label for="o-agent">Agent</label><select id="o-agent"></select>
@@ -100,10 +100,15 @@
       <option value="read">Read files and search the web</option>
       <option value="none">None, just talk</option></select>
     <label for="o-folder">Folder</label><div><input id="o-folder" spellcheck="false" autocomplete="off"><button id="o-set">Set</button></div>
+    <p id="o-note" role="status" hidden></p>
   </form>
-  <div><h3>MCP servers</h3><button id="o-fresh" class="link">Refresh</button></div>
+  <div><h3 id="servers-of">MCP servers</h3><button id="o-fresh" class="link">Refresh</button></div>
   <ul id="servers"></ul>
-  <p>Servers, agents, skills and commands come from your Claude Code settings. Add them there, for example with <code>claude mcp add</code>, then refresh.</p>
+  <p id="servers-why-codex" hidden>These come from your Codex settings. Add one with <code>codex mcp add</code>, then refresh. Your Claude Code skills and commands also work with Codex.</p>
+  <p id="servers-why">Servers, agents, skills and commands come from your Claude Code settings. Add them there, for example with <code>claude mcp add</code>, then refresh.</p>
+  <h3>API keys</h3>
+  <div id="keys"></div>
+  <p>Optional. A key adds its models to the list above, and only chats that use those are billed to it. A chat never changes from your plan to a key by itself. Keys are kept in your Mac's keychain.</p>
 </dialog>
 <dialog id="context" aria-labelledby="context-title">
   <div><h2 id="context-title">Shared context</h2><button id="context-close" class="link">Close</button></div>

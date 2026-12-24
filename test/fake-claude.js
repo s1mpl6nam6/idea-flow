@@ -43,6 +43,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", l => {
     if (m.request.subtype === "background_tasks") return;
     if (m.request.subtype === "stop_task") return endAgent("stopped");
     if (m.request.subtype === "interrupt") { keep(); out({ type: "result", is_error: true, subtype: "error_during_execution" }); return; }
+    if (m.request.subtype === "get_usage") return out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { rate_limits: { five_hour: { utilization: 34 }, seven_day: { utilization: 26 } } } } });
     const response = m.request.subtype === "initialize"
       ? { models: [{ value: "opus", displayName: "Opus" }], agents: [{ name: "reviewer", description: "r" }], commands: [{ name: "ping", description: "p" }], account: { email: "secret@example.com" } }
       : { mcpServers: [{ name: "demo", status: "connected", tools: [1, 2], config: { env: { TOKEN: "secret" } } }] };

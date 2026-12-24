@@ -1,6 +1,6 @@
 # Idea flow
 
-Branching chats with Claude. It runs on your computer and sends prompts through the Claude Code CLI you are signed in to, so it uses your Claude plan and not an API key.
+Branching chats with Claude and GPT. It runs on your computer and sends prompts through the Claude Code CLI and OpenAI's Codex, as you are signed in to them, so it uses your Claude and ChatGPT plans. API keys are optional.
 
 ## Start
 
@@ -21,6 +21,37 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 Selected cards can be anywhere on the map: scroll or zoom between clicks and the selection stays. Click the empty canvas to clear it.
 
 This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
+
+## GPT models through Codex
+
+Codex is OpenAI's coding agent. If it is installed and signed in, its models are in the model list under "Options", next to Claude's.
+
+    npm install -g @openai/codex
+    codex login
+
+- **Which models:** the ones Codex offers your account. New ones need a recent Codex, so if one is missing, run the install line again and press Refresh. If Codex is installed twice, by itself and in its app, the newest is used.
+- **Switching in the middle of a chat** works both ways. The new model gets the prompts and replies so far as text, without the steps and files of the other one. The prompt box says so before you send. Coming back to a model that was in the chat before keeps what it knew and adds what was said since.
+- **Branches, stopping, attachments, worktrees, shared context, boxes and usage** work as with Claude. Codex cannot be shown PDFs and gets their path. It does not move to another worktree by itself.
+- **Your instructions:** Codex also gets `~/.claude/CLAUDE.md`, and the project's `CLAUDE.md` if there is no `AGENTS.md`.
+- **Commands:** `/` lists your Claude Code skills and commands, plugins included. Their text is sent to Codex filled in. Those written for tools that only Claude Code has say so and may not work fully. `/compact` and `/review` are Codex's own, unless you have one with that name.
+- **MCP servers** are those set up in Codex, with `codex mcp add`.
+- **Agents that Codex starts** show as steps and get no cards of their own.
+- **In the Codex app** each chat is one conversation, and so is each branch.
+
+| Permissions | What Codex does |
+| --- | --- |
+| Ask first | Looks around freely. Asks before it edits, runs something that changes files, or goes online |
+| Accept edits | Edits and runs commands in the folder without asking. Asks before going outside it or online |
+| Plan first | Writes a plan and changes nothing. Then choose another mode and tell it to go ahead |
+| Auto | As Accept edits, but a second OpenAI model answers most requests |
+
+The guide and "Summarize them first" always use Claude.
+
+## API keys
+
+Under "Options" you can add a key from Anthropic or OpenAI. Its models then appear in groups of their own in the model list. Only chats that use those are billed to the key, and they say "API key" next to the model. Nothing changes from a plan to a key by itself, also not when a plan runs out.
+
+A key is checked with the company, then kept in your Mac's keychain, where macOS stores passwords. The page only ever gets its last four characters. Claude Code passes its key on to the commands it runs, as it does in a terminal. Codex does not.
 
 ## The guide
 
@@ -70,6 +101,8 @@ The bottom left corner counts the chats on all your maps that are running and th
 
 ## Usage
 
+How much of your Claude plan and your ChatGPT plan is used, of the last 5 hours and of the week, is shown for both at once: under the prompt box, and on the map in the bottom left corner. It is looked up when you open the page, every 4 minutes and after each reply, so it includes what you use outside of this app. Looking it up uses no tokens. A plan you are not signed in to is left out.
+
 Select one or more cards on the map and a score card in the bottom right corner shows what they used. If other cards follow from them, a second column adds every branch and agent underneath. It updates while Claude works. Click its title to shrink it to one line.
 
 | Line | What it counts |
@@ -79,7 +112,7 @@ Select one or more cards on the map and a score card in the bottom right corner 
 | Tokens in | Everything sent to Claude, split into new and from cache (sent before and remembered). Each call sends the whole context again, so this grows much faster than the context |
 | Tokens out | Everything Claude wrote, thinking included |
 | Calls | How often Claude was called. Every round of tool use is another call |
-| At API prices | What it would cost with an API key. Your plan covers it. Agents are counted with the chat that started them, so an agent's own card shows "–" |
+| At API prices | What it costs with an API key. With a plan it is covered. For GPT models it is worked out from OpenAI's price list of December 2026, in `engines/codex.js`. Agents are counted with the chat that started them, so an agent's own card shows "–" |
 
 Tries that failed or were stopped count too, as far as Claude Code reported them. For turns from before this was added, the tokens are looked up in Claude Code's saved chats, without a price ("over $1.20" means some turns have none). Turns it has already deleted are listed as "without a record".
 
@@ -189,7 +222,7 @@ Both are saved with the map. Claude does not see them. Running a reply again wit
 
 ## Command line
 
-`--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code, set `CLAUDE_BIN` to its full path.
+`--port 5000` changes the port. `--allow-skip-permissions` adds a "Skip all checks" choice, which lets Claude run anything without asking. Anything after `--` goes straight to `claude`. If the server cannot find Claude Code or Codex, set `CLAUDE_BIN` or `CODEX_BIN` to its full path.
 
 ## Everything from Claude Code
 
@@ -237,6 +270,9 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 
 - `server.js`: saves maps to `data/`, works out what each prompt needs, only answers pages opened from this computer
 - `engines/claude.js`: runs prompts through Claude Code
+- `engines/codex.js`: runs prompts through Codex, and has the prices of GPT models
+- `commands.js`: finds your Claude Code skills and commands and fills them in for Codex
+- `keys.js`: keeps API keys in the Mac's keychain
 - `files.js`: keeps attached files and what Claude shows, and turns attachments into what Claude is given
 - `worktrees.js`: finds, makes and tells apart git worktrees
 - `combine.js`: collects or summarizes the chats that are combined into one
@@ -251,4 +287,4 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `public/frame.html`: where pages Claude made run, walled off from the rest
 - `public/sample.js`: what you see when `public/index.html` is opened without the server
 - `public/vendor/`: KaTeX 0.16.11, marked 15.0.12, DOMPurify 3.5.2, Instrument Sans
-- `npm test`: server tests, using a stand-in for Claude
+- `npm test`: server tests, using stand-ins for Claude, Codex and the keychain

@@ -64,8 +64,8 @@ module.exports = root => {
 
   // What Claude is given: images, PDFs and short text files as they are, and for every file a line on where it is saved.
   // `room` = how many bytes may still be shown, since a prompt can only be so large.
-  // `pathsOnly` is for trying again after Claude could not take one of them.
-  function given(map, files, pathsOnly, room = TOTAL) {
+  // `pathsOnly` is for trying again after Claude could not take one of them. `pdf` = whether the model can be shown PDFs.
+  function given(map, files, pathsOnly, room = TOTAL, pdf = true) {
     const out = [], notes = []; let total = 0;
     for (const { id, name } of files) {
       const f = find(map, id); if (!f) { notes.push(`- ${name} (no longer available)`); continue; }
@@ -74,7 +74,7 @@ module.exports = root => {
       if (!pathsOnly && total + size <= room) {
         const source = () => ({ type: "base64", media_type: type, data: fs.readFileSync(file).toString("base64") });
         if (type.startsWith("image/") && size <= IMAGE) { out.push({ type: "image", source: source() }); how = f.view ? "shown above, made smaller" : "shown above"; }
-        else if (type === "application/pdf" && size <= PDF) { out.push({ type: "document", title: f.name, source: source() }); how = "shown above"; }
+        else if (type === "application/pdf" && pdf && size <= PDF) { out.push({ type: "document", title: f.name, source: source() }); how = "shown above"; }
         else if (!type && size && size <= TEXT) try {
           const s = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file));
           if (!s.includes("\0")) { out.push({ type: "text", text: `<file name="${f.name}">\n${s}\n</file>` }); how = "shown above"; }
@@ -85,8 +85,8 @@ module.exports = root => {
     }
     return { out, notes, room: room - total };
   }
-  function blocks(map, files, pathsOnly) {
-    const { out, notes, room } = given(map, files, pathsOnly);
+  function blocks(map, files, pathsOnly, pdf) {
+    const { out, notes, room } = given(map, files, pathsOnly, undefined, pdf);
     out.push({ type: "text", text: `<attached_files>\nThe person attached these files:\n${notes.join("\n")}\n</attached_files>` });
     return { out, room };
   }

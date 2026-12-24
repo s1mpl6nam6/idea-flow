@@ -18,7 +18,7 @@ const newId = () => "n" + [...crypto.getRandomValues(new Uint8Array(12))].map(b 
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 // A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
-let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, modes = ["default"], usageText = "";
+let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, codex = null, modes = ["default"], usageText = "";   // catalog and codex = what Claude Code and Codex offer in this folder
 let view = "read", focus = null;                           // focus = the chat being read from top to bottom
 // Normally a card is one chat. The person can split a card or join a line of them. `links` holds only those choices:
 // turn id -> false (starts a card of its own) or true (a branch that carries on in the card it came from).
@@ -58,7 +58,14 @@ const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan f
 const OLD_COLORS = { yellow: "#f2cf5b", orange: "#ff9f5a", green: "#6fd39a", blue: "#6db8ff", pink: "#ff8fc7" };   // maps used to save names
 const toHex = c => OLD_COLORS[c] || c;
 const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
-const modelName = m => catalog?.models.find(x => x.value === m)?.displayName || NAMES[m] || m;
+// A model from elsewhere than the Claude plan has who runs it in front: claude-api:opus, codex:gpt-6-sol, openai:gpt-6-sol.
+const parts = m => { const x = /^(claude-api|codex|openai):(.*)$/.exec(m || ""); return x ? { via: x[1], id: x[2] } : { via: "claude", id: m || "" }; };
+const isGPT = m => ["codex", "openai"].includes(parts(m).via);
+const familyOf = m => isGPT(m) ? parts(m).via : "claude";     // chats of one family can carry on each other's full history
+const bareName = m => { const { id } = parts(m); return isGPT(m) ? codex?.models.find(x => x.id === id)?.name || id.replace(/^gpt/, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase()) : catalog?.models.find(x => x.value === id)?.displayName || NAMES[id] || id; };
+const modelName = m => bareName(m) + (/^(claude-api|openai)$/.test(parts(m).via) ? ", API key" : "");
+const whoIs = t => isGPT(t?.model) ? bareName(t.model) : "Claude";
+const effortsOf = m => (isGPT(m) ? codex?.models.find(x => x.id === parts(m).id)?.efforts : catalog?.models.find(x => x.value === parts(m).id)?.supportedEffortLevels) || ["low", "medium", "high", "xhigh", "max"];
 function settings(n) {
   if (n.set) return n.set;
   let kept = {}; try { kept = JSON.parse(store.get("settings")) || {}; } catch {}
@@ -66,7 +73,8 @@ function settings(n) {
   return n.set = { model: from.model || "default", mode: from.mode || "default", agent: from.agent || "", effort: from.effort || "", toolset: from.toolset || "full" };
 }
 function change(n, key, value) {
-  settings(n)[key] = value;
+  const set = settings(n); set[key] = value;
+  if (key === "model") { if (isGPT(value)) set.agent = ""; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
   if (key !== "agent") store.set("settings", JSON.stringify({ ...settings(n), agent: "" }));
   fillForms(n);
 }
@@ -112,7 +120,7 @@ function fillBrief(n) {
   n.el.classList.toggle("failed", t?.status === "failed");
   if (!t) return;
   const wants = asking(n)?.[0];
-  const parts = wants ? [esc(wants.questions ? "Claude has a question for you" : wants.plan != null ? "Claude has a plan for you to check" : `Claude needs your OK: ${wants.name} ${wants.about}`)] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
+  const parts = wants ? [esc(whoIs(t) + (wants.questions ? " has a question for you" : wants.plan != null ? " has a plan for you to check" : ` needs your OK: ${toolName(wants.name)} ${wants.about}`))] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
   const top = box.offsetTop, clear = Math.max(0, CLOSED_H - CELL_H - 8 - top);
   const notch = `<i class="notch" style="height:${CLOSED_H - top}px;shape-outside:inset(${clear}px 0 0 0)"></i>`;
   const more = t.status === "running" && !wants;
@@ -243,10 +251,10 @@ function combineBox(n) {
   const a = n.adds;
   const sum = a?.chats?.reduce((s, c) => s + c.tokens, 0) || 0, size = n.sums ? Math.min(sum, a?.chats?.length * 800) : sum, full = a?.window && a.tokens + size > a.window * 0.8;
   return `<div class="combine" data-node="${esc(n.id)}"><label>Carries on from <select>${options([n.from, ...n.with].map(id => [id, cardName(id)]), n.from)}</select></label>
-    <p>Claude keeps everything in that chat, also the files it read. From the others it gets ${n.sums ? "a summary" : "the prompts and replies"}:</p>
+    <p>That chat's model keeps everything in it, also the files it read. From the others it gets ${n.sums ? "a summary" : "the prompts and replies"}:</p>
     ${a?.error ? `<p class="bad">${esc(a.error)}</p>` : a ? `<ul>${a.chats.map(c => `<li><span>${esc(cardName(c.from, c.title))}</span> <small>${plural(c.turns, "turn")}, about ${short(c.tokens)} tokens</small></li>`).join("")}</ul>${a.chats.length ? "" : "<p>Nothing. That chat already knows all of this.</p>"}` : "<p>Looking…</p>"}
     <label><input type="checkbox"${n.sums ? " checked" : ""}> Summarize them first <small>(shorter, one extra call to Claude for each)</small></label>
-    ${sum ? `<p>Adds ${n.sums ? "at most" : "about"} ${short(size)} tokens${a.tokens ? ` to the ${short(a.tokens)} already there` : ""}.${full ? " <b>That is close to the most Claude can take.</b>" : ""}</p>` : ""}</div>`;
+    ${sum ? `<p>Adds ${n.sums ? "at most" : "about"} ${short(size)} tokens${a.tokens ? ` to the ${short(a.tokens)} already there` : ""}.${full ? " <b>That is close to the most it can take.</b>" : ""}</p>` : ""}</div>`;
 }
 function showCombine(n) {
   for (const el of document.querySelectorAll(`.combine[data-node="${n.id}"]`)) el.outerHTML = combineBox(n);
@@ -290,7 +298,7 @@ const options = (list, value) => (list.some(([v]) => v === value) ? list : [...l
 function composer(n) {
   const f = document.createElement("form");
   f.className = "compose"; f.dataset.node = n.id;
-  f.innerHTML = `<ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
+  f.innerHTML = `<p class="handoff" role="status" hidden></p><ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
     <div><button type="button" class="more attach" aria-label="Attach files or images" title="Attach files or images"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.2 7.9 12.8a3.4 3.4 0 0 1-4.8-4.8l5.9-5.9a2.3 2.3 0 0 1 3.2 3.2l-5.8 5.8a1.1 1.1 0 0 1-1.6-1.6l5.2-5.2"/></svg></button><input type="file" multiple hidden><button type="button" class="more opts">Options</button><button type="button" class="more place" hidden><span>Works in</span> <b></b><i hidden></i></button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
   f.querySelector(".halt").onclick = () => post("stop", { node: realId(n) });
   const box = f.querySelector("textarea");
@@ -324,6 +332,17 @@ const about = n => {
     : [...uses, n.part || plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
 const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
+function modelGroups() {
+  const gpt = (via, list) => list.map(x => [`${via}:${x.id}`, x.name]), all = codex?.models || [];
+  return [["Claude, your plan", modelList()], [codex?.plan === false ? "Codex, as you signed in there" : "Codex, your ChatGPT plan", codex?.signedIn ? gpt("codex", all) : []],
+    ["Claude, API key", codex?.keys.anthropic ? modelList().map(([v, t]) => ["claude-api:" + v, t]) : []], ["OpenAI, API key", codex?.keys.openai ? gpt("openai", all.filter(x => codex.billed.includes(x.id))) : []]].filter(g => g[1].length);
+}
+// Said before sending when the next prompt goes to another family of models, which cannot carry on the full history.
+function handoff(n) {
+  const from = before(n), to = settings(n).model; if (!from || (n.sub && busy(n)) || familyOf(from.model) === familyOf(to)) return "";
+  const past = [...(n.up && !starts(n) ? trail(n.up).slice(0, trail(n.up).findIndex(x => x.t.id === n.from) + 1) : []).map(x => x.t), ...n.turns], back = past.some(t => familyOf(t.model) === familyOf(to) && t.status === "done");
+  return `${modelName(to)} ${back ? "keeps what it knew here and gets the prompts and replies since then as text" : "gets the prompts and replies so far as text"}, without ${whoIs(from)}'s steps and the files it read.`;
+}
 function fillForms(n) {
   for (const f of forms(n)) {
     const q = s => f.querySelector(s);
@@ -332,10 +351,12 @@ function fillForms(n) {
     for (const c of f.elements) c.disabled = !live;
     q(".send").textContent = busy(n) && !n.sub ? "Stop" : "Send";
     f.classList.toggle("relay", !!n.sub && busy(n)); q(".halt").hidden = !n.sub || !busy(n);
+    const said = handoff(n); q(".handoff").textContent = said; q(".handoff").hidden = !said;
     showPlace(f, n);
   }
   if (n.panel) n.panel.querySelector(".bar span").textContent = about(n);
-  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder, usageText].filter(Boolean).join(" · ");
+  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder].filter(Boolean).join(" · ");
+  if ($("plans")) $("plans").textContent = usageText;
 }
 
 /* where a prompt works */
@@ -483,7 +504,8 @@ addEventListener("drop", e => {
 let hits = [], hit0 = 0, slashBox = null;
 function suggest(box) {
   const m = /^\/([\w:.-]*)$/.exec(box.value), list = $("slash");
-  hits = m && catalog ? catalog.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
+  const n = byId(box.closest(".compose")?.dataset.node), from = n && isGPT(settings(n).model) ? codex : catalog;
+  hits = m && from?.commands ? from.commands.filter(c => c.name.toLowerCase().includes(m[1].toLowerCase()))
     .sort((a, b) => b.name.startsWith(m[1]) - a.name.startsWith(m[1])).slice(0, 8) : [];
   hit0 = 0; slashBox = box; list.hidden = !hits.length; if (hits.length) drawHits();
 }
@@ -533,7 +555,7 @@ function makeTurn(n, t) {
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
   el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
-    <div class="who">${n.sub ? esc(agentName(n)) : "Claude"}</div><details class="steps" hidden><summary></summary><div></div></details>
+    <div class="who">${n.sub ? esc(agentName(n)) : esc(whoIs(t))}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
@@ -610,7 +632,7 @@ function drawTurn(n, t) {
 /* things Claude is waiting for */
 
 function askCard(n, a) {
-  const el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
+  const who = esc(whoIs(last(n))), el = document.createElement("form"), node = realId(n); el.className = "need"; el.id = "ask-" + a.id;
   const reply = data => { el.querySelectorAll("button").forEach(b => b.disabled = true);
     post("answer", { node, ask: a.id, ...data }).then(ok => { if (!ok) el.querySelectorAll("button").forEach(b => b.disabled = false); }); };
   const button = (label, data, main) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = main ? "send" : "plain"; b.onclick = () => reply(typeof data === "function" ? data() : data); return b; };
@@ -628,15 +650,15 @@ function askCard(n, a) {
     el.append(row); return el;
   }
   if (a.plan != null) {
-    el.innerHTML = `<b>Claude's plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
+    el.innerHTML = `<b>${who}'s plan</b><div class="reply"></div>`; Text.render(el.querySelector(".reply"), a.plan);
     row.append(button("Go ahead", { allow: true }, true), button("Go ahead, accept edits", { allow: true, edits: true }));
   } else {
-    el.innerHTML = `<b>Claude wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
+    el.innerHTML = `<b>${who} wants to use ${esc(toolName(a.name))}</b>${a.about ? `<p>${esc(a.about)}</p>` : ""}${diff(a)}${a.why ? `<p>${esc(a.why)}</p>` : ""}`;
     row.append(button("Allow", { allow: true }, true));
     a.offers.forEach((o, i) => { const b = button(o.mode ? "Allow all edits" : `Always allow ${o.rules.join(", ")}`, { allow: true, offer: i });
-      if (o.where) b.title = o.where === "session" ? "For this reply" : "Saved in this folder's Claude Code settings"; row.append(b); });
+      if (o.where) b.title = o.where === "session" ? "For this reply" : o.where === "codex" ? "Saved in your Codex rules" : "Saved in this folder's Claude Code settings"; row.append(b); });
   }
-  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : "What should Claude do instead? (optional)"; no.setAttribute("aria-label", no.placeholder); no.className = "other";
+  const no = document.createElement("input"); no.placeholder = a.plan != null ? "What should change?" : `What should ${whoIs(last(n))} do instead? (optional)`; no.setAttribute("aria-label", no.placeholder); no.className = "other";
   row.append(button(a.plan != null ? "Keep planning" : "Don't allow", () => ({ allow: false, message: no.value })));
   el.onsubmit = e => { e.preventDefault(); if (no.value.trim()) reply({ allow: false, message: no.value }); };
   el.append(no, row); return el;
@@ -676,7 +698,7 @@ function drawReader() {
 function setFocus(n, to = "last") {
   focus = n; picked = n; store.set("focus", n.id); store.set("focus-turn", last(n)?.id || "");
   const dock = $("dock");
-  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="info"></p>`;
+  dock.innerHTML = `<svg class="frame"><path/></svg><button class="open" id="to-map"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 1v5M3 14V9h14v5M10 6v8"/></svg><span>Map</span></button><p id="plans"></p><p id="info"></p>`;
   dock.append(composer(n));
   $("to-map").onclick = () => setView("map");
   drawReader(); fillForms(n); frameDock(); showWaiting(); paint();
@@ -1064,13 +1086,13 @@ function showScore() {
   const price = s => s.cost == null ? "–" : (s.unpriced || s.unknown ? "over " : "") + (s.cost < 0.01 ? (s.unpriced || s.unknown ? "$0" : "under $0.01") : "$" + s.cost.toFixed(2));
   const row = (name, tip, value, sub) => `<tr${sub ? ' class="sub"' : ""} title="${esc(tip)}"><th scope="row">${name}</th><td>${value(one)}</td>${all ? `<td>${value(all)}</td>` : ""}</tr>`;
   const missing = (all || one).unknown;
-  $("score-body").innerHTML = (end ? `<div class="context" title="How much Claude had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
+  $("score-body").innerHTML = (end ? `<div class="context" title="How much the model had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
     + `<table>${all ? `<thead><tr><td></td><th scope="col">Selected</th><th scope="col" title="The selected cards and every branch and agent that follows from them">With ${more.length - list.length} under</th></tr></thead>` : ""}<tbody>`
-    + row("Tokens in", "Everything sent to Claude. Each call sends the whole context again, so this grows much faster than the context.", s => short(total(s)))
+    + row("Tokens in", "Everything sent to the model. Each call sends the whole context again, so this grows much faster than the context.", s => short(total(s)))
     + row("New", "Read for the first time", s => short(s.fresh + s.write), true) + row("From cache", "Sent before and remembered, which counts for about a tenth", s => short(s.read), true)
-    + row("Tokens out", "Everything Claude wrote: replies, tool calls and thinking", s => short(s.out)) + row("Thinking", "The part of it that was thinking", s => short(s.think), true)
-    + row("Calls", "How often Claude was called. Every round of tool use is another call.", s => s.calls.toLocaleString("en-US"))
-    + row("At API prices", "What this would cost with an API key. Your plan covers it. Agents are counted with the chat that started them.", price)
+    + row("Tokens out", "Everything the model wrote: replies, tool calls and thinking", s => short(s.out)) + row("Thinking", "The part of it that was thinking", s => short(s.think), true)
+    + row("Calls", "How often the model was called. Every round of tool use is another call.", s => s.calls.toLocaleString("en-US"))
+    + row("At API prices", "What this costs with an API key. With a plan it is covered. Agents are counted with the chat that started them.", price)
     + `</tbody></table>${missing ? `<p class="gap">${plural(missing, "turn")} without a record, not counted</p>` : ""}`;
 }
 $("score-top").onclick = () => { store.set("score", scoreOpen() ? "closed" : "open"); showScore(); };
@@ -1355,9 +1377,9 @@ const onEvent = {
   },
 };
 function showUsage(u) {
-  if (!u || u.hours == null) return;
-  $("usage").hidden = false;
-  $("usage").textContent = usageText = `Plan used: ${Math.round(u.hours * 100)}% of 5 hours, ${Math.round((u.week || 0) * 100)}% of week`;
+  const line = (name, x) => { const list = x ? [["5 hours", x.hours], ["week", x.week]].filter(([, v]) => v != null).map(([of, v]) => `${Math.round(v * 100)}% of ${of}`) : []; return list.length ? `${name} ${list.join(", ")}` : ""; };
+  const list = [line("Claude plan", u?.claude), line("ChatGPT plan", u?.codex)].filter(Boolean); if (!list.length) return; usageText = list.join(" ·\n");   // the line break only counts in a narrow window
+  $("usage").hidden = false; $("usage").innerHTML = list.map(s => `<span>${esc(s)}</span>`).join("");
   if (focus) fillForms(focus);
 }
 
@@ -1403,42 +1425,63 @@ function load(map, smooth = false) {
 let stream = null;
 const PAGE_ID = newId();                                    // so the guide moves the window that asked, and no other
 function openMap(id) {
-  stream?.close(); store.set("map", id); catalog = null;
+  stream?.close(); store.set("map", id); catalog = codex = null;
   $("maps").value = id;
   stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
   stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
 }
-/* agents, commands, models and MCP servers that Claude Code has in this folder */
+/* agents, commands, models and MCP servers that Claude Code and Codex have in this folder */
 
 async function loadCatalog(fresh) {
   if (!live) return; const id = mapId;
-  try { const c = await api(`maps/${id}/catalog${fresh ? "?fresh" : ""}`); if (id !== mapId) return; catalog = c; }
-  catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); return; }
-  for (const n of nodes) fillForms(n);
-  if ($("options").open) fillOptions();
+  const show = () => { for (const n of nodes) fillForms(n); if ($("options").open) fillOptions(); };
+  const load = async (query, take) => {
+    try { const c = await api(`maps/${id}/catalog?${query}${fresh ? "&fresh" : ""}`); if (id === mapId) { take(c); show(); } }
+    catch (e) { if (id === mapId) notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); }
+  };
+  await Promise.all([load("", c => catalog = c), load("engine=codex", c => { if (c.models && c.keys) codex = c; })]);
 }
 let optionsFor = null;
 const STATUS = { connected: "Connected", failed: "Could not connect", "needs-auth": "Needs you to sign in: run claude, then /mcp", pending: "Still connecting", disabled: "Turned off" };
 function fillOptions() {
-  const set = settings(optionsFor), efforts = catalog?.models.find(m => m.value === set.model)?.supportedEffortLevels || ["low", "medium", "high", "xhigh", "max"];
-  $("o-model").innerHTML = options(modelList(), set.model); $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
-  $("o-agent").innerHTML = options([["", "Claude"], ...(catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
+  const set = settings(optionsFor), efforts = effortsOf(set.model), gpt = isGPT(set.model), from = gpt ? codex : catalog, groups = modelGroups();
+  const known = groups.some(g => g[1].some(([v]) => v === set.model));
+  $("o-model").innerHTML = (known ? "" : options([[set.model, modelName(set.model)]], set.model)) + groups.map(([name, list]) => `<optgroup label="${esc(name)}">${list.map(([v, t]) => `<option value="${esc(v)}"${v === set.model ? " selected" : ""}>${esc(t)}</option>`).join("")}</optgroup>`).join("");
+  $("o-note").textContent = [codex?.error || (codex && !codex.signedIn ? "To use your ChatGPT plan, run \"codex login\" in a terminal, then press Refresh." : ""), /^(claude-api|openai)$/.test(parts(set.model).via) ? "This chat is billed to your API key and not to a plan." : "", gpt ? CODEX_MODES[set.mode] : "", set.effort === "persistent" ? "Persistent can work for hours on one prompt and uses much more of your plan." : ""].filter(Boolean).join(" "); $("o-note").hidden = !$("o-note").textContent; $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
+  $("o-agent").disabled = gpt; $("o-agent").innerHTML = options([["", gpt ? "Codex" : "Claude"], ...(!gpt && catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
   $("o-agent").title = catalog?.agents.find(a => a.name === set.agent)?.description || "";
   $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
-  $("o-toolset").value = set.toolset;
+  $("o-toolset").options[0].textContent = `Everything set up in ${gpt ? "Codex" : "Claude Code"}`; $("o-toolset").value = set.toolset; showKeys();
+  $("servers-of").textContent = `MCP servers in ${gpt ? "Codex" : "Claude Code"}`; $("servers-why").hidden = gpt; $("servers-why-codex").hidden = !gpt;
   const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = started;
   if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
   $("o-folder").title = started ? "The folder is fixed once a chat has started" : "";
-  $("servers").innerHTML = !catalog ? "<li>Checking…</li>" : [...catalog.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${x.status === "connected" ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : STATUS[x.status] || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
+  $("servers").innerHTML = !from ? "<li>Checking…</li>" : [...from.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${["connected", "disabled"].includes(x.status) ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : (gpt && x.status === "needs-auth" ? `Needs you to sign in: codex mcp login ${x.name}` : STATUS[x.status]) || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
 }
+const CODEX_MODES = { default: "Codex looks around freely. It asks before it edits files, runs a command that changes something, or goes online.", acceptEdits: "Codex edits files and runs commands in this folder without asking. It asks before it goes outside the folder or online.",
+  plan: "Codex looks around and writes a plan. To carry it out, change this and tell it to go ahead.", auto: "As with Accept edits, but a second OpenAI model answers most requests in your place.", bypassPermissions: "Codex can run anything on this computer without asking." };
+const KEYS = { anthropic: "Anthropic", openai: "OpenAI" };
+function showKeys() {
+  const box = $("keys"), now = JSON.stringify([codex?.keys, codex?.canKeep]); if (box.dataset.now === now) return; box.dataset.now = now;      // redrawn only on a change, so a half-typed key stays
+  box.innerHTML = !codex ? "" : !codex.canKeep ? "<p>API keys need the Mac's keychain, so they only work on a Mac.</p>" : Object.entries(KEYS).map(([k, name]) => codex.keys[k]
+    ? `<div><b>${name}</b><span>Ends in ${esc(codex.keys[k].ends)}</span><button class="plain" data-remove="${k}">Remove</button></div>`
+    : `<form data-key="${k}"><label for="key-${k}">${name}</label><input id="key-${k}" class="other" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a key"><button class="plain">Add</button></form>`).join("");
+}
+async function setKey(service, data, button) {
+  button.disabled = true;
+  try { codex.keys = (await api("keys", { service, ...data })).keys; notice(data.remove ? `Removed the ${KEYS[service]} key.` : `Saved. ${KEYS[service]} models with this key are now in the model list.`); fillOptions(); loadCatalog(); }
+  catch (e) { notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); button.disabled = false; }
+}
+$("keys").addEventListener("submit", e => { e.preventDefault(); const key = e.target.querySelector("input").value.trim(); if (key) setKey(e.target.dataset.key, { key }, e.target.querySelector("button")); });
+$("keys").onclick = e => { const b = e.target.closest("[data-remove]"); if (b) setKey(b.dataset.remove, { remove: true }, b); };
 function showOptions(n) { optionsFor = n; fillOptions(); $("options").showModal(); }
 $("options").querySelector("form").onsubmit = async e => {
   e.preventDefault(); if ($("o-set").disabled || $("o-folder").value === folder) return;
-  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
+  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = codex = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
 };
 for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
 $("options-close").onclick = () => $("options").close();
-$("o-fresh").onclick = () => { catalog = null; fillOptions(); loadCatalog(true); };
+$("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalog(true); };
 
 async function newMap() {
   try { const m = await api("maps", {}); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
