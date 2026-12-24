@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 16" fill="#83d9e0">
+  <!-- Sixteen 16px frames. Reuse the same geometry as branches appear and fade. -->
+  <defs>
+    <path id="stem" d="M6 0h4Q9 2 9 5H7Q7 2 6 0"/>
+    <g>
+      <path fill="none" stroke="#83d9e0" stroke-width="2" id="crown" d="M8 4Q8 8 2 8M8 4Q8 8 14 8"/>
+      <path fill="none" stroke="#83d9e0" stroke-width="2" id="roots" d="M8 5C8 10 5 9 5 13M8 5C8 10 11 9 11 13"/>
+    </g>
+    <path id="outer" d="M0 6h4v4H0zM12 6h4v4h-4z"/>
+    <path id="lower" d="M3 12h4v4H3zM9 12h4v4H9z"/>
+    <g id="branches"><use href="#crown"/><use href="#roots"/></g>
+    <g id="tree"><use href="#stem"/><use href="#branches"/><use href="#outer"/><use href="#lower"/></g>
+  </defs>
+  <path d="M6 0h4L9 3H7z"/>
+  <use href="#stem" x="16"/>
+  <g transform="translate(32)">
+    <use href="#stem"/>
+    <path fill="none" stroke="#83d9e0" stroke-width="2" d="M6 7Q8 6 8 4Q8 6 10 7"/>
+  </g>
+  <g transform="translate(48)">
+    <use href="#stem"/>
+    <path fill="none" stroke="#83d9e0" stroke-width="2" d="M4 7.8Q8 7 8 4Q8 7 12 7.8"/>
+  </g>
+  <g transform="translate(64)"><use href="#stem"/><use href="#crown"/></g>
+  <g transform="translate(80)">
+    <use href="#stem"/><use href="#crown"/>
+    <path d="M1 7h2v2H1zM13 7h2v2h-2z"/>
+  </g>
+  <g transform="translate(96)"><use href="#stem"/><use href="#crown"/><use href="#outer"/></g>
+  <g transform="translate(112)">
+    <use href="#stem"/><use href="#crown"/><use href="#outer"/>
+    <path fill="none" stroke="#83d9e0" stroke-width="2" d="M8 5Q8 8 6 10M8 5Q8 8 10 10"/>
+  </g>
+  <g transform="translate(128)">
+    <use href="#stem"/><use href="#crown"/><use href="#outer"/>
+    <path fill="none" stroke="#83d9e0" stroke-width="2" d="M8 5C8 9 6 9 5 11.5M8 5C8 9 10 9 11 11.5"/>
+  </g>
+  <g transform="translate(144)"><use href="#stem"/><use href="#branches"/><use href="#outer"/></g>
+  <g transform="translate(160)">
+    <use href="#stem"/><use href="#branches"/><use href="#outer"/>
+    <path d="M4 13h2v2H4zM10 13h2v2h-2z"/>
+  </g>
+  <use href="#tree" x="176"/>
+  <g transform="translate(192)">
+    <use href="#stem" opacity=".2"/><use href="#branches" opacity=".7"/>
+    <use href="#outer"/><use href="#lower"/>
+  </g>
+  <g transform="translate(208)">
+    <use href="#branches" opacity=".35"/><use href="#outer" opacity=".6"/>
+    <use href="#lower" opacity=".9"/>
+  </g>
+  <g transform="translate(224)">
+    <use href="#outer" opacity=".2"/><use href="#lower" opacity=".65"/>
+  </g>
+  <use href="#lower" x="240" opacity=".3"/>
+</svg>

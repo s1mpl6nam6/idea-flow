@@ -139,7 +139,7 @@ Removing a box deletes its context, and so does taking out its last chat. The gu
 
 On the map, a label under a card shows where it stands:
 
-- **Working:** Claude or one of its agents is busy.
+- **Working:** the Bluetree branches grow from the stem and fade from top to bottom while a chat or agent is busy. It stays still with Reduce Motion enabled.
 - **Waiting for you:** it needs an answer or your permission.
 - **Completed** or **Failed:** it finished and you have not looked at it yet. Clicking the card, or having the chat open in front of you, clears the label.
 - **No label:** normal.
