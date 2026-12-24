@@ -501,10 +501,10 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #context p,#context-said{margin:0;color:var(--quiet);font-size:14px}
 #context-said{flex:1;min-width:0}
 #context .send:disabled{opacity:.45;cursor:default}
-.told{margin-bottom:6px;color:var(--quiet);font-size:13px;line-height:18px}
-.told summary{cursor:pointer}
-.told pre{margin:4px 0 10px;padding:8px 10px;max-height:220px;overflow:auto;background:var(--well);color:var(--text);font:13px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
-.told div{margin-top:6px;text-align:start}
+.told,.joined{margin-bottom:6px;color:var(--quiet);font-size:13px;line-height:18px}
+.told summary,.joined summary{cursor:pointer}
+.told pre,.joined pre{margin:4px 0 10px;padding:8px 10px;max-height:220px;overflow:auto;background:var(--well);color:var(--text);font:13px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
+.told div,.joined div{margin-top:6px;text-align:start}
 
 /* The score card: what the selected cards used. */
 #score{position:fixed;right:20px;bottom:20px;width:300px;max-width:calc(100% - 40px);border:1px solid var(--edge);border-radius:var(--r);background:var(--card);font-size:14px;line-height:20px}
@@ -528,3 +528,15 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 @media(max-width:1200px){#score{bottom:86px}}
 @media(max-width:1580px){.guided #score{bottom:86px}}
 @media(max-width:1000px){.guided #score{display:none}}
+
+/* Combining chats */
+#edges .tie{stroke-dasharray:2 5}
+#shape button:disabled{opacity:.5;cursor:default}
+.combine{color:var(--quiet);font-size:15px;line-height:21px;cursor:default}
+.combine label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--text)}
+.combine select{flex:1;min-width:160px;height:36px}
+.combine input{width:18px;height:18px;margin:0;accent-color:var(--lit)}
+.combine p{margin:10px 0}.combine small{font-size:13px;color:var(--quiet)}
+.combine ul{margin:10px 0;padding:0;list-style:none}
+.combine li{display:flex;justify-content:space-between;gap:14px;padding:6px 0;border-top:1px solid var(--rule)}
+.combine li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}.combine li small{flex:none}

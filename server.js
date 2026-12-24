@@ -8,7 +8,7 @@
 // resumes the session of the turn it follows with --fork-session, which copies that history into a new
 // session. So each turn is a snapshot that any number of branches can start from, and branches never
 // see each other.
-const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js"), openGuide = require("./guide.js"), news = require("./context.js");
+const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js"), openGuide = require("./guide.js"), news = require("./context.js"), Combine = require("./combine.js");
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 const { spawn } = require("node:child_process"), { randomUUID } = require("node:crypto");
 
@@ -58,6 +58,8 @@ const SHARED = " Other chats may be working in this folder too, so to work on an
 //      knows = which shared context the chat has after this turn, told = the text of it if this turn brought it. See context.js
 //      by = "claude" if Claude wrote the prompt, as it does for the agents it starts
 //      marks = highlights { id, part: prompt or reply, text, at, color }, at = characters before it, not counting spaces
+//      with = other chats combined into this one { from, title, turns, text, files, brief, done }: from = the turn each was
+//             taken at, turns = what is covered, text = what Claude is given, brief = as a summary, done = it is written
 //      tokens = the size of its context at the end, window = how large that can get
 //      spent = what it used { calls, fresh, read, write, out, think, first, cost }, see sessions.js. null = not known.
 //              cost = dollars at API prices, agents it started included, so their own turns have none
@@ -186,8 +188,17 @@ function contextFor(m, node, turn) {
   const past = history(m, node, turn);
   const at = past.findLastIndex(t => t.session || t.cut || t.file);
   const loose = past.slice(at + 1).filter(t => t.reply || t.status === "done");
-  const text = loose.map(t => `<user>\n${named(t)}${asked(t)}\n</user>\n<assistant>\n${t.reply}\n</assistant>`).join("\n");
-  return { base: past[at], files: [...loose, turn].flatMap(t => t.files || []), any: [...past, turn].some(t => t.files?.length), prompt: (text ? `<earlier_conversation>\n${text}\n</earlier_conversation>\n\n` : "") + asked(turn) };
+  const text = loose.map(t => `<user>\n${Combine.words(t.with)}${named(t)}${asked(t)}\n</user>\n<assistant>\n${t.reply}\n</assistant>`).join("\n");
+  return { base: past[at], files: [...loose, turn].flatMap(t => t.files || []), any: [...past, turn].some(t => t.files?.length || t.with?.some(w => w.files)), prompt: (text ? `<earlier_conversation>\n${text}\n</earlier_conversation>\n\n` : "") + Combine.words(turn.with) + asked(turn) };
+}
+// What combining would pass on, with the turn `from` as the chat that is carried on.
+function combined(m, from, ids) {
+  need(Array.isArray(ids) && ids.length && ids.length <= 30, "Choose the chats to combine.");
+  const find = id => { const node = m.nodes.find(n => n.turns.some(t => t.id === id)); return { node: need(node, "One of these chats no longer exists.", 404), turn: node.turns.find(t => t.id === id) }; };
+  const base = find(from).turn, others = [...new Set(ids)].filter(id => id !== from).map(id => find(id).turn);
+  need(![base, ...others].some(t => t.status === "running"), "Wait until these chats have finished.", 409);
+  return { base, list: Combine.gather({ base, others, line: t => [...history(m, find(t.id).node, t), t], fileOf: id => Files.find(m.id, id)?.file,
+    titleOf: end => { const { node } = find(end.id); return node.sub?.title || node.turns[0].prompt; } }) };
 }
 
 function childEnv() {
@@ -212,6 +223,25 @@ const readLines = (stream, each) => {
   let buffer = ""; stream.setEncoding("utf8");
   stream.on("data", d => { buffer += d; const lines = buffer.split("\n"); buffer = lines.pop(); for (const l of lines) if (l.trim()) each(l); });
 };
+
+// Runs a prompt, after summarizing the chats combined into it if the person asked for that.
+async function begin(m, node, turn) {
+  const list = (turn.with || []).filter(w => w.brief && !w.done); if (!list.length) return run(m, node, turn);
+  const work = Combine.summarize(list, { claude: CLAUDE, env: childEnv(), cwd: DATA, extra });
+  const job = { child: { kill: work.stop }, send() {}, stopped: false, asks: new Map(), subs: new Map(), cancel: work.stop };
+  Object.assign(turn, { status: "running", reply: "", error: null, unseen: false, tools: [], asks: [] }); running.set(turn.id, job);
+  save(m); tell(m, { type: "turn", node: node.id, turn });
+  const { used, error } = await work.done; running.delete(turn.id);
+  for (const { usage: u, cost } of used) {           // counts for this turn, but is not part of its context
+    const s = turn.spent ||= { calls: 0, fresh: 0, read: 0, write: 0, out: 0, think: 0, cost: 0 };
+    s.calls++; s.fresh += u.input_tokens || 0; s.read += u.cache_read_input_tokens || 0; s.write += u.cache_creation_input_tokens || 0;
+    s.out += u.output_tokens || 0; s.think += u.output_tokens_details?.thinking_tokens || 0; s.cost = (s.cost || 0) + cost;
+  }
+  if (!maps.has(m.id) || !m.nodes.includes(node)) return;
+  if (!job.stopped && !error) return run(m, node, turn);
+  Object.assign(turn, job.stopped ? { status: "stopped" } : { status: "failed", unseen: true, error: error.code === "ENOENT" ? `Could not find "${CLAUDE}".` : error.message });
+  turn.spent ??= null; save(m); tell(m, { type: "turn", node: node.id, turn });
+}
 
 function run(m, node, turn) {
   const { base, prompt, files, any } = contextFor(m, node, turn);
@@ -451,6 +481,7 @@ function run(m, node, turn) {
 // Asks Claude to stop, as Esc does in the terminal, and only kills it if that does not work.
 function stop(turnId) {
   const job = running.get(turnId); if (!job) return;
+  if (job.cancel) { job.stopped = true; return job.cancel(); }
   const agent = [...job.subs.values()].find(s => s.turn.id === turnId);
   if (agent) return job.stopAgent(agent.node);
   if (job.stopped) return job.child.kill();
@@ -595,8 +626,13 @@ const actions = {
     if (!fs.existsSync(began)) throw new Refused(409, `${began} no longer exists. Choose where to carry on.`, { gone: true });
     // `branch` is what the page showed the person. Someone may have switched that folder to another one since.
     if (typeof b.branch === "string" && b.branch !== (place.branch || "")) throw new Refused(409, `This folder is now on ${place.branch || "no branch"}, not ${b.branch || "no branch"}.`, { was: b.branch, now: place });
+    let others;
+    if (isNew && b.with) {
+      need(b.parent, "Choose a chat to carry on from."); need(!prompt.startsWith("/"), "Start the combined chat with a normal message. Commands work after that.");
+      others = combined(m, b.from, b.with).list.map(w => ({ ...w, brief: !!b.brief })); need(others.length, "The chat you carry on from already knows all of this.");
+    }
     const turn = { id: randomUUID(), began, before: { folder: before.folder, branch: before.branch, tree: before.tree }, place, prompt, quote: text(b.quote, 20000) || null, reply: "", model: b.model,
-      mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now(), files };
+      mode: b.mode || "default", agent: b.agent || "", effort: b.effort || "", toolset: b.toolset || "full", at: Date.now(), files, with: others };
     if (now) see(m, [now]);                            // replying to it means it was read
     turn.color = now?.color || null; turn.box = (now || m.nodes.flatMap(n => n.turns).find(t => t.id === node.from))?.box || null; node.turns.push(turn);
     if (isNew) { m.nodes.push(node); }
@@ -604,7 +640,7 @@ const actions = {
       m.title = prompt.replace(/\s+/g, " ").slice(0, 60); tell(m, { type: "title", title: m.title });
     }
     if (isNew) tell(m, { type: "node", node });
-    run(m, node, turn);
+    begin(m, node, turn).catch(console.error);
     return { ok: true };
   },
   // Runs the last prompt of a chat again, for example after an error.
@@ -613,7 +649,7 @@ const actions = {
     need(turn.status !== "running", "Claude is still replying in this chat.", 409);
     need(!m.nodes.some(n => n.from === turn.id && !n.sub), "Other chats already branch from this reply.", 409);
     need(!turn.began || fs.existsSync(turn.began), `${turn.began} no longer exists. Send the prompt again from another place.`, 409);
-    run(m, node, turn); return { ok: true };
+    begin(m, node, turn).catch(console.error); return { ok: true };
   },
   // The person's answer to something Claude is waiting on. Offers are looked up here, never taken from the page.
   "POST answer"(m, b) {
@@ -780,6 +816,10 @@ const server = http.createServer(async (req, res) => {
         "cross-origin-resource-policy": "same-origin", ...(drawing ? { "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}), "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400",
         "content-disposition": `${f.type || drawing ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16))}` });
       return fs.createReadStream(small ? Files.viewOf(id, part) : f.file).pipe(res);
+    }
+    if (req.method === "GET" && action === "combine") {
+      const { base, list } = combined(m, url.searchParams.get("from"), (url.searchParams.get("with") || "").split(","));
+      return json(200, { chats: list.map(w => ({ from: w.from, title: w.title, turns: w.turns.length, tokens: Combine.guess(w.text) })), tokens: base.tokens, window: base.window });
     }
     if (req.method === "GET" && action === "catalog") return json(200, await catalog(folderOf(m), url.searchParams.has("fresh")));
     // The places this map can work in, and how many changes in the chat's current one are not committed.

@@ -247,6 +247,32 @@ test("usage: every call is counted once, agents apart, retries added, and older 
     stop.abort(); assert.deepEqual(got, [7, 9, 9, null], "and what cannot be found is marked as unknown");
   } finally { s2.kill(); }
 });
+test("combine: one chat is carried on, the others come as text once, and summaries can fail, stop and be retried", async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "root"), two = await ask(id, "a", "main line");
+  const b = await ask(id, "b", "left one", { parent: "a", from: one.id }), c = await ask(id, "c", "right one", { parent: "b", from: b.id });
+  const look = async (from, ...ids) => { const r = await fetch(`${base}/api/maps/${id}/combine?from=${from}&with=${ids}`); return { code: r.status, ...(await r.json()) }; };
+  assert.deepEqual((await look(two.id, c.id)).chats.map(x => [x.from, x.title, x.turns]), [[c.id, "right one", 2]], "history they share is left out");
+  assert.deepEqual((await look(c.id, b.id, one.id)).chats, [], "nothing to add from its own past");
+  assert.equal((await look(two.id, "nope")).code, 404);
+  const x = await ask(id, "x", "both", { parent: "a", from: two.id, with: [c.id, b.id] });
+  assert.deepEqual(x.got.seen.slice(0, 2), ["root", "main line"]); assert.equal(x.got.seen.length, 3); assert.equal(x.with.length, 1, "b is part of c");
+  const told = x.got.seen[2]; assert.match(told, /^<combined_chats>[\s\S]*<user>\nleft one\n<\/user>[\s\S]*<user>\nright one\n[\s\S]*<\/combined_chats>\n\nboth$/); assert.doesNotMatch(told, /<user>\nroot/);
+  assert.equal(x.prompt, "both"); assert.equal((await ask(id, "x", "on")).got.seen.length, 4, "it is passed on once");
+  const d = await ask(id, "d", "aside", { parent: "a", from: one.id }), y = await ask(id, "y", "all", { parent: "a", from: one.id, with: [d.id, x.id] });
+  assert.deepEqual(y.with.map(w => w.title), ["aside", "both"]); assert.match(y.with[1].text, /<combined_earlier title="right one">[\s\S]*left one/, "what was combined before comes along");
+  assert.deepEqual((await look(x.id, c.id, b.id)).chats, [], "and is not added again");
+  assert.equal((await post(`maps/${id}/prompt`, { node: "z", prompt: "/ping", model: "opus", parent: "a", from: two.id, with: [c.id] })).code, 400);
+
+  await post(`maps/${id}/delete`, { node: "b" }); for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f));
+  assert.match((await ask(id, "x", "still?")).got.seen[0], /left one[\s\S]*right one[\s\S]*still\?$/, "it survives losing the session and the other chats");
+
+  const n = await ask(id, "n", "NOSUM here", { parent: "a", from: one.id }), go = (node, w) => post(`maps/${id}/prompt`, { node, prompt: "short", model: "opus", parent: "a", from: two.id, with: [w], brief: true });
+  await go("s", n.id); const f = await settle(id, "s"); assert.deepEqual([f.status, f.error], ["failed", 'Could not summarize "NOSUM here". limit']);
+  await post(`maps/${id}/retry`, { node: "s" }); const s = await settle(id, "s"); assert.equal(s.status, "done"); assert.match(JSON.parse(s.reply).seen.at(-1), /form="summary">\nSUMMARY of \d+\n<\/chat>/);
+  assert.deepEqual([s.spent.calls, s.spent.out, s.spent.cost], [1, 3, 0.5]);
+  const h = await ask(id, "h", "HANG on", { parent: "a", from: one.id }); await go("t", h.id); await new Promise(r => setTimeout(r, 150)); await post(`maps/${id}/stop`, { node: "t" });
+  assert.equal((await settle(id, "t")).status, "stopped");
+});
 test("a finished turn is unseen until the person looks at it or replies", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "1"), unseen = () => saved(id).nodes[0].turns.map(t => !!t.unseen);
   assert.deepEqual(unseen(), [true]); const was = saved(id).updated;

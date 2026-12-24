@@ -4,6 +4,11 @@ const { execFileSync } = require("child_process"), git = (...args) => execFileSy
 const fs = require("fs"), path = require("path"), { randomUUID } = require("crypto");
 const dir = process.env.FAKE_SESSIONS, a = process.argv, get = f => a.includes(f) ? a[a.indexOf(f) + 1] : null;
 const from = get("--resume"), out = o => console.log(JSON.stringify(o)), id = randomUUID();
+if (get("--output-format") === "json") {               // summarizing a chat to combine it: answers with what it was given
+  const text = fs.readFileSync(0, "utf8"); if (text.includes("NOSUM") && !fs.existsSync(path.join(dir, "retry"))) { fs.writeFileSync(path.join(dir, "retry"), ""); console.log(JSON.stringify({ type: "result", is_error: true, result: "limit" })); process.exit(1); }
+  if (text.includes("HANG")) return setTimeout(() => {}, 60000);
+  return console.log(JSON.stringify({ type: "result", is_error: false, result: "SUMMARY of " + text.length, total_cost_usd: 0.5, usage: { input_tokens: 10, output_tokens: 3 } }));
+}
 let seen = [];
 if (from?.endsWith(".jsonl")) seen = fs.readFileSync(from, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.type === "user").map(e => e.message.content);
 else if (from) {

@@ -77,6 +77,18 @@ Select one or more cards on the map and a score card in the bottom right corner 
 
 Tries that failed or were stopped count too, as far as Claude Code reported them. For turns from before this was added, the tokens are looked up in Claude Code's saved chats, without a price ("over $1.20" means some turns have none). Turns it has already deleted are listed as "without a record".
 
+## Combining chats
+
+Select two or more cards (Shift-click) and press **Combine**. A new chat appears that knows all of them. The chats you combine stay as they are.
+
+Claude Code can only carry on one session, so the new chat carries on from one of them and keeps everything in it, also the files Claude read. It gets the prompts and replies of the others as text, without the steps Claude took. It starts with the chat that has the most context, because that one would lose the most as text. **Carries on from** picks another.
+
+Before you send, the card shows how many tokens the others add. History the chats share is not sent twice. The text goes along with the first prompt and stays in the context, like anything else in a chat.
+
+**Summarize them first** gives Claude a summary of each of the other chats, at most about 500 words. That takes one extra call to Claude Sonnet per chat, which **Usage** counts with the first turn. Use it for long chats. Details can get lost.
+
+Dotted lines on the map lead from the other chats to the combined one. **Combined with 2 other chats** above the first prompt shows the text Claude got.
+
 ## Boxes
 
 A box is a named frame around cards on the map.
@@ -218,6 +230,7 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `server.js`: runs Claude, saves maps to `data/`, only answers pages opened from this computer
 - `files.js`: keeps attached files and what Claude shows, and turns attachments into what Claude is given
 - `worktrees.js`: finds, makes and tells apart git worktrees
+- `combine.js`: collects or summarizes the chats that are combined into one
 - `context.js`: works out which shared context a chat has yet to be given
 - `guide.js`: the guide and its tools for finding chats and changing boxes. Its talk is kept in `data/guide/`
 - `project.js`: what the guide can read of a project: unmerged worktrees and files

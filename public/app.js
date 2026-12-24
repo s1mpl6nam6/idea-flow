@@ -96,7 +96,7 @@ function addNode(data, extra = {}) {
   return n;
 }
 function dropNode(n) {
-  n.el.remove(); n.edge.remove();
+  n.el.remove(); n.edge.remove(); n.ties?.forEach(e => e.remove());
   if (n.up) n.up.kids = n.up.kids.filter(k => k !== n);
   nodes = nodes.filter(x => x !== n);
   if (picked === n) picked = null;
@@ -107,7 +107,7 @@ const doing = n => { const t = last(n), s = t?.tools?.at(-1); return !busy(n) ? 
 // Closed: the first prompt, then as much of the latest reply as fits.
 function fillBrief(n) {
   const first = n.turns[0], t = last(n);
-  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc(((starts(n) && n.sub.title) || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
+  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc(((starts(n) && n.sub.title) || (n.with && !first && "Combined chat") || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
   const box = n.brief.querySelector(".answer");
   n.el.classList.toggle("failed", t?.status === "failed");
   if (!t) return;
@@ -212,8 +212,54 @@ function showShape() {
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
   $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
   $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  const ends = live ? endsOf(list, at) : []; $("combine").hidden = ends.length < 2; $("combine").disabled = ends.some(busy);
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
+
+/* combining chats: a draft with `with` = the turns the other chats are taken at, `sums` = summarize them first, and
+   `adds` = what the server says that comes to. The chat it carries on from is its parent, like for any branch. */
+
+// The selected cards that no other selected card follows from, since a chat already knows what came before it.
+function endsOf(list, at) {
+  const past = new Set();
+  for (const n of list) for (let x = at?.get(last(n).id); x;) { if (!x.i && x.c.sub) break; past.add(x.prev); x = at.get(x.prev); }
+  return list.filter(n => !past.has(last(n).id));
+}
+const joined = n => n.turns.length ? n.turns.flatMap(t => t.with || []).map(w => w.from) : n.with || [];
+function combine(ends, base, sums = false, text = "") {
+  const up = byTurn(base), others = ends.filter(id => id !== base); if (!up) return;
+  const old = nodes.find(d => !d.turns.length && d.up === up && !d.text && !d.files?.length); if (old) dropNode(old);
+  const d = addNode({ id: newId(), parent: up.id, from: base, quote: null, turns: [], with: others }, { sums, text });
+  up.folded = false; setOpen(d, view === "map"); if (!d.opened) refresh(d);
+  picked = d; layout(); paint();
+  if (view === "read") { animate({ instant: true }); setFocus(d); } else { untouched = false; animate({ camera: frameOn([d]), pin: null }); d.input.focus({ preventScroll: true }); }
+  api(`maps/${mapId}/combine?from=${base}&with=${others}`).then(r => { d.adds = r; showCombine(d); }, e => { d.adds = { error: e.message }; showCombine(d); });
+}
+// A chat goes by what its card says, so it can be found on the map.
+const cardName = (id, or = "A deleted chat") => { const c = byTurn(id); return c ? (starts(c) && c.sub.title) || c.turns[0].prompt.replace(/\s+/g, " ").slice(0, 70) : or; };
+function combineBox(n) {
+  const a = n.adds;
+  const sum = a?.chats?.reduce((s, c) => s + c.tokens, 0) || 0, size = n.sums ? Math.min(sum, a?.chats?.length * 800) : sum, full = a?.window && a.tokens + size > a.window * 0.8;
+  return `<div class="combine" data-node="${esc(n.id)}"><label>Carries on from <select>${options([n.from, ...n.with].map(id => [id, cardName(id)]), n.from)}</select></label>
+    <p>Claude keeps everything in that chat, also the files it read. From the others it gets ${n.sums ? "a summary" : "the prompts and replies"}:</p>
+    ${a?.error ? `<p class="bad">${esc(a.error)}</p>` : a ? `<ul>${a.chats.map(c => `<li><span>${esc(cardName(c.from, c.title))}</span> <small>${plural(c.turns, "turn")}, about ${short(c.tokens)} tokens</small></li>`).join("")}</ul>${a.chats.length ? "" : "<p>Nothing. That chat already knows all of this.</p>"}` : "<p>Looking…</p>"}
+    <label><input type="checkbox"${n.sums ? " checked" : ""}> Summarize them first <small>(shorter, one extra call to Claude for each)</small></label>
+    ${sum ? `<p>Adds ${n.sums ? "at most" : "about"} ${short(size)} tokens${a.tokens ? ` to the ${short(a.tokens)} already there` : ""}.${full ? " <b>That is close to the most Claude can take.</b>" : ""}</p>` : ""}</div>`;
+}
+function showCombine(n) {
+  for (const el of document.querySelectorAll(`.combine[data-node="${n.id}"]`)) el.outerHTML = combineBox(n);
+  if (n.opened) { const was = n.fh; measure(n); if (was !== n.fh) { layout(); animate(); } }
+}
+document.addEventListener("change", e => {
+  const n = byId(e.target.closest(".combine")?.dataset.node); if (!n || n.turns.length) return;
+  if (e.target.matches("input")) { n.sums = e.target.checked; showCombine(n); document.querySelector(`.combine[data-node="${n.id}"] input`)?.focus({ preventScroll: true }); return; }
+  const { from, with: others, sums, text, files, set } = n, base = e.target.value; dropNode(n);
+  combine([from, ...others], base, sums, text); if (files?.length || set) { const d = nodes.at(-1); d.files = files; d.set = set; showChips(d); fillForms(d); }
+});
+$("combine").onclick = () => {
+  const ends = endsOf(selected(), indexOf(chats())), base = ends.reduce((a, n) => (last(n).tokens || 0) > (last(a).tokens || 0) ? n : a);   // the largest loses most as text
+  combine(ends.map(n => last(n).id), last(base).id);
+};
 $("split").onclick = () => splitCards(selected());
 $("join").onclick = () => joinCards(selected());
 $("archive").onclick = e => { const list = selected(); putAway(list, true); if (!e.detail) list[0].mini.focus({ preventScroll: true }); };
@@ -273,7 +319,7 @@ function composer(n) {
 const about = n => {
   const set = settings(n), t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
   const uses = [set.agent, modelName(set.model), MODES[set.mode] || set.mode];
-  return !t ? [n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
+  return !t ? [n.with ? "Combined chat" : n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
     : [...uses, n.part || plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
 const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.value, m.displayName]) : Object.entries(NAMES);
@@ -459,6 +505,7 @@ function openPanel(n) {
   n.clip.append(p);
   for (const t of n.turns) drawTurn(n, t);
   if (n.quote && !n.turns.length) n.chat.innerHTML = quoteLine(n.quote);
+  if (n.with && !n.turns.length) n.chat.innerHTML = combineBox(n);
   fillForms(n);
 }
 function closePanel(n) { n.panel?.remove(); n.panel = n.chat = n.input = null; }
@@ -474,7 +521,7 @@ function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
-  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files"></div></div>
     <div class="who">${n.sub ? esc(agentName(n)) : "Claude"}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
@@ -494,6 +541,11 @@ function fillTurn(el, n, t) {
     box.hidden = !t.told; if (!t.told) return; const { every, box: inside, title } = t.told;
     box.querySelector("summary").textContent = every || inside ? "Sent with your shared context" : "Told that the shared context is gone";
     box.querySelector("div").innerHTML = [["Every chat", every], [title ? `Box “${title}”` : "Its box", inside]].filter(x => x[1]).map(([who, s]) => `<b>${esc(who)}</b><pre>${esc(s)}</pre>`).join("");
+  });
+  part("joined", (t.with || []).map(w => w.from + !!w.done + !!byTurn(w.from)).join() || "-", box => {
+    box.hidden = !t.with?.length; if (box.hidden) return;
+    box.querySelector("summary").textContent = `Combined with ${plural(t.with.length, "other chat")}`;
+    box.querySelector("div").innerHTML = t.with.map(w => { const c = byTurn(w.from); return `<b>${esc(cardName(w.from, w.title))}</b>${w.done ? " (summary)" : ""}${c ? ` <button class="link goto" data-to="${esc(c.id)}">Go to it</button>` : ""}<pre>${esc(w.text)}</pre>`; }).join("");
   });
   part("files", (t.files || []).map(x => x.id).join() || "-", box => {
     box.innerHTML = fileLinks(t.files || []);
@@ -523,7 +575,7 @@ function fillTurn(el, n, t) {
   });
   const team = crew.filter(busy).length;
   const waiting = t.sent === "failed" ? "This did not reach the agent before it finished. Send it again to carry on with it." : t.sent === "waiting" && t.status === "running" ? "Passing your message on…"
-    : team && !t.asks?.length ? `Waiting for ${plural(team, "agent")}…` : t.status === "stopped" ? "Stopped" : t.status === "running" && !t.asks?.length ? (t.reply ? "Working…" : "Thinking…") : "";
+    : team && !t.asks?.length ? `Waiting for ${plural(team, "agent")}…` : t.status === "stopped" ? "Stopped" : t.status === "running" && !t.asks?.length ? (t.reply ? "Working…" : t.with?.some(w => w.brief && !w.done) ? "Summarizing the other chats…" : "Thinking…") : "";
   part("wait", waiting || "-", box => { box.innerHTML = `<span>${esc(waiting)}</span>`; box.hidden = !waiting; box.classList.toggle("on", waiting.endsWith("…")); });   // on = still going, shown moving
   part("oops", t.status === "failed" ? t.error : "-", box => { box.textContent = t.error || ""; box.hidden = t.status !== "failed"; });
 
@@ -607,7 +659,7 @@ function drawReader() {
     col.insertAdjacentHTML("beforeend", `<div class="origin"><b>${esc(agentName(top))}</b> started by <button class="link up" data-to="${esc(top.parent)}">${esc(top.up?.sub?.title || last(top.up)?.prompt.replace(/\s+/g, " ").slice(0, 80) || "the main chat")}</button><p>It has its own context and cannot see the chat that started it.</p></div>`);
   }
   if (focus && !focus.turns.length) col.insertAdjacentHTML("beforeend", focus.up
-    ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}<p>New branch from here. The other chat stays as it is. <button class="link cancel">Cancel</button></p></div>`
+    ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}${focus.with ? combineBox(focus) : ""}<p>${focus.with ? "The chats you combine stay as they are." : "New branch from here. The other chat stays as it is."} <button class="link cancel">Cancel</button></p></div>`
     : `<div class="fresh hello"><h1>What are you working on?</h1></div>`);
 }
 function setFocus(n, to = "last") {
@@ -783,6 +835,7 @@ function draw() {
 // The line from a card to the one that follows from it. Cards in a minimized box lie where the box is, so theirs lead
 // from and to the box.
 function drawEdge(n) {
+  drawTies(n);
   const s = n.edge.style, p = n.up; s.display = !p || n.e < 0.01 ? "none" : ""; if (!p || n.e < 0.01) return;
   n.route = [];
   const x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) || n.boxed ? 0 : SHEET * Math.min(3, Math.max(0, n.turns.length - 1)));
@@ -794,6 +847,19 @@ function drawEdge(n) {
   }
   n.route = [[x1, y1], ...mid, [x2, y2]];
   n.edge.setAttribute("d", `M${n.route.map(p => p.join(" ")).join("L")}m-6 -6 6 6 6 -6`); s.opacity = n.e;
+}
+
+// Dotted lines to a combined chat from the others in it. They leave a card at the side, to pass between the cards.
+function drawTies(n) {
+  const list = joined(n); if (!list.length && !n.ties?.length) return; n.ties ||= [];
+  while (n.ties.length < list.length) { const e = document.createElementNS("http://www.w3.org/2000/svg", "path"); edges.prepend(e); n.ties.push(e); }
+  n.ties.forEach((e, i) => {
+    const p = list[i] && byTurn(list[i]), o = p && p !== n ? Math.min(p.o, n.o) : 0; e.style.display = o < 0.01 ? "none" : ""; if (o < 0.01) return;
+    const right = n.x + n.w / 2 >= p.x + p.w / 2, x1 = right ? p.x + p.w : p.x, y1 = p.y + p.h / 2, side = x1 + (right ? 1 : -1) * (GAP_X / 2 - 8 * (i % 4));
+    const x2 = n.x + n.w / 2 + (right ? -1 : 1) * 18 * (i + 1), y2 = n.y - 9 - (archived(n) || n.boxed ? 0 : SHEET * Math.min(3, Math.max(0, n.turns.length - 1))), bend = y2 - 26 - 8 * (i % 4);
+    e.setAttribute("d", `M${x1} ${y1}H${side}V${bend}H${x2}V${y2 + 7}`); e.style.opacity = o;
+    e.setAttribute("class", "tie" + (n.el.classList.contains("picked") ? " lit" : n.el.classList.contains("dim") ? " dim" : ""));
+  });
 }
 
 /* worktree areas: the ground under cards that work in the same git worktree. They follow the cards and the lines
@@ -1105,7 +1171,7 @@ async function submit(n) {
   if (added.includes(false)) { n.sending = false; return; }      // the person was told, and may want to try again first
   // A card for an earlier turn of a split chat cannot carry the chat on, so replying there starts a branch.
   const where = n.more ? { node: newId(), parent: realId(n), from: last(n).id, quote: null }
-    : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote };
+    : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote, ...(n.with && !n.turns.length ? { with: n.with, brief: !!n.sums } : {}) };
   const place = placeOf(n), said = homePlace.git && !busy(n) ? { branch: place.branch || "" } : {};
   const ok = await api(`maps/${mapId}/prompt`, { ...where, prompt, files: files.map(f => f.id), ...settings(n), ...said, ...(n.place ? { folder: n.place.folder } : {}) }).then(() => true, e => {
     if (e.gone || e.now) stray = e; else notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message);
@@ -1186,7 +1252,7 @@ const onEvent = {
     if (grouped) return regroup(raw => { const i = raw.findIndex(c => c.id === node.id); if (i >= 0) raw.splice(i, 1); raw.push({ ...node, turns: [] }); });
     let n = byId(node.id);
     const end = step >= steps();
-    if (n) { nodes = nodes.filter(x => x !== n); nodes.push(n); Object.assign(n, { turns: [], quote: null }); if (n.chat) n.chat.innerHTML = ""; if (n === focus) $("column").querySelector(".fresh")?.remove(); }
+    if (n) { nodes = nodes.filter(x => x !== n); nodes.push(n); Object.assign(n, { turns: [], quote: null, with: null }); if (n.chat) n.chat.innerHTML = ""; if (n === focus) $("column").querySelector(".fresh")?.remove(); }
     else n = addNode({ ...node, turns: [] });
     n.isNew = end; n.known = true; if (!n.opened) refresh(n);
   },
@@ -1253,7 +1319,7 @@ function showUsage(u) {
 function load(map, smooth = false) {
   const same = mapId === map.id && nodes.length, drafts = [];
   const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, place: n.place, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o, e: n.e, wasIn: n.wasIn } })) : [];
-  if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
+  if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [], with: n.with, sums: n.sums, adds: n.adds });
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
