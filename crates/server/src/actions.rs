@@ -5,6 +5,7 @@ use crate::run::{self, NO_KEY};
 use crate::state::*;
 use crate::util::*;
 use crate::{claude, codex, combine, notes, sessions, trees};
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -103,6 +104,7 @@ pub fn act(app: &Shared, id: &str, action: &str, b: &Value) -> Done {
         "folder" => folder(app, st, id, b),
         "color" => color(app, st, id, b),
         "box" => change_box(app, st, id, b),
+        "undo-box" => undo_box(app, st, id, b),
         "note" => note(app, st, id, b),
         "highlight" => highlight(app, st, id, b),
         "delete" => delete(app, st, id, b),
@@ -275,6 +277,7 @@ fn color(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
 
 /// Makes a box around turns (`add`), or changes one: puts turns in or takes them `out`, sets its looks, or removes it
 /// (`gone`), which leaves the chats alone. A turn is in one box at most, and a box without turns goes away.
+/// Returns the change, which `undo_box` takes back.
 fn change_box(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     let frame = s(b, "box");
     need(good_id(frame), "Bad box id.")?;
@@ -284,6 +287,7 @@ fn change_box(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     let context = b["context"].as_str().map(good_context).transpose()?;
     let files = if yes(b, "files") { Some(good_shared(app, &b["files"])?) } else { None };
     let m = st.maps.get_mut(id).unwrap();
+    let before = Boxes::of(m);
     if !m.boxes.iter().any(|x| x.id == frame) {
         need_or(m.turns().any(|t| add.contains(&t.id)), 404, "That box no longer exists.")?;
         m.boxes.push(Frame { id: frame.into(), ..Default::default() });
@@ -302,7 +306,65 @@ fn change_box(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     }
     app.tell_boxes(st, id);
     app.save(st, id, false);
-    ok()
+    Ok(json!({ "ok": true, "change": before.change(&st.maps[id]) }))
+}
+
+/// The boxes of a map and which one each turn is in.
+struct Boxes { boxes: IndexMap<String, Frame>, turns: IndexMap<String, Option<String>> }
+impl Boxes {
+    fn of(m: &Map) -> Boxes { Boxes { boxes: m.boxes.iter().map(|b| (b.id.clone(), b.clone())).collect(), turns: m.turns().map(|t| (t.id.clone(), t.frame.clone())).collect() } }
+    /// What is different in `m` by now, as [before, after] by id. Nothing if all is the same.
+    fn change(&self, m: &Map) -> Value {
+        let now = Boxes::of(m);
+        let turns: serde_json::Map<String, Value> = self.turns.iter().filter_map(|(id, was)| { let n = now.turns.get(id)?; (n != was).then(|| (id.clone(), json!([was, n]))) }).collect();
+        let mut boxes = serde_json::Map::new();
+        for id in self.boxes.keys().chain(now.boxes.keys()) {
+            let (was, n) = (self.boxes.get(id), now.boxes.get(id));
+            if was != n { boxes.insert(id.clone(), json!([was, n])); }
+        }
+        if turns.is_empty() && boxes.is_empty() { Value::Null } else { json!({ "turns": turns, "boxes": boxes }) }
+    }
+}
+
+/// Takes back a `change` that `change_box` or this returned. Only what is still as that change left it: later changes
+/// stay. Returns what it changed, so undoing that is redo.
+fn undo_box(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
+    type Was<T> = IndexMap<String, (Option<T>, Option<T>)>;
+    let bad = |_| Refused::new(400, "Bad change.");
+    let turns: Was<String> = serde_json::from_value(b["change"]["turns"].clone()).map_err(bad)?;
+    let mut boxes: Was<Frame> = serde_json::from_value(b["change"]["boxes"].clone()).map_err(bad)?;
+    for (id, (was, _)) in &mut boxes {
+        let Some(w) = was else { continue };
+        need(good_id(id) && w.id == *id, "Bad box id.")?;
+        for c in [&w.color, &w.ink] { need(c.as_deref().is_none_or(|c| c.is_empty() || good_color(c)), "Unknown color.")?; }
+        w.title = text(&w.title.as_str().into(), 200);
+        w.context = good_context(&w.context)?;
+        w.files = w.files.iter().take(20).filter_map(|f| app.files.find(SHELF, &f.id)).map(|f| File { shared: true, ..f.info }).collect();
+    }
+    let m = st.maps.get_mut(id).unwrap();
+    let before = Boxes::of(m);
+    for (id, change) in &boxes {
+        match (change, m.boxes.iter_mut().find(|x| x.id == *id)) {
+            ((Some(was), None), None) => m.boxes.push(was.clone()),
+            ((Some(was), Some(now)), Some(x)) => {
+                if was.title != now.title && x.title == now.title { x.title = was.title.clone(); }
+                if was.color != now.color && x.color == now.color { x.color = was.color.clone(); }
+                if was.ink != now.ink && x.ink == now.ink { x.ink = was.ink.clone(); }
+                if was.small != now.small && x.small == now.small { x.small = was.small; }
+            }
+            _ => {}
+        }
+    }
+    let there: HashSet<String> = m.boxes.iter().map(|x| x.id.clone()).collect();
+    for t in turns_mut(Some(m)) {
+        if let Some((was, now)) = turns.get(&t.id) && t.frame == *now && was.as_ref().is_none_or(|w| there.contains(w)) { t.frame = was.clone(); }
+        // A box that was not there goes away again, also with chats that joined it since.
+        if t.frame.as_ref().is_some_and(|f| matches!(boxes.get(f), Some((None, _)))) { t.frame = None; }
+    }
+    app.tell_boxes(st, id);
+    let change = before.change(&st.maps[id]);
+    if !change.is_null() { app.save(st, id, false); }
+    Ok(json!({ "ok": true, "change": change }))
 }
 
 /// Makes, changes or removes a post-it. `page` = the window it was done in, which has the change already.

@@ -4,7 +4,7 @@ const Notes = (() => {
   const $ = id => document.getElementById(id);
   const SIZE = { note: [240, 200], todo: [260, 230] }, MIN = [120, 90], NEAR = 500, SMALLEST = 14;
   let list = [], app = null, top = 0, drag = null;
-  // app = { api, notice, page, newId, map, cam, room, spot, nodes, boxes, byTurn, archived, shown, tray, redraw, moved, beside, drawing }
+  // app = { api, notice, page, newId, map, cam, room, spot, nodes, boxes, byTurn, archived, shown, tray, redraw, moved, beside, drawing, remember }
   const find = id => list.find(n => n.id === id), editable = el => el?.closest?.(".note textarea,.note input,.note [contenteditable]");
   const editing = n => n.el.contains(document.activeElement) && editable(document.activeElement);
 
@@ -27,6 +27,37 @@ const Notes = (() => {
     for (const n of list) if (n.unsent) { fetch(`/api/maps/${n.map}/note`, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ note: n.id, page: app.page, ...n.unsent }) }).catch(() => {}); n.unsent = null; }
   });
 
+  /* undo: what a note held before and after each edit goes to the history of the map */
+
+  const PLACE = ["x", "y", "w", "h", "by"], WORDS = ["title", "text", "items", "color"], removed = new Map();      // removed = deleted here, by id
+  const byOf = b => b ? { ...(b.turn ? { turn: b.turn } : { box: b.box }), sx: +!!b.sx, sy: +!!b.sy, dx: b.dx, dy: b.dy } : null;
+  const facts = n => ({ kind: n.kind, title: n.title || "", text: n.text || "", items: (n.items || []).map(i => ({ id: i.id, text: i.text, done: !!i.done })), color: n.color || null, x: n.x, y: n.y, w: n.w, h: n.h, by: byOf(n.by) });
+  const same = (a, b, keys) => keys.every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+  // Makes one step for Ctrl+Z of all that changed since the last one. n.base = the facts then, or null if there was no note.
+  function commit(n, gone = false) {
+    const was = n.base, now = gone ? null : facts(n), { id } = n; n.base = now;
+    if (was && now ? !same(was, now, [...PLACE, ...WORDS]) : was || now) app.remember(redo => redo ? turn(id, was, now) : turn(id, now, was), n.map);
+  }
+  // Turns a note that is still as in `from` into `to`. What was changed since stays.
+  function turn(id, from, to) {
+    let n = find(id);
+    if (!from) {
+      if (n) return false;
+      n = removed.get(id); removed.delete(id);
+      if (n) { Object.assign(n, to, { held: null }); const b = n.el.querySelector("[data-do=gone]"); delete b.dataset.sure; b.textContent = "×"; $("notes").append(n.el); list.push(n); show(n); } else n = build({ id, ...to });
+      n.unsent = { gone: false, ...to }; send(n);
+    } else if (!n || n.held) return false;
+    else if (!to) remove(n);
+    else {
+      const now = facts(n), data = {};
+      for (const keys of [PLACE, ...WORDS.map(k => [k])]) if (!same(from, to, keys) && same(now, from, keys)) for (const k of keys) data[k] = to[k];
+      if (!Object.keys(data).length) return false;
+      change(n, data); show(n);
+    }
+    n.base = to && facts(n); draw(); return true;
+  }
+  function remove(n) { drop(n); removed.set(n.id, n); n.unsent = { gone: true }; send(n); }
+
   /* where they are */
 
   const anchor = n => !n.by ? null : (n.by.box ? app.boxes().find(b => b.id === n.by.box) : app.byTurn(n.by.turn)) || null;
@@ -34,9 +65,10 @@ const Notes = (() => {
   const hides = a => a.turns && app.archived(a);
   function draw() {
     for (const n of list) {
+      const l = n.lost; if (l && !n.held && !n.by && n.x === l.x && n.y === l.y && anchor(l.was)) { change(n, l.was); n.lost = null; if (n.base) Object.assign(n.base, l.was); }      // undo brought its box back
       let r = n.held, o = 1; const a = anchor(n), s = n.el.style;
       if (!r && a) { r = beside(n, a, a); o = hides(a) ? 0 : a.o; }
-      else if (!r && n.by) { r = n.live || n; change(n, { x: r.x, y: r.y, by: null }); }       // its chat or box is gone: it stays where it was
+      else if (!r && n.by) { r = n.live || n; n.lost = { x: r.x, y: r.y, was: { x: n.x, y: n.y, by: n.by } }; change(n, { x: r.x, y: r.y, by: null }); if (n.base) Object.assign(n.base, { x: r.x, y: r.y, by: null }); }       // its chat or box is gone: it stays where it was
       r ||= n; n.live = { x: r.x, y: r.y, w: r.w, h: r.h };
       s.visibility = o < 0.01 ? "hidden" : ""; if (o < 0.01) continue;
       s.opacity = o; s.transform = `translate(${r.x}px,${r.y}px)`; s.width = r.w + "px"; s.height = r.h + "px";
@@ -57,7 +89,7 @@ const Notes = (() => {
     const sx = r.x >= best.x + best.w ? 1 : 0, sy = r.y >= best.y + best.h ? 1 : 0;
     return { ...(best.turns ? { turn: best.turns[0].id } : { box: best.id }), sx, sy, dx: Math.round(r.x - best.x - (sx ? best.w : 0)), dy: Math.round(r.y - best.y - (sy ? best.h : 0)) };
   }
-  function putDown(n, r) { r = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v)])); n.held = null; change(n, { ...r, by: nearest(r) }); draw(); }
+  function putDown(n, r) { r = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v)])); n.held = null; change(n, { ...r, by: nearest(r) }); draw(); commit(n); }
 
   /* what they show */
 
@@ -80,14 +112,14 @@ const Notes = (() => {
   }
   function count(n) { if (n.kind === "todo") n.el.querySelector(".tally").textContent = n.items.length ? `${n.items.filter(i => i.done).length}/${n.items.length}` : ""; }
   function build(data) {
-    const el = document.createElement("div"), n = { ...data, el, map: app.map() }, todo = n.kind === "todo";
+    const el = document.createElement("div"), n = { ...data, el, map: app.map(), base: facts(data) }, todo = n.kind === "todo";
     el.className = "note"; el.dataset.id = n.id; el.setAttribute("role", "group"); el.setAttribute("aria-label", todo ? "To-do list" : "Note");
     el.innerHTML = `<div class="strip">${todo ? `<input maxlength="200" placeholder="To-do" aria-label="Name of the list" spellcheck="false" autocomplete="off"><span class="tally"></span>` : ""}<div class="tools"><button data-do="color" title="Color" aria-label="Color"><i></i></button><button data-do="gone" title="Delete" aria-label="Delete">×</button></div></div>
       ${todo ? `<ul class="words"></ul>` : `<textarea class="words" placeholder="Write a note" aria-label="Note" maxlength="50000"></textarea>`}<div class="corner" title="Drag to resize"></div>`;
     n.body = el.querySelector(".words"); n.name = el.querySelector(".strip input");
     if (todo) { n.name.oninput = () => change(n, { title: n.name.value }, 400); n.name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); caret(n.body.querySelector("[contenteditable]")); } }; listen(n); }
     else n.body.oninput = () => { change(n, { text: n.body.value }, 400); fit(n); };
-    el.addEventListener("focusout", () => { if (n.unsent && !n.held) send(n); });
+    el.addEventListener("focusout", () => { if (n.unsent && !n.held) send(n); if (find(n.id) === n && !n.held) commit(n); });
     el.addEventListener("click", e => { const b = e.target.closest("[data-do]"); if (b) press(n, b, !e.detail); });
     el.addEventListener("pointerdown", e => grab(e, n));
     // A press on words that are not being edited may be the start of a drag, so it does not put the cursor there yet.
@@ -97,13 +129,13 @@ const Notes = (() => {
   const empty = n => n.kind === "todo" ? !n.title && !n.items.length : !n.text.trim();
   function press(n, b, byKey) {
     if (b.dataset.do === "color") {
-      const set = color => { change(n, { color }); show(n); };
+      const set = color => { change(n, { color }); show(n); commit(n); };
       return app.tray(b.getBoundingClientRect(), { below: true, now: n.color, color: set, clear: n.color && (() => set(null)), back: byKey ? b : null }, byKey);
     }
-    if (empty(n) || b.dataset.sure) { drop(n); n.unsent = { gone: true }; return send(n); }
+    if (empty(n) || b.dataset.sure) { commit(n); commit(n, true); return remove(n); }
     b.dataset.sure = 1; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.sure; b.textContent = "×"; }, 4000);
   }
-  function drop(n) { clearTimeout(n.timer); n.el.remove(); list = list.filter(x => x !== n); }
+  function drop(n) { clearTimeout(n.timer); list = list.filter(x => x !== n); n.el.remove(); }      // in this order: removing it takes the cursor out, which must not count as an edit
 
   /* to-do lists: a row for each thing to do, and an empty one at the end for the next */
 
@@ -119,7 +151,7 @@ const Notes = (() => {
   function listen(n) {
     const ul = n.body, read = wait => { blank(n); change(n, { items: [...ul.children].filter(said).map(li => ({ id: li.dataset.id, text: said(li), done: li.classList.contains("done") })) }, wait); count(n); fit(n); };
     ul.addEventListener("input", () => read(400));
-    ul.addEventListener("click", e => { const b = e.target.closest("[role=checkbox]"), li = b?.parentElement; if (!li) return; if (!said(li)) return caret(li.lastChild); tick(li, !li.classList.contains("done")); read(0); });
+    ul.addEventListener("click", e => { const b = e.target.closest("[role=checkbox]"), li = b?.parentElement; if (!li) return; if (!said(li)) return caret(li.lastChild); tick(li, !li.classList.contains("done")); read(0); commit(n); });
     ul.addEventListener("keydown", e => {
       const li = e.target.closest("li"); if (e.isComposing || e.target !== li?.lastChild) return;
       const go = to => { e.preventDefault(); if (to) caret(to.lastChild); }, s = getSelection();
@@ -183,7 +215,7 @@ const Notes = (() => {
   function fresh(kind, x, y) {
     const k = Math.min(4, Math.max(1, 0.75 / app.cam.k)), [w, h] = SIZE[kind].map(v => Math.round(v * k));      // large enough to read when zoomed out
     const data = { kind, title: "", text: "", items: [], color: null, w, h, x: Math.round(x - w / 2), y: Math.round(y - h / 2), by: null }, n = build({ id: app.newId(), ...data });
-    n.unsent = data; return n;
+    n.unsent = data; n.base = null; return n;
   }
   function make(kind, p, e) {
     const n = fresh(kind, p.x, p.y); n.held = { x: n.x, y: n.y, w: n.w, h: n.h }; n.el.classList.add("held");
@@ -211,15 +243,19 @@ const Notes = (() => {
   }
   for (const type of ["click", "dblclick"]) $("notes").addEventListener(type, e => e.stopPropagation());
 
-  return { draw, targets, target, find, anchor, add,
+  // Takes over what the server has. Edits made here so far stay a step of their own.
+  function renew(n, data) { if (n.base) commit(n); Object.assign(n, data); n.base = facts(n); show(n); }
+
+  return { draw, targets, target, find, anchor, add, busy: () => !!drag,
     // All notes of a map. Words that are being written or not saved yet stay.
     fill(notes) {
+      const pending = id => removed.get(id)?.sending || removed.get(id)?.unsent;      // deleted here, and the server does not know yet
       const map = app.map(), keep = n => n.map === map && (n.unsent || n.sending || n.held);
-      for (const n of [...list]) if (n.map !== map) { send(n); drop(n); } else if (!notes.some(x => x.id === n.id) && !keep(n)) drop(n);
-      for (const x of notes) { const n = find(x.id); if (!n) build(x); else if (!keep(n)) { Object.assign(n, x); show(n); } else if (n.unsent) send(n); }
+      for (const n of [...list]) if (n.map !== map) { if (n.base) commit(n); send(n); drop(n); } else if (!notes.some(x => x.id === n.id) && !keep(n)) drop(n);
+      for (const x of notes) { const n = find(x.id); if (!n) { if (!pending(x.id)) build(x); } else if (!keep(n)) renew(n, x); else if (n.unsent) send(n); }
     },
     on: {
-      note({ note, page }) { if (page === app.page) return; const n = find(note.id); if (!n) build(note); else if (!n.unsent && !n.held) { Object.assign(n, note); show(n); } draw(); },
+      note({ note, page }) { if (page === app.page) return; const n = find(note.id); if (!n) build(note); else if (!n.unsent && !n.held) renew(n, note); draw(); },
       noteGone({ id, page }) { const n = page !== app.page && find(id); if (n) drop(n); },
     },
     call(n) { n.el.style.zIndex = ++top; n.el.classList.add("called"); setTimeout(() => n.el.classList.remove("called"), 4000); },
