@@ -162,7 +162,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 #zoom #read{padding-inline:16px;white-space:nowrap;width:auto}
 
 /* the full page */
-[data-view=read] :is(#stage,#zoom,#pad,#shape,#score,#timeline,#usage){visibility:hidden;pointer-events:none}
+[data-view=read] :is(#stage,#zoom,#pad,#shape,#corner,#timeline,#usage){visibility:hidden;pointer-events:none}
 [data-view=map] #reader{visibility:hidden}
 #flow{position:fixed;inset:0;overflow-y:auto;padding:88px 20px 240px;font-size:17px;line-height:27px;scrollbar-color:var(--rule) transparent}
 #flow:focus-visible{outline:0}
@@ -275,10 +275,15 @@ a mark[data-h]{color:#fff}
 #notice{z-index:9}
 #zoom,#timeline,#shape{position:fixed;display:flex;align-items:center;background:var(--button);border:1px solid var(--edge);border-radius:var(--r)}
 #zoom{right:20px;top:20px}
-#shape{right:20px;top:76px;max-width:calc(100% - 40px);font-size:15px}
+/* what can be done with the selected cards: down the right side, in the middle. placeShape() in app.js moves it up when the
+   usage card needs the room */
+#shape{right:20px;top:76px;flex-direction:column}
 #shape[hidden],#shape [hidden]{display:none}
-#shape-info{padding:10px 14px;opacity:.75}
-#shape .tool{width:42px;height:38px;border:0;background:none}
+#shape .tip{left:auto;right:calc(100% + 9px);top:50%;transform:translateY(-50%)}
+/* the bottom right corner: a line about the selection, and under it what the selected cards used */
+#corner{position:fixed;right:20px;bottom:20px;width:300px;max-width:calc(100% - 40px);display:grid;gap:8px;pointer-events:none}
+#shape-info{margin:0;padding:9px 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button);color:var(--quiet);font-size:14px;line-height:20px}
+#shape .tool{width:42px;height:40px;border:0;background:none}
 #shape .tool:hover{background:var(--hover)}
 #shape .tool:active{background:var(--rule)}
 #shape .solid{fill:var(--button)}
@@ -400,7 +405,6 @@ a mark[data-h]{color:#fff}
 .joins .frame path{stroke:var(--lit);stroke-width:2.5}
 .joins .mini{border-color:var(--lit)}
 .leaves .look{opacity:.35!important}
-#shape{flex-wrap:wrap;justify-content:flex-end}
 
 /* worktree areas: rounded, hatched ground under cards, so they are not taken for boxes */
 #areas{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
@@ -547,8 +551,7 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
   .guided #flow{right:380px}
   .guided #dock{left:calc(50% - 190px);width:min(760px,calc(100% - 420px))}
   .guided #dock::before{inset-inline:-20px}
-  .guided #zoom,.guided #shape{right:400px}
-  .guided #shape{max-width:calc(100% - 420px)}
+  .guided :is(#zoom,#shape,#corner){right:400px}
   .guided #top{max-width:calc(100% - 710px)}
   .guided[data-view=read] #top{max-width:calc(100% - 420px)}
   .guided #timeline{left:calc(50% - 190px);width:min(520px,calc(100% - 420px))}
@@ -580,14 +583,14 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 .told div,.joined div{margin-top:6px;text-align:start}
 
 /* The score card: what the selected cards used. */
-#score{position:fixed;right:20px;bottom:20px;width:300px;max-width:calc(100% - 40px);border:1px solid var(--edge);border-radius:var(--r);background:var(--card);font-size:14px;line-height:20px}
+#score{pointer-events:auto;min-width:0;border:1px solid var(--edge);border-radius:var(--r);background:var(--card);font-size:14px;line-height:20px}
 #score[hidden],#score-body[hidden]{display:none}
 #score-top{display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px}
 #score-top:hover{background:var(--hover)}
 #score-top span{flex:1;text-align:end;color:var(--quiet);font:12px/20px var(--mono)}
 #score-top i{width:8px;height:8px;margin:0 3px 4px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg}
 #score-top[aria-expanded=false] i{rotate:225deg;margin:4px 3px 0}
-#score-body{padding:0 14px 12px;border-top:1px solid var(--rule)}
+#score-body{padding:0 14px 12px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--rule) transparent;border-top:1px solid var(--rule)}
 #score p{display:flex;justify-content:space-between;margin:8px 0}
 #score b,#score td{font-variant-numeric:tabular-nums}
 #score small{font-size:inherit;font-weight:400;color:var(--quiet)}
@@ -597,9 +600,8 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #score th{padding:2px 0;text-align:start;font-weight:400}#score td,#score thead th{padding:2px 0 2px 10px;text-align:end;white-space:nowrap}
 #score thead th,#score .sub{color:var(--quiet)}#score .sub th{padding-inline-start:14px}
 #score .gap{margin:8px 0 0;color:var(--quiet)}
-.guided #score{right:400px}
-@media(max-width:1200px){#score{bottom:86px}}
-@media(max-width:1580px){.guided #score{bottom:86px}}
+@media(max-width:1200px){#corner{bottom:86px}}
+@media(max-width:1580px){.guided #corner{bottom:86px}}
 @media(max-width:1000px){.guided #score{display:none}}
 
 /* Combining chats */
@@ -644,7 +646,7 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #info{--left:max(20px,(100vw - 760px)/2);padding-left:max(0px,var(--status,0px) + 34px - var(--left))}
 @media(min-width:1001px){.guided #info{--left:max(20px,(100vw - 1140px)/2)}}
 @media(max-width:1080px){[data-view=map] #status{bottom:84px}#usage{bottom:120px}}
-@media(max-width:700px){[data-view=map]:has(#score:not([hidden])) #status{bottom:140px}}
+@media(max-width:700px){[data-view=map]:has(#score:not([hidden])) #status{bottom:188px}}
 @media(max-width:700px){#dock{bottom:86px}#dock::before{bottom:-86px}#plans{white-space:pre-line}#info{top:calc(100% + 52px)}}
 
 /* post-its: notes and to-do lists. The only paper on the map, so light with dark words. Their place, size and font size

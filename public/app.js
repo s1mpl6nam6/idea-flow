@@ -250,7 +250,7 @@ function showShape() {
   $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
   const ends = live ? endsOf(list, at) : [], working = ends.filter(busy).length;
   const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
-  $("shape-info").textContent = list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
+  $("shape-info").textContent = !list.length ? "" : list.length > 1 ? `${list.length} cards selected${why && ". " + why}` : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("combine").hidden = !live || list.length < 2; $("combine").disabled = !!why;
   showSwatch(list);
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
@@ -300,6 +300,17 @@ $("combine").onclick = () => {
   const ends = endsOf(selected(), indexOf(chats())), base = ends.reduce((a, n) => (last(n).tokens || 0) > (last(a).tokens || 0) ? n : a);   // the largest loses most as text
   combine(ends.map(n => last(n).id), last(base).id);
 };
+// The bar stands in the middle of the right side. If the usage card reaches that far up it moves above it, and in a low
+// window the card gets shorter and scrolls.
+function placeShape() {
+  const bar = $("shape"), body = $("score-body"), min = 76; if (bar.hidden) return;
+  body.style.maxHeight = "";
+  const h = bar.offsetHeight, over = () => $("corner").getBoundingClientRect().top - 12 - h;
+  if (over() < min && !body.hidden) body.style.maxHeight = Math.max(60, body.offsetHeight - (min - over())) + "px";
+  bar.style.top = Math.max(min, Math.min((innerHeight - h) / 2, over())) + "px";
+}
+const shapeSizes = new ResizeObserver(placeShape); shapeSizes.observe($("shape")); shapeSizes.observe($("corner"));
+addEventListener("resize", placeShape);
 $("split").onclick = () => splitCards(selected());
 $("join").onclick = () => joinCards(selected());
 $("archive").onclick = e => { const list = selected(); archiveCards(list, true); if (!e.detail && list.length) list[0].mini.focus({ preventScroll: true }); };
@@ -1814,7 +1825,11 @@ function showTray(r, what) {
   placeTray();
 }
 function placeTray() {
-  const b = $("tray"), r = choice.at, h = b.offsetHeight, above = r.top - h - 8;
+  const b = $("tray"), r = choice.at; b.style.left = b.style.top = "0";      // its size, not squeezed by where it was
+  const h = b.offsetHeight, above = r.top - h - 8;
+  if (choice.beside) {
+    b.style.left = Math.max(8, r.left - b.offsetWidth - 9) + "px"; b.style.top = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2)) + "px"; return;
+  }
   b.style.left = Math.max(8, Math.min(innerWidth - b.offsetWidth - 8, r.left + r.width / 2 - b.offsetWidth / 2)) + "px";
   b.style.top = (above >= 8 && !choice.below ? above : Math.max(8, Math.min(innerHeight - h - 8, r.bottom + 8))) + "px";
 }
@@ -1823,7 +1838,7 @@ function closeTray() { const back = choice?.back; getSelection().removeAllRanges
 $("color").onclick = e => {
   const list = selected(), used = colorsOf(list), byKey = !e.detail;
   const set = color => post("color", { turns: list.flatMap(n => n.turns.map(t => t.id)), color });
-  showTray($("color").getBoundingClientRect(), { below: true, now: used.length === 1 && used[0], color: set, clear: used.some(Boolean) && (() => set(null)), back: byKey ? $("color") : null });
+  showTray($("color").getBoundingClientRect(), { below: true, beside: true, now: used.length === 1 && used[0], color: set, clear: used.some(Boolean) && (() => set(null)), back: byKey ? $("color") : null });
   if (byKey) $("swatches").firstChild.focus({ preventScroll: true });
 };
 function editHighlight(n, turn, mark) {

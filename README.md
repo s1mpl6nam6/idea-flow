@@ -53,7 +53,7 @@ Open **Manage current map** (⋯ beside the map selector) to rename the map or d
 
 On the map, a card is one chat until you change it. Click a card, or shift-click several, then:
 
-The buttons are icons in the bar at the top right. Point at one to see its name.
+The buttons are icons in the bar on the right side of the map. Point at one to see its name.
 
 - "Split into turns" gives each turn in the selected cards its own card. "Split card here", under a turn in an open card, splits at that one place.
 - "Join into one" shows a line of cards as a single chat, including a chat and a branch that follows from it. If the first chat also went on another way, that part gets its own card.
@@ -281,7 +281,7 @@ Chats begun before this was added show these too, but Claude has not been told a
 
 ## Colors and highlights
 
-- **Cards:** on the map, click a card, or shift-click several, and press "Color", the dot in the bar at the top right. It shows the color the cards have, or a color wheel if they differ. New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
+- **Cards:** on the map, click a card, or shift-click several, and press "Color", the dot in the bar on the right side. It shows the color the cards have, or a color wheel if they differ. New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
 - **Text:** select part of a prompt or a reply and pick a color. Click a highlight to change its color or remove it. Where a highlight overlaps a passage you branched from, clicking opens the branch, so select the text to change the highlight there.
 
 The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered too.
