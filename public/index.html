@@ -17,7 +17,7 @@
 <section id="stage" aria-label="Conversation map">
   <div id="world"><div id="boxes"></div>
     <svg id="areas" aria-hidden="true"><defs><pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V9"/></pattern></defs></svg>
-    <svg id="edges" aria-hidden="true"></svg><div id="tags"></div></div>
+    <svg id="edges" aria-hidden="true"></svg><div id="tags"></div><div id="notes"></div></div>
 </section>
 
 <header id="top">
@@ -43,6 +43,11 @@
   <button id="zoom-out" aria-label="Zoom out">−</button>
   <button id="fit">Fit</button>
   <button id="zoom-in" aria-label="Zoom in">+</button>
+</div>
+
+<div id="pad" role="group" aria-label="Post-its" hidden>
+  <button data-kind="note" title="Drag it onto the map to write a note (Ctrl+A, then n)"><i></i>Note</button>
+  <button data-kind="todo" title="Drag it onto the map to make a to-do list (Ctrl+A, then t)"><i></i>To-do</button>
 </div>
 
 <div id="shape" role="group" aria-label="Selected cards" hidden>
@@ -161,6 +166,7 @@
 <script src="show.js"></script>
 <script src="text.js"></script>
 <script src="guide.js"></script>
+<script src="notes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

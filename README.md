@@ -61,6 +61,7 @@ The guide is a separate Claude that sees every chat on every map and how they br
 - "Move all conversations where I talked about taxes into a box named Taxes." It makes the box or uses the one with that name. A box holds chats of one map, so if chats on several maps fit, each map gets its own.
 - "What did I decide about the database?" It answers with links to the chats.
 - "Which worktrees are not merged yet?" It lists the ones with commits or uncommitted changes that the main branch does not have, whether merging would conflict, and the chats that worked there.
+- "What is left on my to-do lists?" It reads your [notes and to-do lists](#notes-and-to-do-lists) on every map, but cannot write in them.
 
 What to know about it:
 
@@ -143,6 +144,17 @@ A box is a named frame around cards on the map.
 
 A chat is in one box at a time, and boxes do not nest. They are saved with the map. Claude does not see them, except for the [shared context](#shared-context) you give a box.
 
+## Notes and to-do lists
+
+At the left edge of the map are two post-its, "Note" and "To-do". Drag one onto the map and write. A click on one puts it in the nearest free space next to the selected card, and so does Ctrl+A and then `n` or `t`, also from the full page.
+
+- **Move and resize:** drag it anywhere but in words you are editing. Drag the folded corner to resize it. The words grow and shrink with the paper; what does not fit scrolls.
+- **It stays with what it lies next to.** A note belongs to the nearest card or box, outlined while you drag, and moves along when the map rearranges itself. It is hidden while that card is folded away, archived or in a minimized box. A note far from everything stays where it is. If its chat is deleted, the note stays; only deleting the whole map deletes its notes.
+- **To-do lists:** Enter starts the next item, and Backspace in an empty one removes it. Pasting several lines makes several items. The number shows how many are done.
+- **Color and delete** (×) show when you point at a note. Deleting one with words in it asks once more, and cannot be undone.
+
+[The guide](#the-guide) can read them: ask it what is left to do, or to take you to a note. Chats do not see them. They are saved with the map.
+
 ## Keyboard commands
 
 Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal program where one shortcut makes the next key a command). This also works while you are typing. Esc cancels.
@@ -155,7 +167,7 @@ Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal pr
 | ↓ or `j` | a chat that branched from this one: the one you came up from, or else the leftmost |
 | ← or `h`, → or `l` | the next chat on the same level |
 
-`g` opens and closes [the guide](#the-guide). `c` opens the [shared context](#shared-context).
+`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context).
 
 After a move you can keep pressing these keys without Ctrl+A, as long as you do not pause (0.7 seconds). In a text field only the arrow keys do this, so you can start typing.
 
@@ -288,12 +300,14 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `combine.js`: collects or summarizes the chats that are combined into one
 - `context.js`: works out which shared context a chat has yet to be given
 - `guide.js`: the guide and its tools for finding chats and changing boxes. Its talk is kept in `data/guide/`
+- `notes.js`: notes and to-do lists
 - `project.js`: what the guide can read of a project: unmerged worktrees and files
 - `sessions.js`: finds and reads saved Claude Code chats
 - `teleport.js`: runs `claude --teleport` in a terminal for the page
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes
 - `public/guide.js`: the guide's panel
+- `public/notes.js`: notes and to-do lists on the map
 - `public/show.js`: pictures, drawings and pages in replies
 - `public/frame.html`: where pages Claude made run, walled off from the rest
 - `public/sample.js`: what you see when `public/index.html` is opened without the server

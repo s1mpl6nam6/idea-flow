@@ -521,3 +521,21 @@ test("a cloud chat is copied through a terminal in the page, into a worktree, an
     const r = await ask(id, map.nodes[0].id, "go on"); assert.equal(r.got.cwd, fs.realpathSync(want));
   }
 });
+
+test("notes and to-do lists are saved with the map, and the guide can find and read them", async () => {
+  const { id } = await post("maps"), one = await ask(id, "nt-chat", "Plan the garden"), note = b => post(`maps/${id}/note`, { page: "p9", ...b });
+  assert.equal((await note({ note: "nope", text: "x" })).code, 404); assert.equal((await note({ note: "../x", kind: "note" })).code, 400); assert.equal((await note({ note: "n1", kind: "note", x: "1" })).code, 400);
+  assert.equal(saved(id).notes?.length || 0, 0, "refused ones leave nothing");
+  assert.equal((await note({ note: "note-one", kind: "note", text: "Ask about  tulips\n", x: 5.4, y: 1, w: 1, h: 200, by: { turn: one.id, sx: 1, sy: 0, dx: 24, dy: 0 } })).code, 200);
+  assert.equal((await note({ note: "todo-one", kind: "todo", title: "Spring", items: [{ id: "i1", text: "Buy soil", done: true }, { id: "i2", text: "Dig\nbeds" }] })).code, 200);
+  const [a, b] = saved(id).notes; assert.deepEqual([a.text, a.x, a.w, a.by], ["Ask about  tulips\n", 5, 100, { turn: one.id, sx: 1, sy: 0, dx: 24, dy: 0 }]); assert.deepEqual(b.items, [{ id: "i1", text: "Buy soil", done: true }, { id: "i2", text: "Dig beds", done: false }]);
+  await note({ note: "note-one", color: "#12ab9f", w: 300 }); assert.deepEqual([saved(id).notes[0].text, saved(id).notes[0].color], ["Ask about  tulips\n", "#12ab9f"]); assert.equal((await note({ note: "note-one", color: "red;" })).code, 400);
+  const guide = async (...calls) => {
+    await post("guide/clear"); assert.equal((await post("guide/ask", { prompt: calls.map(c => "CALL " + JSON.stringify(c)).join("\n"), page: "p9", map: id, chat: "none", model: "haiku" })).code, 200);
+    for (let i = 0; i < 200; i++) { const t = JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns[0]; if (t.status !== "running") { assert.equal(t.status, "done", t.error); return JSON.parse(t.reply).got.slice(2); } await new Promise(r => setTimeout(r, 30)); }
+  };
+  const [all, todos, hit, tree, full, change] = await guide(["notes", {}], ["notes", { map: id, kind: "todo" }], ["search", { words: ["TULIP"] }], ["outline", { map: id }], ["read", { ids: ["todo-one"] }], ["unbox", { chats: ["note-one"] }]);
+  assert.match(all, /Ask about {2}tulips/); assert.match(all, /next to chat "Plan the garden"/); assert.match(todos, /^1 found[\s\S]*1 of 2 still to do[\s\S]*\[x\] Buy soil\n\[ \] Dig beds/);
+  assert.match(hit, /^No chat matches[\s\S]*1 notes[\s\S]*tulips/); assert.match(tree, /To-do list "Spring", 1 of 2/); assert.match(full, /on its own/); assert.match(change, /^ERROR/);
+  await post("guide/clear"); await note({ note: "note-one", gone: true }); assert.deepEqual(saved(id).notes.map(n => n.id), ["todo-one"]);
+});

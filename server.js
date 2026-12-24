@@ -8,7 +8,7 @@
 // resumes the session of the turn it follows with --fork-session, which copies that history into a new
 // session. So each turn is a snapshot that any number of branches can start from, and branches never
 // see each other. Codex works the same way with its threads, see engines/codex.js.
-const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js"), openGuide = require("./guide.js"), news = require("./context.js"), Combine = require("./combine.js"), openClaude = require("./engines/claude.js"), openCodex = require("./engines/codex.js"), Commands = require("./commands.js"), Keys = require("./keys.js"), Teleport = require("./teleport.js");
+const Sessions = require("./sessions.js"), openFiles = require("./files.js"), Trees = require("./worktrees.js"), openGuide = require("./guide.js"), news = require("./context.js"), Combine = require("./combine.js"), openClaude = require("./engines/claude.js"), openCodex = require("./engines/codex.js"), Commands = require("./commands.js"), Keys = require("./keys.js"), Teleport = require("./teleport.js"), Notes = require("./notes.js");
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
@@ -39,7 +39,7 @@ const SHARED_CODEX = " Other chats may be working in this folder too, so leave t
 const SHARED = " Other chats may be working in this folder too, so to work on another git branch, enter a new worktree and leave the branch checked out here as it is.";
 
 /* ---------- saved maps ---------- */
-// map  { id, title, updated, folder, nodes: [node], boxes: [box] }
+// map  { id, title, updated, folder, nodes: [node], boxes: [box], notes: [note] }        note = a post-it, see notes.js
 // box  { id, title, color, ink, small, context, files }  a named frame around cards: color = outline, ink = title, small = minimized, context and files = what its chats should know
 // node { id, parent, from, turns: [turn] }        from = the parent's turn this branch starts after
 // turn { id, prompt, quote, reply, model, mode, agent, effort, toolset, session, cut, status, error, tools, asks, tokens, window, spent, color, box, unseen, marks, files, began, before, place, shown }
@@ -488,6 +488,11 @@ const actions = {
     for (const t of add) t.box = box.id;
     for (const t of b.gone ? turns : pick(b.out)) if (t.box === box.id) t.box = null;
     tellBoxes(m); save(m); return { ok: true };
+  },
+  // Makes, changes or removes a post-it. `page` = the window it was done in, which has the change already.
+  "POST note"(m, b) {
+    const note = Notes.change(m, b, { need, goodId, goodColor }), page = b.page;
+    tell(m, note ? { type: "note", note, page } : { type: "noteGone", id: b.note, page }); save(m, !["title", "text", "items"].some(k => k in b)); return { ok: true };
   },
   // The person has looked at these turns, so they no longer count as newly completed.
   "POST seen"(m, b) {

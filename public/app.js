@@ -863,7 +863,7 @@ function draw() {
     const s = b.el.style; s.visibility = b.o < 0.01 ? "hidden" : ""; if (b.o < 0.01) continue;
     s.transform = `translate(${b.x}px,${b.y}px)`; s.width = b.w + "px"; s.height = b.h + "px"; s.opacity = b.o;
   }
-  drawAreas();
+  drawAreas(); Notes.draw();
 }
 // The line from a card to the one that follows from it. Cards in a minimized box lie where the box is, so theirs lead
 // from and to the box.
@@ -1007,7 +1007,7 @@ function frameOn(list, max = 1) {
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
   return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
-const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o)];
+const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o), ...Notes.targets()];
 // Whole tree if it stays readable, otherwise the given card at a comfortable size.
 function home(n) {
   const all = frameOn(visible());
@@ -1164,11 +1164,22 @@ function showSource(n, turnId) {
 
 // Takes the person to a turn, or a box, that the guide found. It may be on another map, which has to load first.
 let going = null;
+function goToNote(id) {
+  const x = Notes.find(id), a = x && Notes.anchor(x); if (!x) return;
+  if (view === "read") setView("map");
+  if (a?.turns) {                                            // what hides the chat it lies next to hides the note too
+    const away = []; for (let n = a; n; n = n.up) if (archived(n)) away.push(n);
+    if (away.length) putAway(away, false);
+    unhide(a); if (boxFor(a)?.small) minimize(boxFor(a), false);
+  }
+  layout(); paint(); untouched = false; animate({ camera: frameOn([Notes.target(x)]), pin: null }); Notes.call(x);
+}
 function arrive() {
   const to = going; if (!to || to.map !== mapId) return; going = null;
   if (Guide.covers()) Guide.open(false);
   const at = document.activeElement, back = () => { if (Guide.holds(at)) at.focus({ preventScroll: true }); };
   if (to.box) { const b = boxes.find(b => b.id === to.box); if (b) goToBox(b); return back(); }
+  if (to.note) { goToNote(to.note); return back(); }
   const n = to.turn && byTurn(to.turn); if (!n) return back();
   goTo(n); n.fresh = false; back(); if (to.plain && to.turn === last(n).id) return;
   const el = (view === "read" ? $("column") : n.chat)?.querySelector(`[data-turn="${to.turn}"]`); if (!el) return;
@@ -1302,10 +1313,10 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
+  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [], notes: e.map.notes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
   chats(e) { showChats(e.chats); },
   context({ text, files }) { everyChat = { text, files }; showContext(); },
-  ...Guide.on,
+  ...Guide.on, ...Notes.on,
   guideGo(e) {
     going = e; if (e.map === mapId) return arrive();
     if ([...$("maps").options].some(o => o.value === e.map)) openMap(e.map); else listMaps(e.map).catch(() => {});      // made in another window
@@ -1396,7 +1407,7 @@ function load(map, smooth = false) {
   if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); }
     try { archive = new Set(JSON.parse(store.get("archived:" + map.id)) || []); } catch { archive = new Set(); } }
   if (map.boxes || !same) fillBoxes(map.boxes || []);
-  mapId = map.id; picked = null; folder = map.folder || "";
+  mapId = map.id; if (live && map.notes) Notes.fill(map.notes); picked = null; folder = map.folder || "";
   raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id)) || raw.some(c => c.turns.some((t, i) => i && apart(t.id)));
   for (const n of cards(map.nodes)) addNode(n, { known: true });
   for (const d of drafts) { if (d.from) d.parent = byTurn(d.from)?.id ?? d.parent; if (!byId(d.id) && (!d.parent || byId(d.parent))) addNode(d); }
@@ -1848,21 +1859,21 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
 const AGAIN = 700;
 let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
-function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  ↑↓←→ move") {
+function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  n note  t to-do  ↑↓←→ move") {
   clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
 }
 addEventListener("keydown", e => {
   if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
   const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a", again = moving > 0;
   const move = !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
-  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !e.target.matches("textarea,input")))) setPrefix(false);
+  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !(e.target.matches("textarea,input") || e.target.isContentEditable)))) setPrefix(false);
   if (!prefixed) {
     if (!start || area || drawing || document.querySelector("dialog[open]")) return;
     e.preventDefault(); e.stopPropagation(); return setPrefix(true);
   }
   setPrefix(false);
   if (start) return;
-  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext());
+  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext()) || (key === "n" || key === "t") && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => { if (view === "read") setView("map"); Notes.add(key === "n" ? "note" : "todo"); });
   if (e.metaKey && !command) return;                         // such as Cmd+R
   e.preventDefault(); e.stopPropagation(); if (command) command();
   if (move) { setPrefix(true, "↑↓←→ move"); moving = setTimeout(() => setPrefix(false), AGAIN); }
@@ -1900,14 +1911,17 @@ function go(way) {
   }
   if (to) visit(to);
 }
+// A camera that shows a place. It keeps the zoom, and moves the map only if the place is not wholly in view.
+function panTo({ x, y, w, h }) {
+  const c = camTo || cam, X = c.x + x * c.k, Y = c.y + y * c.k;
+  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= room() - SIDE && Y + h * c.k <= innerHeight - FOOT;
+  return fits ? { ...c } : { k: c.k, x: room() / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k };
+}
 function visit(s) {
   if (view === "read") return setFocus(s);
   const card = s.turns && !archived(s), hidden = s.o < 0.01; picked = card ? s : null; stop = card ? null : s;
   layout(); paint(); untouched = false;
-  // Keeps the zoom, and moves the map only if the stop is not wholly in view.
-  const c = camTo || cam, { x, y, w, h } = s.to, X = c.x + x * c.k, Y = c.y + y * c.k;
-  const fits = X >= SIDE && Y >= TOP && X + w * c.k <= room() - SIDE && Y + h * c.k <= innerHeight - FOOT;
-  animate({ camera: fits ? { ...c } : { k: c.k, x: room() / 2 - (x + w / 2) * c.k, y: (TOP + innerHeight - FOOT) / 2 - (y + h / 2) * c.k }, pin: null, instant: hidden });
+  animate({ camera: panTo(s.to), pin: null, instant: hidden });
   (!card ? s.lid || s.el.querySelector(".mini") : s.opened ? s.input : s.el.querySelector(".open"))?.focus({ preventScroll: true }); look();
 }
 
@@ -2059,7 +2073,8 @@ stage.addEventListener("dblclick", e => {
 // Same as Figma: scroll pans, pinch or ctrl/cmd + scroll zooms. Over an open chat, scrolling reads the chat.
 stage.addEventListener("wheel", e => {
   const zoom = e.ctrlKey || e.metaKey, chat = e.target.closest(".chat");
-  if (!zoom && (e.target.closest("textarea") || (chat && chat.scrollHeight > chat.clientHeight + 1))) return;
+  const note = e.target.closest(".note");
+  if (!zoom && ((note ? Notes.scrolls(note) : e.target.closest("textarea")) || (chat && chat.scrollHeight > chat.clientHeight + 1))) return;
   e.preventDefault();
   const u = e.deltaMode ? 16 : 1;
   if (zoom) return zoomAt(cam.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * u)) * 0.008), e.clientX, e.clientY);
@@ -2082,7 +2097,7 @@ addEventListener("keydown", e => {
   if (document.querySelector("dialog[open]")) return;
   if (!$("status-list").hidden) { openStatus(false); return $("status-top").focus({ preventScroll: true }); }
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
-  if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
+  if (e.target.matches("textarea,input") || e.target.isContentEditable) e.target.blur(); else if (view === "map" && picked) pick(null);
 });
 $("zoom-in").onclick = () => zoomBy(1.3);
 $("zoom-out").onclick = () => zoomBy(1 / 1.3);
@@ -2105,6 +2120,10 @@ async function start() {
   } catch { live = false; }
   document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
   if (live) {
+    Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing,
+      tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },
+      beside: () => { const a = here(); return a ? { of: a.to } : { x: (room() / 2 - cam.x) / cam.k, y: (innerHeight / 2 - cam.y) / cam.k }; },
+      reveal: s => { untouched = false; animate({ camera: panTo(s.to), pin: null }); } });
     Guide.start({ api, notice, store, page: PAGE_ID, models: Object.entries(NAMES).filter(([v]) => v !== "default"), at: () => ({ map: mapId, chat: chatOf(...(n => [n, n?.turns[0]])(view === "map" && picked || focus)) }),
       resized: () => { if (!nodes.length) return; for (const n of nodes) measure(n); layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null }); frameDock(); } });
     return listMaps();

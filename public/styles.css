@@ -160,7 +160,7 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 #zoom #read{padding-inline:16px;white-space:nowrap;width:auto}
 
 /* the full page */
-[data-view=read] :is(#stage,#zoom,#shape,#score,#timeline,#usage){visibility:hidden;pointer-events:none}
+[data-view=read] :is(#stage,#zoom,#pad,#shape,#score,#timeline,#usage){visibility:hidden;pointer-events:none}
 [data-view=map] #reader{visibility:hidden}
 #flow{position:fixed;inset:0;overflow-y:auto;padding:88px 20px 240px;font-size:17px;line-height:27px;scrollbar-color:var(--rule) transparent}
 #flow:focus-visible{outline:0}
@@ -603,3 +603,49 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 @media(max-width:1080px){[data-view=map] #status{bottom:84px}#usage{bottom:120px}}
 @media(max-width:700px){[data-view=map]:has(#score:not([hidden])) #status{bottom:140px}}
 @media(max-width:700px){#dock{bottom:86px}#dock::before{bottom:-86px}#plans{white-space:pre-line}#info{top:calc(100% + 52px)}}
+
+/* post-its: notes and to-do lists. The only paper on the map, so light with dark words. Their place, size and font size
+   come from notes.js; the words are in em of it. --inv undoes the zoom for the buttons */
+#notes{position:absolute;left:0;top:0;z-index:1}
+.note,#pad button{--paper:#ebe4cd;--fold:#c9c0a3}
+.note{position:absolute;left:0;top:0;display:flex;flex-direction:column;color:var(--dark);font-size:20px;line-height:1.3;cursor:grab;touch-action:none}
+.note::before,#pad i{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(135deg,var(--fold) 50%,transparent 50%) 100% 100%/var(--cut) var(--cut) no-repeat,var(--paper);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%)}
+.note{--cut:calc(20px*var(--inv,1));isolation:isolate}
+.note[data-color]{--paper:oklch(from var(--tone) clamp(.8,l,.9) min(c,.11) h);--fold:oklch(from var(--tone) .68 min(c,.12) h)}
+.note:focus-within{outline:calc(2.5px*var(--inv,1)) solid var(--lit)}
+.note.called{outline:calc(4px*var(--inv,1)) solid var(--lit);outline-offset:calc(3px*var(--inv,1))}
+.note.held{cursor:grabbing;opacity:.9!important}
+.note .strip{flex:none;display:flex;align-items:center;gap:.4em;min-height:calc(28px*var(--inv,1));padding:0 calc(6px*var(--inv,1)) 0 .7em}
+.note .strip input{flex:1;min-width:0;padding:.35em 0 .2em;border:0;background:none;color:inherit;font:600 1.05em/1.25 "Instrument Sans",system-ui,sans-serif;text-overflow:ellipsis;outline:none;cursor:inherit}
+.tally{font:.7em/1 var(--mono)}
+.note .tools{display:flex;margin-left:auto;opacity:0}
+.note:is(:hover,:focus-within) .tools{opacity:1}
+@media(hover:none){.note .tools{opacity:1}}
+.note .tools button{display:grid;place-items:center;min-width:calc(24px*var(--inv,1));height:calc(24px*var(--inv,1));padding:0 calc(4px*var(--inv,1));border-radius:var(--r);font-size:calc(18px*var(--inv,1));line-height:1}
+.note .tools [data-sure]{font-size:calc(13px*var(--inv,1));font-weight:600;color:#fff;background:#8a2a20}
+.note .tools button:not([data-sure]):hover{background:#0002}
+.note .tools i{width:.7em;height:.7em;border-radius:50%;border:1.5px solid var(--dark);background:var(--fold)}
+.note :focus-visible{outline-color:var(--dark);outline-offset:0}
+.note .words{flex:1;max-width:none;border-radius:0;background:none;min-height:0;margin:0;padding:.1em .7em .6em;overflow-y:auto;scrollbar-width:none}
+.note textarea.words{width:100%;border:0;background:none;color:inherit;font:inherit;resize:none;cursor:inherit}
+.note :is(textarea,input,[contenteditable]):focus{cursor:text;outline:none}
+.note ::placeholder,.note .words li:only-child span:empty::before,.note .words li:last-child span:empty::before{color:#08191da6;opacity:1}
+.note ul.words{list-style:none}
+.note .words li{display:flex;align-items:flex-start;gap:.5em;padding:.12em 0}
+.note .words li button{flex:none;width:.95em;height:.95em;margin-top:.18em;border:max(1.5px,.08em) solid var(--dark);border-radius:var(--r)}
+.note .words li:last-child:has(span:empty) button{border-style:dashed;opacity:.55}
+.note .words li.done button{background:var(--dark) linear-gradient(var(--paper),var(--paper)) center/.45em .45em no-repeat}
+.note .words li span{flex:1;min-width:0;overflow-wrap:anywhere}
+.note .words li:last-child span:empty::before{content:"Add something to do"}
+.note .words li.done span{text-decoration:line-through;opacity:.68}
+.note .corner{position:absolute;right:0;bottom:0;width:var(--cut);height:var(--cut);cursor:nwse-resize;touch-action:none}
+.note .corner::after{content:"";position:absolute;inset:calc(-6px*var(--inv,1))}
+#pad{position:fixed;left:20px;top:76px;display:grid;gap:10px}
+#pad[hidden]{display:none}
+#pad button{position:relative;isolation:isolate;width:64px;height:58px;padding:0 0 4px 8px;display:flex;align-items:flex-end;color:var(--dark);font-size:14px;font-weight:600;cursor:grab;touch-action:none;--cut:13px}
+#pad button:hover{--paper:#f7f1de}
+#pad [data-kind=todo]::before{content:"";position:absolute;left:9px;top:10px;width:9px;height:9px;border:1.5px solid var(--dark);border-radius:var(--r);box-shadow:none}
+#pad [data-kind=todo]::after{content:"";position:absolute;left:25px;top:15px;width:26px;height:2px;background:var(--dark)}
+#pad [data-kind=note]::before{content:"";position:absolute;left:9px;top:12px;width:42px;height:10px;border:solid var(--dark);border-width:2px 0}
+@media(max-width:700px){#pad{top:168px}}
+.box.joins{outline:calc(2.5px*var(--inv,1)) solid var(--lit)}

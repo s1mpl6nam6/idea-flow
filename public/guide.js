@@ -1,8 +1,8 @@
 // The panel for talking to the guide, which sees every chat. What it can do is in guide.js on the server.
 const Guide = (() => {
   const $ = id => document.getElementById(id), { esc } = Text, WIDTH = 380;
-  const EXAMPLES = ["Take me to where I learned about ", "Put all chats about  in a box", "What have I been working on lately?", "Which worktrees are not merged yet?"];
-  const DID = { outline: "Looked at the tree", search: "Searched for", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
+  const EXAMPLES = ["Take me to where I learned about ", "Put all chats about  in a box", "What have I been working on lately?", "What is left on my to-do lists?", "Which worktrees are not merged yet?"];
+  const DID = { outline: "Looked at the tree", search: "Searched for", notes: "Looked at the notes", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
     worktrees: "Checked the worktrees", changes: "Looked at the changes", find_files: "Looked for files", read_file: "Read the file" };
   let turns = [], app = null;                          // app = { api, notice, page, at, store, models, resized }
   const panel = $("guide"), log = $("guide-log"), form = panel.querySelector("form"), input = form.querySelector("textarea"), model = form.querySelector("select"), send = form.querySelector(".send");
@@ -33,7 +33,7 @@ const Guide = (() => {
   function button() { send.textContent = busy() ? "Stop" : "Send"; $("guide-clear").hidden = !turns.length; }
   function draw() {
     log.replaceChildren(); turns.forEach(show); button();
-    if (!turns.length) { log.innerHTML = `<div class="hint"><p>I can see every chat on every map. I can find one and take you there, or sort chats into boxes. I can also tell what is not merged yet and look something up in the project's files.</p>${EXAMPLES.map((x, i) => `<button class="plain" data-i="${i}">${esc(x.trim().replace("about  in", "about … in").replace(/about$/, "about …"))}</button>`).join("")}</div>`; }
+    if (!turns.length) { log.innerHTML = `<div class="hint"><p>I can see every chat on every map. I can find one and take you there, or sort chats into boxes. I can read your notes and to-do lists. I can also tell what is not merged yet and look something up in the project's files.</p>${EXAMPLES.map((x, i) => `<button class="plain" data-i="${i}">${esc(x.trim().replace("about  in", "about … in").replace(/about$/, "about …"))}</button>`).join("")}</div>`; }
     log.scrollTop = 1e9;
   }
   let timer = 0;
