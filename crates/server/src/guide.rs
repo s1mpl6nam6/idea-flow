@@ -561,7 +561,7 @@ fn run(app: &Shared, st: &mut State, turn: &str, page: String, map: String, chat
     let node = m.and_then(|m| m.node(&chat)).map(|n| format!(" The person is at the chat \"{}\" (chat {}).", title_of(n), short(&n.id))).unwrap_or_default();
     let earlier = if loose.is_empty() { String::new() } else { format!("<earlier_conversation>\n{}\n</earlier_conversation>\n\n", loose.join("\n")) };
     let content = format!("<now>\nToday is {}. {here}{node}\n</now>\n\n{earlier}{}", chrono::Local::now().format("%a %b %d %Y"), me.prompt);
-    if me.model.starts_with("ollama:") || me.model.starts_with("openai:") {
+    if ["ollama:", "openai:", "codex:", "codex-api:"].iter().any(|prefix| me.model.starts_with(prefix)) {
         let model = me.model.clone();
         let mut messages = vec![json!({"role":"system","content":include_str!("guide.md")})];
         for t in past.iter().filter(|t| !t.reply.is_empty()) {
@@ -575,8 +575,23 @@ fn run(app: &Shared, st: &mut State, turn: &str, page: String, map: String, chat
         st.guide.save();
         tell(app, st, turn);
         let app = app.clone();
-        tokio::task::spawn_blocking(move || {
-            let result = provider_answer(&app, id, &model, messages);
+        tokio::spawn(async move {
+            let result = if let Some((via, name)) = model.split_once(':').filter(|(via, _)| ["codex", "codex-api"].contains(via)) {
+                let specs = serde_json::from_str(include_str!("guide-tools.json")).unwrap();
+                crate::codex::guide_answer(&app, name, (via == "codex-api").then_some("openai"), messages, specs,
+                    || guide_active(&app, id),
+                    |text| {
+                        let mut st = app.state.lock();
+                        if let Some(turn) = st.guide.job.as_ref().filter(|j| j.id == id && !j.stopped).map(|j| j.turn.clone()) {
+                            add(&app, &mut st, &turn, text);
+                        }
+                    },
+                    |name, args| guide_tool(&app, id, name, args)).await
+            } else {
+                let app = app.clone();
+                tokio::task::spawn_blocking(move || provider_answer(&app, id, &model, messages)).await
+                    .unwrap_or_else(|_| Err("The Guide provider stopped unexpectedly.".into()))
+            };
             let mut st = app.state.lock();
             if let Some(j) = st.guide.job.as_mut().filter(|j| j.id == id) {
                 if result.is_ok() && !j.stopped { j.result = Some(json!({})); }
@@ -800,4 +815,20 @@ fn provider_answer(app: &Shared, id: u64, model: &str, mut messages: Vec<Value>)
         }
     }
     Err("The Guide reached its tool call limit.".into())
+}
+
+
+fn guide_active(app: &App, id: u64) -> bool {
+    app.state.lock().guide.job.as_ref().is_some_and(|j| j.id == id && !j.stopped)
+}
+
+fn guide_tool(app: &Shared, id: u64, name: &str, args: &Value) -> Result<String, String> {
+    {
+        let mut st = app.state.lock();
+        let turn = st.guide.job.as_ref().filter(|j| j.id == id && !j.stopped).ok_or("Guide stopped.")?.turn.clone();
+        let about = flat(&saying(&st, name, args), 200);
+        if let Some(t) = st.guide.turn(&turn) { t.tools.push(Said { name: name.into(), about }); }
+        tell(app, &mut st, &turn);
+    }
+    does(app, name, args).unwrap_or_else(|| Err("Unknown Guide tool.".into()))
 }

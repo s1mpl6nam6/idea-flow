@@ -117,7 +117,7 @@ What to know about it:
 - **It searches the text of prompts and replies,** trying related words, and reads the chats that look right. It does not see the steps Claude took or what is inside attachments. Claude Code chats have to be imported first.
 - **Choose a model in the Guide panel.** Sonnet is the default and uses your Claude Code plan. The choice is saved in your browser and applies to the Guide.
 - **Ollama.** Run Ollama and pull a model that supports tool calling. Installed models appear when you open the Guide. Bluetree connects to `http://127.0.0.1:11434` by default. Set `GUIDE_OLLAMA_URL` before starting the server if Ollama listens elsewhere. Choose a local model to keep the Guide's requests on your machine.
-- **GPT.** Use your OpenAI API key saved in Bluetree settings, or set `GUIDE_OPENAI_API_KEY` in the server environment. The picker shows `gpt-5` by default. Set `GUIDE_OPENAI_MODELS` to a comma-separated list of model IDs that support tools in Chat Completions. OpenAI bills these requests through its API. The selected provider receives the Guide conversation and any chat excerpts or file contents returned by its tools.
+- **GPT.** The Guide offers the Codex models from regular chats when you are signed in, and the same OpenAI API-key models when you have a key saved in Bluetree settings. For direct API access, set `GUIDE_OPENAI_API_KEY` in the server environment. The picker shows `gpt-5` by default. Set `GUIDE_OPENAI_MODELS` to a comma-separated list of model IDs that support tools in Chat Completions. OpenAI bills these requests through its API. The selected provider receives the Guide conversation and any chat excerpts or file contents returned by its tools.
 - It remembers what you said to it until you press "Clear".
 
 ## Shared context
@@ -309,6 +309,10 @@ Chats that work in the same folder can overwrite each other's changes to a file.
 ### From the cloud
 
 "Import" can also copy a chat from claude.ai/code. Paste its link, or leave that empty to pick from a list. If the chat worked on a git project, give the folder of your copy of it. If it had no project, leave the folder empty to use your home folder. Bluetree runs `claude --teleport` there and shows its terminal, so you answer its questions yourself. Once the chat has been copied, "Open as a map" appears.
+
+In the desktop app, "Open as a map" can also find the transcript when Claude Code saves it under a different local project folder. The imported map still uses the folder you chose for teleport.
+
+If the saved chat starts at a compaction boundary, Bluetree can show Claude Code's summary and the replies that follow it. Earlier messages omitted by Claude Code are unavailable.
 
 - In a git project, Claude Code only lists cloud chats of that project, and the chat's branch has to be on GitHub.
 - In a git project this happens in a new worktree by default, because it switches branches.

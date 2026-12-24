@@ -171,9 +171,21 @@ pub fn parsed(lines: Vec<String>) -> Chat {
     struct Open { turn: Turn, command: bool, parts: Vec<String>, calls: Calls }
     let mut turns: Vec<Open> = vec![];
     let mut steps: HashMap<String, (usize, usize)> = HashMap::new();
+    // Teleport can start at a compaction boundary with no earlier user prompt.
+    let has_prompt = chain.iter().any(|&i| typed(&events[i]).is_some());
     for i in chain {
         let e = &events[i];
-        if let Some((text, command)) = typed(e) {
+        let prompt = typed(e).or_else(|| {
+            if has_prompt || !turns.is_empty() || s(e, "type") != "user" || !yes(e, "isCompactSummary") { return None }
+            let content = &e["message"]["content"];
+            let summary = content.as_str().map(str::to_owned).unwrap_or_else(|| {
+                content.as_array().into_iter().flatten().filter(|b| s(b, "type") == "text")
+                    .map(|b| s(b, "text")).collect::<Vec<_>>().join("\n")
+            });
+            let summary = summary.trim();
+            (!summary.is_empty()).then(|| (format!("Claude Code summary of earlier messages\n\n{summary}"), false))
+        });
+        if let Some((text, command)) = prompt {
             let when = chrono::DateTime::parse_from_rfc3339(s(e, "timestamp")).map(|d| d.timestamp_millis()).unwrap_or(0);
             turns.push(Open { turn: Turn { id: uuid(), prompt: text, cut: Some(i + 1), at: Some(when), ..Default::default() }, command, parts: vec![], calls: Calls::new() });
         }

@@ -23,7 +23,7 @@ fn id_in(text: &str) -> Option<String> {
 }
 
 #[derive(Default)]
-struct Inner { found: Option<String>, over: bool, page: Option<(u64, UnboundedSender<Value>)>, kept: Vec<Value>, leaving: u64 }
+struct Inner { session: Option<String>, found: Option<String>, over: bool, page: Option<(u64, UnboundedSender<Value>)>, kept: Vec<Value>, leaving: u64 }
 pub struct Terminal {
     pub id: String,
     pub folder: PathBuf,
@@ -37,6 +37,7 @@ pub struct Terminal {
     screen: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     pid: Option<u32>,
+    started: i64,
     ended: watch::Sender<bool>,
 }
 #[derive(Default)]
@@ -72,11 +73,12 @@ pub fn open(app: &Shared, b: &Value) -> Result<Value, Refused> {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     let before = sessions::kept(&folder).into_iter().collect();
+    let started = now();
     let mut child = pty.slave.spawn_command(cmd).map_err(|e| failed(e.to_string()))?;
     drop(pty.slave);
     let mut output = pty.master.try_clone_reader().map_err(|e| failed(e.to_string()))?;
     let input = pty.master.take_writer().map_err(|e| failed(e.to_string()))?;
-    let job = Arc::new(Terminal { id: uuid(), folder: folder.clone(), from, branch, before, inner: Default::default(), input: Mutex::new(input), screen: Mutex::new(Some(pty.master)), killer: Mutex::new(child.clone_killer()), pid: child.process_id(), ended: watch::channel(false).0 });
+    let job = Arc::new(Terminal { id: uuid(), folder: folder.clone(), from, branch, before, inner: Default::default(), input: Mutex::new(input), screen: Mutex::new(Some(pty.master)), killer: Mutex::new(child.clone_killer()), pid: child.process_id(), started, ended: watch::channel(false).0 });
     app.teleports.0.lock().insert(job.id.clone(), job.clone());
 
     let (said, heard) = std::sync::mpsc::channel::<()>();
@@ -91,8 +93,11 @@ pub fn open(app: &Shared, b: &Value) -> Result<Value, Refused> {
         let _ = child.wait();
         let _ = heard.recv_timeout(Duration::from_millis(500)); // the last words, unless something still holds the terminal
         me.look(&owner);
-        me.inner.lock().over = true;
-        me.tell(json!({ "type": "end" }));
+        {
+            let mut inner = me.inner.lock();
+            inner.over = true;
+            if let Some((_, page)) = &inner.page { let _ = page.send(json!({ "type": "end" })); }
+        }
         me.ended.send_replace(true);
     });
     let (me, owner) = (job.clone(), app.clone());
@@ -109,6 +114,15 @@ pub fn open(app: &Shared, b: &Value) -> Result<Value, Refused> {
 }
 
 impl Terminal {
+    fn registered_session(&self) -> Option<String> {
+        let pid = self.pid?;
+        let record = std::fs::read(claude_home().join("sessions").join(format!("{pid}.json"))).ok()?;
+        let record: Value = serde_json::from_slice(&record).ok()?;
+        let id = s(&record, "sessionId");
+        (record["pid"].as_u64() == Some(u64::from(pid))
+            && record["startedAt"].as_i64().is_some_and(|ms| ms >= self.started)
+            && good_id(id)).then(|| id.to_owned())
+    }
     fn tell(&self, e: Value) {
         let i = &mut *self.inner.lock();
         match &i.page { Some((_, p)) => { let _ = p.send(e); } None => i.kept.push(e) }
@@ -116,10 +130,32 @@ impl Terminal {
     /// Looks for the copied chat.
     fn look(&self, app: &App) {
         if self.inner.lock().found.is_some() { return }
-        let found = sessions::kept(&self.folder).into_iter().find(|id| !self.before.contains(id) && !app.state.lock().own.contains(id) && sessions::read(id).is_some_and(|c| !c.turns.is_empty()));
-        if found.is_none() { return }
-        self.inner.lock().found = found;
-        self.tell(json!({ "type": "found" }));
+        // The CLI can reuse a transcript or save it under a different project folder.
+        // Keep the ID after the CLI exits and removes its process record.
+        let session = {
+            let mut inner = self.inner.lock();
+            if let Some(id) = self.registered_session() { inner.session = Some(id); }
+            inner.session.clone()
+        };
+        let importable = |id: &str| {
+            !app.state.lock().own.contains(id) && sessions::read(id).is_some_and(|c| !c.turns.is_empty())
+        };
+        let found = match session {
+            Some(id) => Some(id).filter(|id| importable(id)),
+            None => {
+                // Older CLIs may have no process record. Only accept an unambiguous new chat in this folder.
+                let mut candidates = sessions::kept(&self.folder).into_iter()
+                    .filter(|id| !self.before.contains(id) && importable(id));
+                candidates.next().filter(|_| candidates.next().is_none())
+            }
+        };
+        if let Some(id) = found {
+            let mut inner = self.inner.lock();
+            if inner.found.is_none() {
+                inner.found = Some(id);
+                if let Some((_, page)) = &inner.page { let _ = page.send(json!({ "type": "found" })); }
+            }
+        }
     }
     fn found(&self) -> Option<String> { self.inner.lock().found.clone() }
     fn write(&self, text: &str) { let w = &mut *self.input.lock(); let _ = w.write_all(text.as_bytes()).and_then(|_| w.flush()); }
@@ -162,6 +198,8 @@ impl Terminal {
         let i = &mut *self.inner.lock();
         i.leaving += 1;
         for e in i.kept.drain(..) { let _ = tx.send(e); }
+        if i.found.is_some() { let _ = tx.send(json!({ "type": "found" })); }
+        if i.over { let _ = tx.send(json!({ "type": "end" })); }
         i.page = Some((id, tx));
     }
     /// A reload or a lost page.
