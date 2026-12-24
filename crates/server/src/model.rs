@@ -17,6 +17,7 @@ fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<
 pub struct Map {
     pub id: String,
     #[serde(default, deserialize_with = "nul")] pub title: String,
+    #[serde(default, skip_serializing_if = "off")] pub named: bool,
     #[serde(default, deserialize_with = "nul")] pub updated: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub folder: Option<String>,
     pub nodes: Vec<Node>,

@@ -45,8 +45,9 @@ pub fn good_shared(app: &App, v: &Value) -> Result<Vec<File>, Refused> {
     ids.iter().map(|id| app.files.find(SHELF, id).map(|f| File { shared: true, ..f.info }).ok_or_else(|| Refused::new(400, "A file is missing. Add it again."))).collect()
 }
 
-pub fn new_map(app: &Shared) -> Done {
+pub fn new_map(app: &Shared, only_if_empty: bool) -> Done {
     let st = &mut *app.state.lock();
+    if only_if_empty { if let Some(id) = st.maps.keys().next() { return Ok(json!({ "id": id })) } }
     let m = Map { id: uuid(), title: "New chat".into(), updated: now(), folder: Some(show(&app.config.folder)), ..Default::default() };
     let id = m.id.clone();
     st.maps.insert(id.clone(), m);
@@ -105,6 +106,8 @@ pub fn act(app: &Shared, id: &str, action: &str, b: &Value) -> Done {
         "note" => note(app, st, id, b),
         "highlight" => highlight(app, st, id, b),
         "delete" => delete(app, st, id, b),
+        "rename" => rename(app, st, id, b),
+        "delete-map" => delete_map(app, st, id),
         // The person has looked at these turns, so they no longer count as newly completed.
         "seen" => { need(b["turns"].is_array(), "Nothing was selected.")?; app.see(st, id, &strings(&b["turns"])); ok() }
         "stop" => {
@@ -184,7 +187,7 @@ fn prompt(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     if is_new { m.nodes.push(Node { id: node.into(), parent, from, ..Default::default() }); }
     m.nodes.iter_mut().find(|n| n.id == node).unwrap().turns.push(turn);
     let told = is_new.then(|| json!({ "type": "node", "node": m.node(node) }));
-    if m.nodes.len() == 1 && m.nodes[0].turns.len() == 1 {
+    if !m.named && m.nodes.len() == 1 && m.nodes[0].turns.len() == 1 {
         m.title = title.clone();
         app.tell(st, id, json!({ "type": "title", "title": title }));
     }
@@ -339,6 +342,44 @@ fn highlight(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     ok()
 }
 
+fn rename(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
+    let title = text(&b["title"], 120);
+    need(!title.is_empty(), "Enter a map name.")?;
+    let mut m = st.maps[id].clone();
+    m.title = title.clone();
+    m.named = true;
+    write_whole(&app.file_of(id), &serde_json::to_vec(&m).map_err(std::io::Error::other)?)?;
+    st.maps.insert(id.into(), m);
+    app.tell_all(st, &json!({ "type": "mapRenamed", "map": id, "title": title }));
+    app.tell_status(st);
+    Ok(json!({ "title": title }))
+}
+
+fn delete_map(app: &Shared, st: &mut State, id: &str) -> Done {
+    need_or(!st.maps[id].nodes.iter().flat_map(|n| &n.turns).any(Turn::running), 409,
+        "Wait until the chats on this map have finished.")?;
+    remove_map(app, st, id)
+}
+
+fn remove_map(app: &Shared, st: &mut State, id: &str) -> Done {
+    match std::fs::remove_file(app.file_of(id)) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    let m = st.maps.shift_remove(id).unwrap();
+    for t in m.nodes.iter().flat_map(|n| &n.turns) {
+        if let Some(f) = &t.file { let _ = std::fs::remove_file(app.imports().join(f)); }
+    }
+    let _ = std::fs::remove_file(app.import_of(id));
+    app.files.remove_all(id);
+    for k in ["cards", "archived"] { st.kept.shift_remove(&format!("{k}:{id}")); }
+    if let Err(e) = app.keep(st) { eprintln!("Could not save page settings: {e}"); }
+    app.tell_all(st, &json!({ "type": "mapGone", "map": id }));
+    app.tell_status(st);
+    ok()
+}
+
 /// Removes a chat and everything that branches from it. Removing the first chat removes the map.
 fn delete(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     let m = &st.maps[id];
@@ -350,19 +391,15 @@ fn delete(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     }
     let last: Vec<String> = m.nodes.iter().filter(|n| out.contains(&n.id)).filter_map(|n| Some(n.turns.last()?.id.clone())).collect();
     for t in last { run::stop(app, st, &t); }
+    if st.maps[id].nodes.len() == out.len() { return remove_map(app, st, id) }
     let m = st.maps.get_mut(id).unwrap();
     for t in m.nodes.iter().filter(|n| out.contains(&n.id)).flat_map(|n| &n.turns) {
         if let Some(f) = &t.file { let _ = std::fs::remove_file(app.imports().join(f)); }
         for f in crate::files::files_of(t) { app.files.remove(id, &f); }
     }
     m.nodes.retain(|n| !out.contains(&n.id));
-    if m.nodes.is_empty() {
-        st.maps.shift_remove(id);
-        let _ = std::fs::remove_file(app.file_of(id));
-        let _ = std::fs::remove_file(app.import_of(id));
-        app.files.remove_all(id);
-        for k in ["cards", "archived"] { st.kept.shift_remove(&format!("{k}:{id}")); }
-    } else { app.tell_boxes(st, id); app.save(st, id, false); }
+    app.tell_boxes(st, id);
+    app.save(st, id, false);
     app.tell(st, id, json!({ "type": "gone", "ids": out }));
     ok()
 }

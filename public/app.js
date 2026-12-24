@@ -1329,7 +1329,7 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [], notes: e.map.notes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
+  map(e) { mapRenamed(e.map.id, e.map.title); homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [], notes: e.map.notes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
   chats(e) { showChats(e.chats); },
   context({ text, files }) { everyChat = { text, files }; showContext(); },
   ...Guide.on, ...Notes.on,
@@ -1344,7 +1344,9 @@ const onEvent = {
     const b = boxes.find(b => b.id === naming); if (b) { naming = null; b.name.focus({ preventScroll: true }); }
   },
   usage(e) { showUsage(e.usage); },
-  title(e) { const o = $("maps").querySelector(`[value="${mapId}"]`); if (o) o.textContent = e.title; },
+  title(e) { mapRenamed(mapId, e.title); },
+  mapRenamed(e) { mapRenamed(e.map, e.title); },
+  mapGone(e) { mapGone(e.map); },
   node({ node }) {
     if (grouped) return regroup(raw => { const i = raw.findIndex(c => c.id === node.id); if (i >= 0) raw.splice(i, 1); raw.push({ ...node, turns: [] }); });
     let n = byId(node.id);
@@ -1453,7 +1455,7 @@ let stream = null;
 const PAGE_ID = newId();                                    // so the guide moves the window that asked, and no other
 function openMap(id) {
   stream?.close(); store.set("map", id); catalog = codex = null;
-  $("maps").value = id;
+  $("maps").value = id; $("manage-maps").disabled = !$("maps").value;
   stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
   stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
 }
@@ -1515,18 +1517,82 @@ for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.
 $("options-close").onclick = () => $("options").close();
 $("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalog(true); };
 
-async function newMap() {
-  try { const m = await api("maps", {}); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
+async function newMap(onlyIfEmpty = false) {
+  try { const m = await api("maps", { onlyIfEmpty }); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
 }
 async function listMaps(want) {
   const info = await api("maps");
-  if (!info.maps.length) return newMap();
+  if (!info.maps.length) return newMap(true);
   $("maps").innerHTML = info.maps.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
   const id = [want, store.get("map")].find(i => info.maps.some(m => m.id === i)) || info.maps[0].id;
   modes = info.modes; showUsage(info.usage); for (const b of document.querySelectorAll(".choose")) b.hidden = !info.picks; $("bring").hidden = !info.picks; openMap(id);
 }
 $("maps").onchange = e => openMap(e.target.value);
-$("new").onclick = newMap;
+$("new").onclick = () => newMap();
+
+const mapSettings = $("map-settings");
+let editingMap = null, mapSettingsBusy = false;
+const mapOption = id => [...$("maps").options].find(o => o.value === id);
+function mapRenamed(id, title) {
+  const option = mapOption(id);
+  if (option) option.textContent = title;
+}
+function mapGone(id) {
+  const option = mapOption(id);
+  if (!option) return;
+  const open = $("maps").value === id;
+  option.remove();
+  if (mapSettings.open && editingMap === id) mapSettings.close();
+  if (!open) return;
+  stream?.close();
+  $("manage-maps").disabled = true;
+  listMaps().catch(e => notice(e.message));
+}
+function showMapDelete(show) {
+  $("map-rename").hidden = $("map-delete").hidden = show;
+  $("map-delete-check").hidden = !show;
+  $("map-settings-error").hidden = true;
+}
+$("manage-maps").onclick = () => {
+  editingMap = $("maps").value;
+  const option = mapOption(editingMap);
+  if (!option || mapSettingsBusy) return;
+  $("map-name").value = option.textContent;
+  showMapDelete(false);
+  mapSettings.showModal();
+  $("map-name").select();
+};
+$("map-settings-close").onclick = () => mapSettings.close();
+$("map-delete").onclick = () => {
+  const name = mapOption(editingMap)?.textContent;
+  $("map-delete-warning").textContent = `Permanently delete “${name}” and all its chats, boxes, notes, and to-do lists?`;
+  showMapDelete(true);
+  $("map-delete-cancel").focus();
+};
+$("map-delete-cancel").onclick = () => {
+  showMapDelete(false);
+  $("map-delete").focus();
+};
+async function changeMap(action, data, done) {
+  if (mapSettingsBusy) return;
+  const id = editingMap;
+  mapSettingsBusy = true;
+  $("map-settings-error").hidden = true;
+  try {
+    const result = await api(`maps/${id}/${action}`, data);
+    if (mapSettings.open) mapSettings.close();
+    done(id, result);
+  } catch (e) {
+    const error = $("map-settings-error");
+    error.textContent = e.message;
+    error.hidden = false;
+  } finally { mapSettingsBusy = false; }
+}
+$("map-rename").onsubmit = e => {
+  e.preventDefault();
+  changeMap("rename", { title: $("map-name").value }, (id, result) => mapRenamed(id, result.title));
+};
+$("map-delete-now").onclick = () => changeMap("delete-map", {}, mapGone);
 
 /* importing saved Claude Code chats */
 
@@ -2153,7 +2219,7 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("manage-maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = !live;
   if (live) {
     Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing,
       tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },

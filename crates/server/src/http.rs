@@ -149,7 +149,7 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     }
 
     if id.is_empty() {
-        if post { body(req).await?; return good(actions::new_map(&app)?) }
+        if post { let b = body(req).await?; return good(actions::new_map(&app, yes(&b, "onlyIfEmpty"))?) }
         let st = app.state.lock();
         let mut maps: Vec<_> = st.maps.values().collect();
         maps.sort_by_key(|m| std::cmp::Reverse(m.updated));

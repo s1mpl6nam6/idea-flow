@@ -36,7 +36,7 @@ This opens "Bluetree Dev", an app of its own with its own maps in `~/Library/App
 - **In a browser:** `cargo run -- ~/some/project` starts only the server, at http://localhost:4141. It uses the same maps as Bluetree Dev, so not both at once. `cargo run --release` uses those of the installed app. `--data` or `IDEA_FLOW_DATA` names another folder.
 - **Tests:** `npm run test:rust` runs the same tests as `npm test`, against the Rust server.
 
-The Node server below still works and both save maps in the same form. A change to one has to be made in the other too, until the Node version is taken out.
+The Node server below is deprecated. New features target the Rust server in the desktop app.
 
 ## Start with Node
 
@@ -48,6 +48,8 @@ You need Node 20 or newer and [Claude Code](https://code.claude.com/docs). Run `
 Open http://localhost:4141. The folder is what Claude can look at. Leave it out to use the current one.
 
 It opens on one conversation, read from top to bottom. Where the talk split, links under the reply take you down the other branches. "Map" shows everything as cards.
+
+Open **Manage current map** (⋯ beside the map selector) to rename the map or delete it. A name you set before the first prompt stays in place. Deleting a map removes its chats, boxes, notes and to-do lists from Bluetree after you confirm. Wait for any running chats on the map to finish first. Bluetree opens another map, or starts a blank one if you deleted the last map.
 
 On the map, a card is one chat until you change it. Click a card, or shift-click several, then:
 
