@@ -92,6 +92,10 @@ Under "Options" you can add a key from Anthropic or OpenAI. Its models then appe
 
 A key is checked with the company, then kept in your Mac's keychain, where macOS stores passwords. The page only ever gets its last four characters. Claude Code passes its key on to the commands it runs, as it does in a terminal. Codex does not.
 
+## Search chats
+
+Select **Search** in the top bar and enter a word or phrase. Search finds literal matches, ignoring case, in saved prompts and replies across all maps, including archived chats. Each result shows an excerpt. Select one to open the matching turn. Search runs locally without a model.
+
 ## The guide
 
 The Guide uses its own model and sees every chat on every map and how they branch. Press "Guide", or Ctrl+A and then `g`, and ask for example:

@@ -2236,3 +2236,39 @@ async function start() {
 document.fonts.addEventListener("loadingdone", () => { for (const n of nodes) if (!n.opened) fillBrief(n); });
 start();
 }
+
+/* ---------- keyword search ---------- */
+
+const searchDialog = $("keyword-search"), searchQuery = $("search-query"), searchResults = $("search-results"), searchStatus = $("search-status");
+let searchRequest = 0;
+$("to-search").onclick = () => { searchDialog.showModal(); searchQuery.select(); };
+$("search-close").onclick = () => searchDialog.close();
+$("search-form").onsubmit = async event => {
+  event.preventDefault();
+  const query = searchQuery.value.trim();
+  if (!query) return;
+  const request = ++searchRequest;
+  searchResults.replaceChildren();
+  searchStatus.textContent = "Searching…";
+  try {
+    const { results, more } = await api("search", { query });
+    if (request !== searchRequest) return;
+    searchStatus.textContent = more ? "Showing the first 100 matches. Enter a more specific search to narrow the results."
+      : results.length ? plural(results.length, "matching turn") : "No matching turns.";
+    for (const result of results) {
+      const item = document.createElement("li"), button = document.createElement("button");
+      button.type = "button";
+      const title = document.createElement("strong"), detail = document.createElement("small"), snippet = document.createElement("span"), mark = document.createElement("mark");
+      title.textContent = result.chatTitle || "Untitled chat";
+      detail.textContent = `${result.mapTitle} · ${result.field}`;
+      mark.textContent = result.quote;
+      snippet.append(result.before, mark, result.after);
+      button.append(title, detail, snippet);
+      button.onclick = () => { searchDialog.close(); onEvent.guideGo(result); };
+      item.append(button);
+      searchResults.append(item);
+    }
+  } catch (err) {
+    if (request === searchRequest) searchStatus.textContent = err.message;
+  }
+};

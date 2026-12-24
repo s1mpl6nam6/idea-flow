@@ -27,9 +27,20 @@
   <button id="new" hidden>New chat</button>
   <button id="import" hidden>Import</button>
   <button id="to-context" title="What every chat, or every chat in a box, should know (Ctrl+A, then c)" hidden><i></i>Context</button>
+  <button id="to-search" aria-haspopup="dialog">Search</button>
   <button id="to-guide" aria-expanded="false" aria-controls="guide" title="Find chats and sort them into boxes (Ctrl+A, then g)" hidden>Guide</button>
   <button id="waiting" hidden></button>
 </header>
+
+<dialog id="keyword-search" aria-labelledby="search-title">
+  <header><strong id="search-title">Search chats</strong><button id="search-close" type="button">Close</button></header>
+  <form id="search-form">
+    <input id="search-query" type="search" maxlength="200" placeholder="Search prompts and replies" aria-label="Search prompts and replies" required autofocus>
+    <button>Search</button>
+  </form>
+  <p id="search-status" role="status"></p>
+  <ul id="search-results"></ul>
+</dialog>
 
 <aside id="guide" aria-label="Guide" hidden>
   <div class="bar"><b>Guide</b><button id="guide-clear" class="link">Clear</button><button id="guide-close" class="link">Close</button></div>

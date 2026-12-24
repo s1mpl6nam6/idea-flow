@@ -675,3 +675,20 @@ test("Rust Guide discovers providers and reports map usage through Ollama", { sk
   assert.match(result.content, /SPEND/);
   assert.match(result.content, /\$0\.2500 recorded/);
 });
+
+test("keyword search finds literal prompt and reply matches across maps", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const first = await post("maps"), second = await post("maps");
+  const a = await ask(first.id, "search-a", "Café A+B");
+  const b = await ask(second.id, "search-b", "Earlier context");
+  await ask(second.id, "search-b", "A+b again");
+  const literal = await post("search", { query: "a+B" });
+  assert.equal(literal.code, 200);
+  assert.deepEqual(new Set(literal.results.map(x => x.map)), new Set([first.id, second.id]));
+  assert.equal(literal.results.find(x => x.map === first.id).turn, a.id);
+  assert.ok(literal.results.every(x => x.quote.toLowerCase() === "a+b"));
+  const history = await post("search", { query: "Earlier context" });
+  assert.equal(history.results.find(x => x.field === "Prompt").turn, b.id);
+  assert.ok(history.results.some(x => x.field === "Reply"));
+  assert.deepEqual((await post("search", { query: "no-such-keyword-here" })).results, []);
+  assert.equal((await post("search", { query: "   " })).code, 400);
+});

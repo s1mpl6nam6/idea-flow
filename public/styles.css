@@ -663,3 +663,13 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #pad [data-kind=note]::before{content:"";position:absolute;left:9px;top:12px;width:42px;height:10px;border:solid var(--dark);border-width:2px 0}
 @media(max-width:700px){#pad{top:168px}}
 .box.joins{outline:calc(2.5px*var(--inv,1)) solid var(--lit)}
+
+#keyword-search{width:min(640px,calc(100% - 24px));max-height:85vh;box-sizing:border-box;background:var(--well);color:var(--text);border:1px solid var(--edge);border-radius:var(--r);padding:16px}
+#keyword-search::backdrop{background:#0009}
+#keyword-search header,#search-form{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#search-form{margin-top:12px}
+#search-query{flex:1;min-width:0;padding:8px;color:inherit;background:var(--card);border:1px solid var(--edge);font:inherit}
+#search-results{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+#search-results button{width:100%;text-align:left;padding:8px;white-space:normal;overflow-wrap:anywhere;display:grid;gap:4px}
+#search-results small,#search-status{color:var(--quiet)}
+#search-results mark{background:var(--lit);color:var(--well)}

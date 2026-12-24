@@ -85,6 +85,14 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     if api != "api" { return page(&path) }
 
     match (kind.as_str(), post) {
+        ("search", true) => {
+            let b = body(req).await?;
+            let query = s(&b, "query").trim();
+            need(!query.is_empty() && query.chars().count() <= 200, "Enter between 1 and 200 characters.")?;
+            let pattern = regex::RegexBuilder::new(&regex::escape(query)).case_insensitive(true)
+                .build().map_err(|_| Refused::new(400, "Invalid search text."))?;
+            return good(aside(move || Ok(keyword_search(&app.state.lock(), &pattern))).await?);
+        }
         ("sessions", _) if get => return good(aside(move || { let own = app.state.lock().own.clone(); Ok(json!({ "sessions": sessions::recent(&own) })) }).await?),
         ("context", true) => {
             let b = body(req).await?;
@@ -296,4 +304,30 @@ pub fn look_up_usage(app: &Shared, st: &mut State) {
     st.usage_at = Some(Instant::now());
     tokio::spawn(claude::usage(app.clone()));
     tokio::spawn(codex::usage(app.clone()));
+}
+
+fn keyword_search(st: &State, pattern: &regex::Regex) -> Value {
+    const LIMIT: usize = 100;
+    let mut maps: Vec<_> = st.maps.values().collect();
+    maps.sort_by_key(|m| (std::cmp::Reverse(m.updated), &m.id));
+    let mut results = Vec::new();
+    for m in maps {
+        for n in m.nodes.iter().rev() {
+            for t in n.turns.iter().rev() {
+                let hit = [("Prompt", t.prompt.as_str()), ("Reply", t.reply.as_str())]
+                    .into_iter().find_map(|(field, text)| pattern.find(text).map(|hit| (field, text, hit)));
+                let Some((field, text, hit)) = hit else { continue };
+                if results.len() == LIMIT { return json!({ "results": results, "more": true }); }
+                let before = text[..hit.start()].char_indices().rev().nth(59).map_or(0, |(i, _)| i);
+                let after = hit.end() + text[hit.end()..].char_indices().nth(100).map_or(text.len() - hit.end(), |(i, _)| i);
+                results.push(json!({
+                    "map": m.id, "mapTitle": clip(&m.title, 100), "chatTitle": clip(n.title(), 100),
+                    "turn": t.id, "field": field, "quote": hit.as_str(),
+                    "before": format!("{}{}", if before > 0 { "…" } else { "" }, &text[before..hit.start()]),
+                    "after": format!("{}{}", &text[hit.end()..after], if after < text.len() { "…" } else { "" }),
+                }));
+            }
+        }
+    }
+    json!({ "results": results, "more": false })
 }
