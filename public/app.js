@@ -294,7 +294,7 @@ $("combine").onclick = () => {
 };
 $("split").onclick = () => splitCards(selected());
 $("join").onclick = () => joinCards(selected());
-$("archive").onclick = e => { const list = selected(); putAway(list, true); if (!e.detail) list[0].mini.focus({ preventScroll: true }); };
+$("archive").onclick = e => { const list = selected(); archiveCards(list, true); if (!e.detail && list.length) list[0].mini.focus({ preventScroll: true }); };
 $("reset").onclick = () => { const list = selected(); reshape(at => { for (const id of choices(list, at)) links.delete(id); }); };
 
 // Split or joined cards are rebuilt from the chats on every change, keeping what is open, typed and focused.
@@ -1145,8 +1145,54 @@ function toggleOpen(n) {
   if (n.opened) { reveal(n); toLatest(n); if (live && view === "map" && matchMedia("(hover:hover)").matches) n.input.focus({ preventScroll: true }); }
   else animate({ camera: null, pin: n });
 }
+// What Ctrl+Z takes back on each map. An entry is a function (redo) => whether it changed anything, or a promise of that.
+// It changes only what is still as the edit left it, so later changes stay. One that no longer applies is dropped.
+const mapHistory = new Map();
+function rememberMapEdit(apply, map = mapId) {
+  if (!mapHistory.has(map)) mapHistory.set(map, { undo: [], redo: [], edits: 0 });
+  const history = mapHistory.get(map); history.edits++;
+  history.undo.push(apply);
+  if (history.undo.length > 100) history.undo.shift();
+  history.redo.length = 0;
+}
+let replaying = Promise.resolve();                         // one at a time, in the order the keys were pressed
+function replayMapEdit(redo) { const map = mapId; replaying = replaying.then(() => replayNext(map, redo)); }
+async function replayNext(map, redo) {
+  const history = mapHistory.get(map); if (!history) return;
+  const from = redo ? history.redo : history.undo, to = redo ? history.undo : history.redo;
+  while (from.length && map === mapId) {
+    const apply = from.pop(), { edits } = history;
+    try { if (await apply(redo)) { if (redo || edits === history.edits) to.push(apply); return; } }      // a new edit meanwhile leaves nothing to redo
+    catch (e) {
+      const lost = e instanceof TypeError; if (lost) from.push(apply);
+      return notice(lost ? "Cannot reach the server. Is it still running?" : e.message);
+    }
+  }
+}
+// Changes boxes, as one step for Ctrl+Z. The server says what changed, and takes that back.
+function editBox(...list) {
+  const map = mapId, sent = Promise.all(list.map(data => api(`maps/${map}/box`, data)));
+  let change = sent.then(all => all.map(r => r.change).filter(Boolean).reduce((a, c) => ({ turns: { ...a?.turns, ...c.turns }, boxes: { ...a?.boxes, ...c.boxes } }), null), () => null);
+  rememberMapEdit(async () => {
+    const last = await change; if (!last) return false;
+    const { change: next } = await api(`maps/${map}/undo-box`, { change: last }); if (!next) return false;
+    change = next; return true;
+  });
+  return sent.then(() => true, e => { notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); return false; });
+}
+const cardStartingAt = id => nodes.find(n => n.turns[0]?.id === id);
 function toggleFold(n) {
-  n.folded = !n.folded;
+  const id = n.turns[0]?.id, folded = !n.folded;
+  setFolded(n, folded);
+  if (id) rememberMapEdit(redo => {
+    const card = cardStartingAt(id), value = redo ? folded : !folded;
+    if (!card || Boolean(card.folded) === value) return false;
+    setFolded(card, value);
+    return true;
+  });
+}
+function setFolded(n, folded) {
+  n.folded = folded;
   if (picked && !shown(picked)) picked = n;
   layout(); paint(); animate({ camera: null, pin: n });
 }
@@ -1155,6 +1201,18 @@ function putAway(list, on) {
   store.set("archived:" + mapId, JSON.stringify([...archive]));
   list.forEach(refresh); picked = on ? null : list[0]; stop = on ? list[0] : null;
   layout(); paint(); untouched = false; animate({ camera: null, pin: standIn(list[0]) });
+}
+function archiveCards(list, on) {
+  const changed = list.filter(n => n.turns.length && archived(n) !== on);
+  if (!changed.length) return;
+  const ids = changed.map(n => n.turns[0].id);
+  putAway(changed, on);
+  rememberMapEdit(redo => {
+    const cards = ids.map(cardStartingAt), value = redo ? on : !on;
+    if (cards.some(n => !n || archived(n) === value)) return false;
+    putAway(cards, value);
+    return true;
+  });
 }
 function setStep(s) {
   step = Math.min(steps(), Math.max(1, s));
@@ -1811,7 +1869,7 @@ function newBox(id) {
     <div class="boxtools"><button data-do="color" title="Outline color" aria-label="Outline color"><i></i></button><button data-do="ink" title="Name color" aria-label="Name color"><i></i></button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button><button data-do="context" title="What every chat in this box should know"><i></i>Context</button></div>
     <button class="lid" data-do="open"><i></i><b></b><span></span></button>${["nw", "ne", "sw", "se"].map(c => `<div class="grip" data-c="${c}" title="Drag to choose which cards are in the box"></div>`).join("")}`;
   b.name = el.querySelector("input"); b.lid = el.querySelector(".lid");
-  const send = data => post("box", { box: id, ...data });
+  const send = data => editBox({ box: id, ...data });
   b.name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) b.name.blur(); };
   b.name.onblur = () => { const title = b.name.value.trim(); if (title !== b.title) { b.title = title; showBox(b); send({ title }); } };
   el.onclick = e => {
@@ -1849,14 +1907,14 @@ function showLid(b) {
 }
 function minimize(b, on) {
   b.small = on; showBox(b); if (picked && !shown(picked)) { picked = null; stop = b; }
-  layout(); paint(); untouched = false; animate({ camera: null, pin: b }); post("box", { box: b.id, small: on });
+  layout(); paint(); untouched = false; animate({ camera: null, pin: b }); editBox({ box: b.id, small: on });
 }
 function boxUp(list) {
   if (!list.length) return notice("There were no cards in there. Drag over the middle of each card you want in the box.");
-  naming = newId(); post("box", { box: naming, add: idsOf(withTucked(list)) }).then(ok => { if (!ok) naming = null; });
+  naming = newId(); editBox({ box: naming, add: idsOf(withTucked(list)) }).then(ok => { if (!ok) naming = null; });
 }
 $("box").onclick = () => boxUp(selected());
-$("unbox").onclick = () => { for (const b of new Set(selected().map(boxFor).filter(Boolean))) post("box", { box: b.id, out: idsOf(withTucked(selected().filter(n => boxFor(n) === b))) }); };
+$("unbox").onclick = () => { const list = [...new Set(selected().map(boxFor).filter(Boolean))]; if (list.length) editBox(...list.map(b => ({ box: b.id, out: idsOf(withTucked(selected().filter(n => boxFor(n) === b))) }))); };
 $("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-pressed") !== "true");
 let drawing = false;
 function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
@@ -1947,7 +2005,7 @@ function endDrag(done) {
     b.held = false; const back = () => { layout(); animate({ camera: null, pin: null }); };
     if (done && !list.length) notice("A box needs at least one card. Use Remove box to take it away.");
     if (!list.length || (!add.length && !out.length)) return back();
-    return post("box", { box: b.id, add: idsOf(withTucked(add)), out: idsOf(withTucked(out)) }).then(ok => { if (!ok) back(); });
+    return editBox({ box: b.id, add: idsOf(withTucked(add)), out: idsOf(withTucked(out)) }).then(ok => { if (!ok) back(); });
   }
   if (!done) return;
   if (make) { setDrawing(false); return boxUp(list); }
@@ -1975,12 +2033,23 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
 const AGAIN = 700;
 let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
+let typedIn = null;                                        // the field with the cursor, once something was typed in it
+addEventListener("focusin", () => typedIn = null);
+addEventListener("input", e => typedIn = e.target.closest?.("input, textarea, [contenteditable]"), true);
 function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  n note  t to-do  ↑↓←→ move") {
   clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
 }
 addEventListener("keydown", e => {
   if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
   const key = e.key.toLowerCase(), start = e.ctrlKey && !e.altKey && !e.shiftKey && key === "a", again = moving > 0;
+  const undoKey = key === "z" || (key === "y" && e.ctrlKey && !e.metaKey && !e.shiftKey);
+  // In a note or the name of a box it undoes typing, until nothing was typed there since it got the cursor.
+  const field = e.target.closest("input, textarea, select, [contenteditable], dialog"), idle = field && field !== typedIn && field.matches(".note *, .box input");
+  if (undoKey && (e.ctrlKey || e.metaKey) && !e.altKey && !e.defaultPrevented && view === "map"
+      && (!field || idle) && !area && !drawing && !Notes.busy() && !document.querySelector("dialog[open]")) {
+    if (idle) field.blur();
+    replayMapEdit(e.shiftKey || key === "y"); e.preventDefault(); e.stopPropagation(); setPrefix(false); return;
+  }
   const move = !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
   if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !(e.target.matches("textarea,input") || e.target.isContentEditable)))) setPrefix(false);
   if (!prefixed) {
@@ -2159,7 +2228,7 @@ stage.addEventListener("click", e => {
   if (dragged && e.detail) { dragged = false; return; }    // the end of a drag, not a click
   const n = byId(e.target.closest(".node")?.dataset.id), hit = s => e.target.closest(s);
   if (!n) { if (picked && !e.shiftKey && !e.metaKey) pick(null); return; }      // a Shift-click that misses keeps the selection
-  if (hit(".mini")) { putAway([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
+  if (hit(".mini")) { archiveCards([n], false); if (!e.detail) n.brief.querySelector(".ask").focus({ preventScroll: true }); return; }
   if (!hit(".fold")) see([n]);
   if ((e.shiftKey || e.metaKey) && !hit(".chat,.compose,button:not(.ask,.quote)")) {
     if (!n.turns.length) return;
@@ -2243,7 +2312,7 @@ async function start() {
   } catch { live = false; }
   document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("manage-maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = $("to-search").hidden = !live;
   if (live) {
-    Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing,
+    Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing, remember: rememberMapEdit,
       tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },
       beside: () => { const a = here(); return a ? { of: a.to } : { x: (room() / 2 - cam.x) / cam.k, y: (innerHeight / 2 - cam.y) / cam.k }; },
       reveal: s => { untouched = false; animate({ camera: panTo(s.to), pin: null }); } });

@@ -354,6 +354,27 @@ test("boxes: branches and new turns start in the box of the turn they follow, an
   assert.equal((await box({ add: [one.id], color: "red;" })).code, 400); assert.equal((await post(`maps/${id}/box`, { box: "../x", add: [one.id] })).code, 400);
 });
 
+test("box changes can be undone and redone, and later changes stay", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "one"), two = await ask(id, "b", "two"), three = await ask(id, "c", "three");
+  const box = async (box, more) => { const r = await post(`maps/${id}/box`, { box, ...more }); assert.equal(r.code, 200, r.error); return r.change; };
+  const undo = async change => { const r = await post(`maps/${id}/undo-box`, { change }); assert.equal(r.code, 200, r.error); return r.change; };
+  const where = () => Object.fromEntries(saved(id).nodes.map(n => [n.id, n.turns[0].box])), look = () => saved(id).boxes || [];
+  const made = await box("x", { add: [one.id, two.id], title: "Ideas", color: "#12ab9f", context: "Use metric units." }), full = look();
+  // Removing a box: all of it comes back, and redo removes it again.
+  const back = await undo(await box("x", { gone: true })); assert.deepEqual(look(), full); assert.deepEqual(where(), { a: "x", b: "x", c: null });
+  const again = await undo(back); assert.deepEqual(look(), []); await undo(again); assert.deepEqual(look(), full);
+  // Cards taken from another box, which that empties, go back to it.
+  const moved = await box("y", { add: [one.id, two.id, three.id] }); assert.deepEqual(look().map(b => b.id), ["y"]);
+  await undo(moved); assert.deepEqual(look(), full); assert.deepEqual(where(), { a: "x", b: "x", c: null });
+  // Only what is as the change left it.
+  const named = await box("x", { title: "Plans" }), small = await box("x", { small: true }); await box("x", { title: "Later" });
+  assert.equal(await undo(named), null); assert.equal(look()[0].title, "Later"); await undo(small); assert.equal(look()[0].small, false);
+  // Undoing a new box takes it away, with what joined since, and redo has that too.
+  await box("x", { add: [three.id] }); const none = await undo(made); assert.deepEqual(look(), []); assert.deepEqual(where(), { a: null, b: null, c: null });
+  await undo(none); assert.deepEqual(where(), { a: "x", b: "x", c: "x" }); assert.equal(look()[0].context, "Use metric units.");
+  assert.equal((await post(`maps/${id}/undo-box`, {})).code, 400);
+  assert.equal((await post(`maps/${id}/undo-box`, { change: { turns: {}, boxes: { q: [{ id: "q", color: "red;" }, null] } } })).code, 400);
+});
 test("the guide finds chats on every map, takes the page there, and boxes chats with undo", async () => {
   const { id: m1 } = await post("maps"), { id: m2 } = await post("maps");
   const one = await ask(m1, "gd-one", "How do Café loans compound?"), two = await ask(m1, "gd-two", "and mortgages", { parent: "gd-one", from: one.id }), far = await ask(m2, "gd-far", "zebra loan stripes");

@@ -197,11 +197,19 @@ At the left edge of the map are two post-its, "Note" and "To-do". Drag one onto 
 - **Move and resize:** drag it anywhere but in words you are editing. Drag the folded corner to resize it. The words grow and shrink with the paper; what does not fit scrolls.
 - **It stays with what it lies next to.** A note belongs to the nearest card or box, outlined while you drag, and moves along when the map rearranges itself. It is hidden while that card is folded away, archived or in a minimized box. A note far from everything stays where it is. If its chat is deleted, the note stays; only deleting the whole map deletes its notes.
 - **To-do lists:** Enter starts the next item, and Backspace in an empty one removes it. Pasting several lines makes several items. The number and the line under the name show how many are done. While you point at the list, the color and delete buttons take the place of the number.
-- **Color and delete** (×) show when you point at a note. Deleting one with words in it asks once more, and cannot be undone.
+- **Color and delete** (×) show when you point at a note. Deleting one with words in it asks once more. [Ctrl+Z](#keyboard-commands) brings it back.
 
 [The guide](#the-guide) can read them: ask it what is left to do, or to take you to a note. Chats do not see them. They are saved with the map.
 
 ## Keyboard commands
+
+On the map, Ctrl+Z (or Cmd+Z) undoes the last change, and Ctrl+Shift+Z or Ctrl+Y redoes it. This covers:
+
+- **Cards:** archiving, restoring, folding and unfolding.
+- **Boxes:** making, naming, coloring, minimizing and removing one, and changing which cards are in it. A removed box comes back with its name, colors, cards and [shared context](#shared-context). Edits to shared context itself are not covered.
+- **Notes and to-do lists:** making, writing, ticking off, coloring, moving, resizing and deleting one. All you write before leaving a field is one step.
+
+While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo box changes". Each map keeps the last 100 changes until you close or reload the window.
 
 Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal program where one shortcut makes the next key a command). This also works while you are typing. Esc cancels.
 
