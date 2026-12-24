@@ -631,48 +631,63 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 @media(max-width:700px){#dock{bottom:86px}#dock::before{bottom:-86px}#plans{white-space:pre-line}#info{top:calc(100% + 52px)}}
 
 /* post-its: notes and to-do lists. The only paper on the map, so light with dark words. Their place, size and font size
-   come from notes.js; the words are in em of it. --inv undoes the zoom for the buttons */
+   come from notes.js; the words are in em of it. --inv undoes the zoom for the buttons, the fold and the outline, and
+   none of these take room from the words */
 #notes{position:absolute;left:0;top:0;z-index:1}
-.note,#pad button{--paper:#ebe4cd;--fold:#c9c0a3}
-.note{position:absolute;left:0;top:0;display:flex;flex-direction:column;color:var(--dark);font-size:20px;line-height:1.3;cursor:grab;touch-action:none}
-.note::before,#pad i{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(135deg,var(--fold) 50%,transparent 50%) 100% 100%/var(--cut) var(--cut) no-repeat,var(--paper);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%)}
-.note{--cut:calc(20px*var(--inv,1));isolation:isolate}
-.note[data-color]{--paper:oklch(from var(--tone) clamp(.8,l,.9) min(c,.11) h);--fold:oklch(from var(--tone) .68 min(c,.12) h)}
-.note:focus-within{outline:calc(2.5px*var(--inv,1)) solid var(--lit)}
-.note.called{outline:calc(4px*var(--inv,1)) solid var(--lit);outline-offset:calc(3px*var(--inv,1))}
-.note.held{cursor:grabbing;opacity:.9!important}
-.note .strip{flex:none;display:flex;align-items:center;gap:.4em;min-height:calc(28px*var(--inv,1));padding:0 calc(6px*var(--inv,1)) 0 .7em}
-.note .strip input{flex:1;min-width:0;padding:.35em 0 .2em;border:0;background:none;color:inherit;font:600 1.05em/1.25 "Instrument Sans",system-ui,sans-serif;text-overflow:ellipsis;outline:none;cursor:inherit}
-.tally{font:.7em/1 var(--mono)}
-.note .tools{display:flex;margin-left:auto;opacity:0}
-.note:is(:hover,:focus-within) .tools{opacity:1}
-@media(hover:none){.note .tools{opacity:1}}
-.note .tools button{display:grid;place-items:center;min-width:calc(24px*var(--inv,1));height:calc(24px*var(--inv,1));padding:0 calc(4px*var(--inv,1));border-radius:var(--r);font-size:calc(18px*var(--inv,1));line-height:1}
-.note .tools [data-sure]{font-size:calc(13px*var(--inv,1));font-weight:600;color:#fff;background:#8a2a20}
-.note .tools button:not([data-sure]):hover{background:#0002}
-.note .tools i{width:.7em;height:.7em;border-radius:50%;border:1.5px solid var(--dark);background:var(--fold)}
+.note,#pad button{--paper:#f1ead3;--fold:#c8bd97;--band:color-mix(in oklab,var(--paper) 72%,var(--fold));--soft:color-mix(in oklab,var(--dark) 72%,var(--paper))}
+.note{--cut:calc(20px*var(--inv,1));--ring:0px;position:absolute;left:0;top:0;isolation:isolate;display:flex;flex-direction:column;color:var(--dark);font-size:20px;line-height:1.3;cursor:grab;touch-action:none}
+.note[data-color]{--paper:oklch(from var(--tone) clamp(.86,l,.92) min(c,.075) h);--fold:oklch(from var(--tone) .7 min(c,.11) h)}
+/* the paper, and behind it the same shape a little larger as its outline */
+.note::before,.note::after,#pad i{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(135deg,var(--fold),color-mix(in oklab,var(--fold) 65%,var(--paper)) 50%,transparent 50%) 100% 100%/var(--cut) var(--cut) no-repeat,var(--paper);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%)}
+.note::after{--edge-cut:calc(var(--cut) + .59*var(--ring));z-index:-2;inset:calc(-1*var(--ring));background:var(--lit);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--edge-cut)),calc(100% - var(--edge-cut)) 100%,0 100%)}
+.note:focus-within{--ring:calc(2.5px*var(--inv,1))}
+.note.called{--ring:calc(6px*var(--inv,1))}
+.note.held{cursor:grabbing;opacity:.92!important}
+/* the band along the top, where a post-it sticks. On a list it holds the name, and the line under it fills up as things get done */
+.note .strip{flex:none;display:flex;align-items:center;gap:.6em;min-height:26px;padding:0 .75em;background:linear-gradient(var(--dark),var(--dark)) 0 100%/var(--done,0%) max(2px,.12em) no-repeat,var(--band);transition:background-size .2s ease-out}
+.note .strip input{flex:1;min-width:0;padding:.42em 0;border:0;background:none;color:inherit;font:600 1em/1.25 "Instrument Sans",system-ui,sans-serif;text-overflow:ellipsis;outline:none;cursor:inherit}
+.tally{font:.72em/1 var(--mono)}
+.note .tally{color:var(--soft)}
+.note .tools{position:absolute;right:0;top:0;display:flex;padding:calc(1px*var(--inv,1)) calc(3px*var(--inv,1));background:var(--band);opacity:0}
+.note:hover .tools,.note .tools:is(:focus-within,:has([data-sure])){opacity:1}
+.note:hover .tally,.note:has(.tools:focus-within,[data-sure]) .tally{visibility:hidden}
+@media(hover:none){.note .tools{position:static;margin-left:auto;margin-right:-.5em;opacity:1}.note .strip .tally{visibility:visible}}
+.note .tools button{display:grid;place-items:center;min-width:calc(24px*var(--inv,1));height:calc(24px*var(--inv,1));padding:0 calc(4px*var(--inv,1));border-radius:var(--r);line-height:1}
+.note .tools svg{width:calc(15px*var(--inv,1));height:calc(15px*var(--inv,1));fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.note .tools [data-do=color] svg{fill:var(--fold)}
+.note .tools [data-sure]{padding:0 calc(8px*var(--inv,1));font-size:calc(13px*var(--inv,1));font-weight:600;color:#fff;background:#8a2a20}
+.note .tools button:not([data-sure]):hover{background:#08191d24}
 .note :focus-visible{outline-color:var(--dark);outline-offset:0}
-.note .words{flex:1;max-width:none;border-radius:0;background:none;min-height:0;margin:0;padding:.1em .7em .6em;overflow-y:auto;scrollbar-width:none}
+.note .words{flex:1;max-width:none;border-radius:0;background:none;min-height:0;margin:0;padding:.4em .75em .45em;overflow-y:auto;scrollbar-width:none}
 .note textarea.words{width:100%;border:0;background:none;color:inherit;font:inherit;resize:none;cursor:inherit}
 .note :is(textarea,input,[contenteditable]):focus{cursor:text;outline:none}
-.note ::placeholder,.note .words li:only-child span:empty::before,.note .words li:last-child span:empty::before{color:#08191da6;opacity:1}
+.note ::placeholder,.note .words li:last-child span:empty::before{color:var(--soft);opacity:1}
 .note ul.words{list-style:none}
-.note .words li{display:flex;align-items:flex-start;gap:.5em;padding:.12em 0}
-.note .words li button{flex:none;width:.95em;height:.95em;margin-top:.18em;border:max(1.5px,.08em) solid var(--dark);border-radius:var(--r)}
-.note .words li:last-child:has(span:empty) button{border-style:dashed;opacity:.55}
-.note .words li.done button{background:var(--dark) linear-gradient(var(--paper),var(--paper)) center/.45em .45em no-repeat}
+.note .words li{display:flex;align-items:flex-start;gap:.55em;padding:.09em 0}
+.note .words li button{position:relative;flex:none;width:1em;height:1em;margin-top:.15em;border:max(1.5px,.08em) solid var(--soft);border-radius:var(--r)}
+.note .words li button::after{content:"";position:absolute;inset:-.3em}
+.note .words li button:hover{background:#08191d1f}
+.note .words li.done button{border-color:var(--soft);background:var(--soft)}
+.note .words li.done button::before{content:"";position:absolute;inset:0;background:var(--paper);clip-path:polygon(12% 52%,26% 38%,42% 54%,75% 17%,89% 31%,43% 83%)}
+/* the empty row at the end: a plus instead of a box */
+.note .words li:last-child:has(span:empty) button{border-color:transparent;background:linear-gradient(var(--soft),var(--soft)) center/.7em max(1.5px,.08em) no-repeat,linear-gradient(var(--soft),var(--soft)) center/max(1.5px,.08em) .7em no-repeat}
 .note .words li span{flex:1;min-width:0;overflow-wrap:anywhere}
-.note .words li:last-child span:empty::before{content:"Add something to do"}
-.note .words li.done span{text-decoration:line-through;opacity:.68}
+.note .words li:last-child span:empty::before{content:"Add an item"}
+.note .words li.done span{color:var(--soft);text-decoration:line-through;text-decoration-thickness:max(1px,.06em)}
 .note .corner{position:absolute;right:0;bottom:0;width:var(--cut);height:var(--cut);cursor:nwse-resize;touch-action:none}
 .note .corner::after{content:"";position:absolute;inset:calc(-6px*var(--inv,1))}
+/* the two post-its to pull from: small ones of the same make */
 #pad{position:fixed;left:20px;top:76px;display:grid;gap:10px}
 #pad[hidden]{display:none}
-#pad button{position:relative;isolation:isolate;width:64px;height:58px;padding:0 0 4px 8px;display:flex;align-items:flex-end;color:var(--dark);font-size:14px;font-weight:600;cursor:grab;touch-action:none;--cut:13px}
-#pad button:hover{--paper:#f7f1de}
-#pad [data-kind=todo]::before{content:"";position:absolute;left:9px;top:10px;width:9px;height:9px;border:1.5px solid var(--dark);border-radius:var(--r);box-shadow:none}
-#pad [data-kind=todo]::after{content:"";position:absolute;left:25px;top:15px;width:26px;height:2px;background:var(--dark)}
-#pad [data-kind=note]::before{content:"";position:absolute;left:9px;top:12px;width:42px;height:10px;border:solid var(--dark);border-width:2px 0}
+#pad button{position:relative;isolation:isolate;width:72px;height:66px;padding:0 0 6px 9px;display:flex;align-items:flex-end;color:var(--dark);font-size:14px;line-height:18px;font-weight:600;cursor:grab;touch-action:none;--cut:13px}
+#pad button:hover{--paper:#fbf6e6}
+#pad button:active{cursor:grabbing}
+#pad i{border-top:10px solid var(--band)}
+#pad button::before,#pad button::after{content:"";position:absolute;box-sizing:border-box;left:9px;height:2px;background:var(--soft)}
+#pad [data-kind=note]::before{top:20px;width:44px}
+#pad [data-kind=note]::after{top:28px;width:28px}
+#pad [data-kind=todo]::before{top:18px;width:13px;height:13px;border:1.5px solid var(--soft);border-radius:var(--r);background:none}
+#pad [data-kind=todo]::after{top:24px;left:28px;width:25px}
 @media(max-width:700px){#pad{top:168px}}
 .box.joins{outline:calc(2.5px*var(--inv,1)) solid var(--lit)}
 

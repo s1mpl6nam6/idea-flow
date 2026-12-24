@@ -3,6 +3,7 @@
 const Notes = (() => {
   const $ = id => document.getElementById(id);
   const SIZE = { note: [240, 200], todo: [260, 230] }, MIN = [120, 90], NEAR = 500, SMALLEST = 14;
+  const DROP = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8S3.4 6.8 3.4 9.9a4.6 4.6 0 0 0 9.2 0C12.6 6.8 8 1.8 8 1.8Z"/></svg>`, CROSS = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>`;
   let list = [], app = null, top = 0, drag = null;
   // app = { api, notice, page, newId, map, cam, room, spot, nodes, boxes, byTurn, archived, shown, tray, redraw, moved, beside, drawing }
   const find = id => list.find(n => n.id === id), editable = el => el?.closest?.(".note textarea,.note input,.note [contenteditable]");
@@ -78,11 +79,15 @@ const Notes = (() => {
     }
     count(n); fit(n);
   }
-  function count(n) { if (n.kind === "todo") n.el.querySelector(".tally").textContent = n.items.length ? `${n.items.filter(i => i.done).length}/${n.items.length}` : ""; }
+  function count(n) {
+    if (n.kind !== "todo") return;
+    const all = n.items.length, done = n.items.filter(i => i.done).length;
+    n.el.querySelector(".tally").textContent = all ? `${done}/${all}` : ""; n.el.style.setProperty("--done", all ? `${100 * done / all}%` : "0%");
+  }
   function build(data) {
     const el = document.createElement("div"), n = { ...data, el, map: app.map() }, todo = n.kind === "todo";
     el.className = "note"; el.dataset.id = n.id; el.setAttribute("role", "group"); el.setAttribute("aria-label", todo ? "To-do list" : "Note");
-    el.innerHTML = `<div class="strip">${todo ? `<input maxlength="200" placeholder="To-do" aria-label="Name of the list" spellcheck="false" autocomplete="off"><span class="tally"></span>` : ""}<div class="tools"><button data-do="color" title="Color" aria-label="Color"><i></i></button><button data-do="gone" title="Delete" aria-label="Delete">×</button></div></div>
+    el.innerHTML = `<div class="strip">${todo ? `<input maxlength="200" placeholder="To-do" aria-label="Name of the list" spellcheck="false" autocomplete="off"><span class="tally"></span>` : ""}<div class="tools"><button data-do="color" title="Color" aria-label="Color">${DROP}</button><button data-do="gone" title="Delete" aria-label="Delete">${CROSS}</button></div></div>
       ${todo ? `<ul class="words"></ul>` : `<textarea class="words" placeholder="Write a note" aria-label="Note" maxlength="50000"></textarea>`}<div class="corner" title="Drag to resize"></div>`;
     n.body = el.querySelector(".words"); n.name = el.querySelector(".strip input");
     if (todo) { n.name.oninput = () => change(n, { title: n.name.value }, 400); n.name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); caret(n.body.querySelector("[contenteditable]")); } }; listen(n); }
@@ -101,7 +106,7 @@ const Notes = (() => {
       return app.tray(b.getBoundingClientRect(), { below: true, now: n.color, color: set, clear: n.color && (() => set(null)), back: byKey ? b : null }, byKey);
     }
     if (empty(n) || b.dataset.sure) { drop(n); n.unsent = { gone: true }; return send(n); }
-    b.dataset.sure = 1; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.sure; b.textContent = "×"; }, 4000);
+    b.dataset.sure = 1; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.sure; b.innerHTML = CROSS; }, 4000);
   }
   function drop(n) { clearTimeout(n.timer); n.el.remove(); list = list.filter(x => x !== n); }
 

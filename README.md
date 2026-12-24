@@ -196,7 +196,7 @@ At the left edge of the map are two post-its, "Note" and "To-do". Drag one onto 
 
 - **Move and resize:** drag it anywhere but in words you are editing. Drag the folded corner to resize it. The words grow and shrink with the paper; what does not fit scrolls.
 - **It stays with what it lies next to.** A note belongs to the nearest card or box, outlined while you drag, and moves along when the map rearranges itself. It is hidden while that card is folded away, archived or in a minimized box. A note far from everything stays where it is. If its chat is deleted, the note stays; only deleting the whole map deletes its notes.
-- **To-do lists:** Enter starts the next item, and Backspace in an empty one removes it. Pasting several lines makes several items. The number shows how many are done.
+- **To-do lists:** Enter starts the next item, and Backspace in an empty one removes it. Pasting several lines makes several items. The number and the line under the name show how many are done. While you point at the list, the color and delete buttons take the place of the number.
 - **Color and delete** (×) show when you point at a note. Deleting one with words in it asks once more, and cannot be undone.
 
 [The guide](#the-guide) can read them: ask it what is left to do, or to take you to a note. Chats do not see them. They are saved with the map.
