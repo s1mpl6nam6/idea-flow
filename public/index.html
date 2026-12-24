@@ -93,11 +93,12 @@
   <form id="cloud">
     <h3>From the cloud</h3>
     <label for="cloud-link">Chat</label><input id="cloud-link" placeholder="claude.ai/code link, or empty to pick from a list" maxlength="2000" spellcheck="false" autocomplete="off">
-    <label for="cloud-folder">Folder</label><input id="cloud-folder" placeholder="empty for your home folder" title="If the chat worked on a git project, your copy of that project" aria-describedby="cloud-hint" spellcheck="false" autocomplete="off">
+    <label for="cloud-folder">Folder</label><div><input id="cloud-folder" placeholder="empty for your home folder" title="If the chat worked on a git project, your copy of that project" aria-describedby="cloud-hint" spellcheck="false" autocomplete="off"><button type="button" class="choose" data-for="cloud-folder" hidden>Choose…</button></div>
     <p id="cloud-hint">If the chat worked on a git project, give the folder of your copy. If it had no project, leave this empty.</p>
     <label id="cloud-own"><input type="checkbox" id="cloud-tree" checked><span>In a git project, use a new worktree, so the branch in that folder stays as it is</span></label>
     <button id="cloud-go" class="send">Copy from cloud</button>
   </form>
+  <div id="bring" hidden><h3>Maps from another Bluetree</h3><p>Copies the maps of the version you used in a browser. Choose its "data" folder.</p><button id="bring-go" type="button" class="choose">Choose folder…</button></div>
   <h3>On this computer</h3>
   <input id="find" type="search" placeholder="Search by title or folder" aria-label="Search chats">
   <ul id="found"></ul>
@@ -118,7 +119,7 @@
       <option value="full">Everything set up in Claude Code</option>
       <option value="read">Read files and search the web</option>
       <option value="none">None, just talk</option></select>
-    <label for="o-folder">Folder</label><div><input id="o-folder" spellcheck="false" autocomplete="off"><button id="o-set">Set</button></div>
+    <label for="o-folder">Folder</label><div><input id="o-folder" spellcheck="false" autocomplete="off"><button type="button" class="choose" data-for="o-folder" hidden>Choose…</button><button id="o-set">Set</button></div>
     <p id="o-note" role="status" hidden></p>
   </form>
   <div><h3 id="servers-of">MCP servers</h3><button id="o-fresh" class="link">Refresh</button></div>
@@ -159,6 +160,7 @@
 <ul id="slash" role="listbox" aria-label="Commands" hidden></ul>
 <div id="notice" role="alert" hidden></div>
 
+<script src="saved.js"></script>
 <script src="vendor/katex.min.js"></script>
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>

@@ -413,9 +413,12 @@ a mark[data-h]{color:#fff}
 #cloud{flex:none;display:grid;grid-template-columns:auto 1fr;gap:10px 12px;align-items:center;padding-bottom:16px;border-bottom:1px solid var(--rule)}
 #cloud :is(h3,p,#cloud-own){grid-column:1/-1}
 #cloud-hint{margin:0;font-size:14px;color:var(--quiet)}
-#cloud>input{min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:inherit;font:15px var(--mono)}
+#cloud>div{display:flex;gap:8px;min-width:0}#cloud>div input{flex:1}
+.choose{min-height:40px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button);white-space:nowrap}.choose:hover{background:var(--hover)}.choose:disabled{opacity:.5;cursor:default}
+#cloud>input,#cloud>div input{min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:inherit;font:15px var(--mono)}
 #cloud-own{display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer}
 #cloud-tree{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:var(--lit)}
+#bring{flex:none;padding-bottom:16px;border-bottom:1px solid var(--rule)}#bring[hidden]{display:none}#bring p{margin:6px 0 10px;font-size:14px;color:var(--quiet)}#bring button{height:40px}
 #cloud-go{grid-column:1/-1;justify-self:start}
 #teleport{max-width:calc(100% - 24px);max-height:calc(100% - 24px);padding:20px;border:1px solid var(--line);background:var(--card);color:var(--text)}
 #teleport[open]{display:flex;flex-direction:column;gap:14px}

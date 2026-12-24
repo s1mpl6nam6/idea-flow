@@ -1,6 +1,8 @@
 // Chats that run through Codex, with a stand-in for it, and API keys.
 const { test, before, after } = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn } = require("child_process");
+// The server to test: the one named by BLUETREE_SERVER, or the Node version.
+const [PROGRAM, ...START] = process.env.BLUETREE_SERVER ? [path.resolve(process.env.BLUETREE_SERVER)] : [process.execPath, path.join(__dirname, "../server.js")];
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-codex-"))), sessions = path.join(tmp, "s"), data = path.join(tmp, "d"), claude = path.join(tmp, "claude");
 const KEY = "sk-test-0123456789abcdefghij", ASTRA = "codex:gpt-6.3-astra"; let server, base, company;
 before(async () => {
@@ -12,7 +14,7 @@ before(async () => {
   // The two companies' lists of models, which tell whether a key works.
   company = http.createServer((req, res) => { const ok = [req.headers.authorization, req.headers["x-api-key"]].some(h => h?.includes(KEY)); res.writeHead(ok ? 200 : 401, { "content-type": "application/json" }); res.end(JSON.stringify({ data: [{ id: "gpt-6-luna" }, { id: "other" }] })); });
   await new Promise(r => company.listen(0, "127.0.0.1", r)); const url = `http://127.0.0.1:${company.address().port}`;
-  server = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env, CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), CODEX_BIN: path.join(__dirname, "fake-codex.js"), SECURITY_BIN: path.join(__dirname, "fake-security.js"),
+  server = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env, CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), CODEX_BIN: path.join(__dirname, "fake-codex.js"), SECURITY_BIN: path.join(__dirname, "fake-security.js"),
     FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: claude, OPENAI_API_URL: url, ANTHROPIC_API_URL: url, OPENAI_API_KEY: "should-not-reach-codex", CODEX_API_KEY: "nor-this", ANTHROPIC_API_KEY: "nor-this" } });
   server.stderr.pipe(process.stderr); base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
 });

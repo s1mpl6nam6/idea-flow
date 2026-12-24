@@ -2,7 +2,44 @@
 
 Branching chats with Claude and GPT. It runs on your computer and sends prompts through the Claude Code CLI and OpenAI's Codex, as you are signed in to them, so it uses your Claude and ChatGPT plans. API keys are optional.
 
-## Start
+## The desktop app
+
+Bluetree also comes as an app with a window of its own. It has its server, written in Rust (a programming language that compiles to one program), inside, so it needs no Node and no browser. It does need [Claude Code](https://code.claude.com/docs), signed in, and Codex for GPT models.
+
+To build it you need [Rust](https://rustup.rs) and Tauri's build tool. Tauri makes desktop apps that show their page in the system's own web view, here WebKit.
+
+    cargo install tauri-cli --version '^2' --locked
+    ./install-mac.sh
+
+That puts Bluetree in your Applications folder. Use the script once to install a version with the update menu. After that, choose **Bluetree → Install New Version…**, pick the Bluetree source repository, and confirm the build. It builds the committed local `main` branch while you work. Merge your changes into `main` first. Rust and Tauri's build tool are still needed on the Mac that builds the update.
+
+When **New Version Ready. Restart…** appears, restart from the prompt or the menu. If work is running, choose **Wait and Restart** to restart when it finishes, **Stop and Restart** to stop it now, or **Cancel** to decide later. The replacement opens with your existing maps. If a build fails, the prompt gives the build log location. **Bluetree → Restore Previous Version…** swaps back to the previous installed app using the same restart options.
+
+- **First start:** it asks for the `data` folder of the version in the browser and copies your maps. The old ones stay where they are. From then on the two are separate. To do this later, press "Import" and choose the folder under "Maps from another Bluetree". Maps the app has already are left as they are, and the shared context comes along if the app has none.
+- **Your data** is in `~/Library/Application Support/Bluetree`. "Show Data Folder" in the View menu opens it. Wherever this file says `data/`, the app uses that folder.
+- **New chats** work in your home folder until you choose another one under "Options".
+- **Closing the window** leaves chats running, and the Dock icon brings it back. Quitting stops them, and asks first.
+- **While chats work,** the Mac does not go to sleep by itself. The number on the icon counts chats that wait for you or that you have not viewed yet. You get a notification when one finishes or needs you while you are in another app.
+- **Links** open in your browser, and attached pictures and PDFs in a window. Other files go to your Downloads folder.
+- **"Skip all checks"** needs `open -a Bluetree --args --allow-skip-permissions`.
+
+So far it has been tried on macOS only.
+
+### Working on it
+
+    cd crates/desktop && cargo tauri dev
+
+This opens "Bluetree Dev", an app of its own with its own maps in `~/Library/Application Support/Bluetree Dev`, so the installed one stays open and unchanged.
+
+- **The page** (`public/`) is read from this folder every time: save, then press Cmd+R.
+- **Rust code** (`crates/`): save, and it recompiles and starts again by itself. That stops chats running in it.
+- **In a browser:** `cargo run -- ~/some/project` starts only the server, at http://localhost:4141. It uses the same maps as Bluetree Dev, so not both at once. `cargo run --release` uses those of the installed app. `--data` or `IDEA_FLOW_DATA` names another folder.
+- **Tests:** `npm run test:rust` runs the same tests as `npm test`, against the Rust server.
+
+The Node server below still works and both save maps in the same form. A change to one has to be made in the other too, until the Node version is taken out.
+
+## Start with Node
+
 
 You need Node 20 or newer and [Claude Code](https://code.claude.com/docs). Run `claude` once and sign in with your plan. Then, from this folder:
 
@@ -20,7 +57,7 @@ On the map, a card is one chat until you change it. Click a card, or shift-click
 
 Selected cards can be anywhere on the map: scroll or zoom between clicks and the selection stays. Click the empty canvas to clear it.
 
-This only changes how the map looks, and is remembered in your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
+This only changes how the map looks. The Rust server remembers it in `data/page/`, the Node one leaves that to your browser. Replying on the last card of a chat carries it on. Replying on an earlier piece starts a branch from there.
 
 ## GPT models through Codex
 
@@ -201,7 +238,7 @@ A move with a plain `cd` to another worktree is not noticed. Chats you import st
 
 Select one or more cards on the map and press "Archive". Each card and everything under it shrinks to one small button with its title and the number of cards tucked inside. Click the button to bring them back. Its dot shows if something inside is working, needs you, or finished without being looked at.
 
-Archiving only changes the map. The chats keep running and Claude's context stays the same. The browser remembers what is archived, so another browser shows every card.
+Archiving only changes the map. The chats keep running and Claude's context stays the same. With the Node server, only the browser remembers what is archived, so another browser shows every card.
 
 ## Attachments
 
@@ -228,7 +265,7 @@ Chats begun before this was added show these too, but Claude has not been told a
 - **Cards:** on the map, click a card, or shift-click several, and press "Color". New turns in a chat take the color of the turn before them. Splitting a card keeps its color on every piece, and a joined card shows the color of its first turn.
 - **Text:** select part of a prompt or a reply and pick a color. Click a highlight to change its color or remove it. Where a highlight overlaps a passage you branched from, clicking opens the branch, so select the text to change the highlight there.
 
-The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered in your browser.
+The picker shows the 8 colors you used last, newest first. "More" opens a palette of 30, and below it you can mix any color or type its code. Dark and light colors are adjusted on cards and behind text so the words stay readable. Recent colors are remembered too.
 
 Both are saved with the map. Claude does not see them. Running a reply again with "Try again" removes the highlights on the old reply.
 
@@ -304,6 +341,9 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `project.js`: what the guide can read of a project: unmerged worktrees and files
 - `sessions.js`: finds and reads saved Claude Code chats
 - `teleport.js`: runs `claude --teleport` in a terminal for the page
+- `crates/server/`: the server in Rust. Its files have the names of the ones above, except: `state.rs` (what is loaded and saved, live updates), `run.rs` (starts prompts), `actions.rs` (what the person does to a map), `http.rs` (addresses and who may use them), `model.rs` (the form of a map), `trees.rs` (worktrees), `guide.md` and `guide-tools.json` (what the guide is told)
+- `crates/desktop/`: the app around it: window, menus, links, downloads, first start
+- `install-mac.sh`: builds the app and installs it
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/text.js`: Markdown, formulas, quotes
 - `public/guide.js`: the guide's panel

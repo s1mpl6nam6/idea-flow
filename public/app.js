@@ -15,7 +15,23 @@ const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG)
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const newId = () => "n" + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
-const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+// How this page looks and what was chosen last. The server keeps it in a file and hands it over as saved.js, because a
+// browser ties what it remembers to one address. The browser's own copy is for when there is no such server.
+const store = (() => {
+  const kept = window.saved || {}, own = k => { try { return localStorage.getItem(k); } catch { return null; } };
+  const MINE = /^(cards:|archived:|(settings|focus|focus-turn|score|map|colors|guide|guide-model)$)/;
+  let news = {}, timer = null;
+  const send = () => {
+    clearTimeout(timer); timer = null; const values = news; news = {}; if (!Object.keys(values).length) return;
+    fetch("/api/saved", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }), keepalive: JSON.stringify(values).length < 60000 }).catch(() => { news = { ...values, ...news }; });
+  };
+  const keep = (k, v) => { kept[k] = v; if (window.saved) { news[k] = v; timer ||= setTimeout(send, 300); } };
+  if (window.saved) {
+    try { for (const k of Object.keys(localStorage)) if (MINE.test(k) && !(k in kept)) keep(k, own(k)); } catch {}   // from before the server kept them
+    addEventListener("pagehide", send);
+  }
+  return { get: k => kept[k] ?? own(k), set: (k, v) => { v = String(v); try { localStorage.setItem(k, v); } catch {} keep(k, v); } };
+})();
 
 // A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
 let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, codex = null, modes = ["default"], usageText = "";   // catalog and codex = what Claude Code and Codex offer in this folder
@@ -1464,7 +1480,7 @@ function fillOptions() {
   $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
   $("o-toolset").options[0].textContent = `Everything set up in ${gpt ? "Codex" : "Claude Code"}`; $("o-toolset").value = set.toolset; showKeys();
   $("servers-of").textContent = `MCP servers in ${gpt ? "Codex" : "Claude Code"}`; $("servers-why").hidden = gpt; $("servers-why-codex").hidden = !gpt;
-  const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = started;
+  const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = document.querySelector("[data-for=o-folder]").disabled = started;
   if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
   $("o-folder").title = started ? "The folder is fixed once a chat has started" : "";
   $("servers").innerHTML = !from ? "<li>Checking…</li>" : [...from.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${["connected", "disabled"].includes(x.status) ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : (gpt && x.status === "needs-auth" ? `Needs you to sign in: codex mcp login ${x.name}` : STATUS[x.status]) || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
@@ -1490,6 +1506,11 @@ $("options").querySelector("form").onsubmit = async e => {
   e.preventDefault(); if ($("o-set").disabled || $("o-folder").value === folder) return;
   try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = codex = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
 };
+// The desktop app can open the system's own window for choosing a folder.
+for (const b of document.querySelectorAll(".choose[data-for]")) b.onclick = async () => {
+  const field = $(b.dataset.for);
+  try { const { folder: to } = await api("pick", { from: field.value }); if (to) { field.value = to; if (field.id === "o-folder") $("options").querySelector("form").requestSubmit(); } } catch (e) { notice(e.message); }
+};
 for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
 $("options-close").onclick = () => $("options").close();
 $("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalog(true); };
@@ -1502,7 +1523,7 @@ async function listMaps(want) {
   if (!info.maps.length) return newMap();
   $("maps").innerHTML = info.maps.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
   const id = [want, store.get("map")].find(i => info.maps.some(m => m.id === i)) || info.maps[0].id;
-  modes = info.modes; showUsage(info.usage); openMap(id);
+  modes = info.modes; showUsage(info.usage); for (const b of document.querySelectorAll(".choose")) b.hidden = !info.picks; $("bring").hidden = !info.picks; openMap(id);
 }
 $("maps").onchange = e => openMap(e.target.value);
 $("new").onclick = newMap;
@@ -1522,6 +1543,14 @@ $("import").onclick = async () => {
   $("find").value = ""; showSaved(); $("cloud-link").value = ""; $("cloud-folder").value = ""; $("picker").showModal();
 };
 $("find").oninput = showSaved;
+$("bring-go").onclick = async () => {
+  const b = $("bring-go"); b.disabled = true;
+  try {
+    const { folder: from } = await api("pick", { from: "" }); if (!from) return;
+    const r = await api("bring", { folder: from }); $("picker").close(); if (r.latest) await listMaps(r.latest);
+    notice(r.brought ? `Copied ${plural(r.brought, "map")}${r.context ? " and the shared context" : ""}.${r.here ? ` ${plural(r.here, "map")} ${r.here === 1 ? "was" : "were"} here already and stayed as ${r.here === 1 ? "it is" : "they are"}.` : ""}` : "All of those maps are here already.");
+  } catch (e) { $("picker").close(); notice(unreachable(e)); } finally { b.disabled = false; }
+};
 $("picker-close").onclick = () => $("picker").close();
 $("found").onclick = async e => {
   const s = saved.find(s => s.id === e.target.closest("button")?.dataset.id); if (!s) return;
@@ -2081,6 +2110,12 @@ stage.addEventListener("wheel", e => {
   moved();
   const side = e.shiftKey && !e.deltaX;
   cam.x -= (side ? e.deltaY : e.deltaX) * u; cam.y -= (side ? 0 : e.deltaY) * u; draw();
+}, { passive: false });
+
+// Safari and the desktop app on a Mac report a pinch as a gesture and not as a wheel.
+let pinch = 1;
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) stage.addEventListener(type, e => {
+  e.preventDefault(); if (type === "gesturestart") pinch = cam.k; else if (type === "gesturechange") zoomAt(pinch * e.scale, e.clientX, e.clientY);
 }, { passive: false });
 
 // Tabbing to a card that is off screen brings it into view.

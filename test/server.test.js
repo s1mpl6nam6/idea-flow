@@ -1,10 +1,12 @@
 const { test, before, after } = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), { spawn, execFileSync } = require("child_process");
+// The server to test: the one named by BLUETREE_SERVER, or the Node version.
+const [PROGRAM, ...START] = process.env.BLUETREE_SERVER ? [path.resolve(process.env.BLUETREE_SERVER)] : [process.execPath, path.join(__dirname, "../server.js")];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-")), sessions = path.join(tmp, "s"), data = path.join(tmp, "d"), home = path.join(tmp, "home");
 let server, base;
 before(async () => {
   fs.mkdirSync(sessions); fs.mkdirSync(home);
-  server = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env,
+  server = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env,
     CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: tmp, HOME: home, ANTHROPIC_API_KEY: "should-not-reach-claude" } });
   base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
 });
@@ -239,7 +241,7 @@ test("usage: every call is counted once, agents apart, retries added, and older 
   // A map from before usage was counted: started afresh on a copy of the data, so the server reads it from disk.
   const copy = path.join(tmp, "d2"); fs.cpSync(data, copy, { recursive: true }); const f = path.join(copy, old + ".json"), m = JSON.parse(fs.readFileSync(f)); for (const t of m.nodes[0].turns) delete t.spent;
   m.nodes.push({ id: "z", parent: null, from: null, turns: [{ ...m.nodes[0].turns[0], id: "z1", cut: undefined, session: "used-chat" }, { ...m.nodes[0].turns[0], id: "z2", cut: undefined }] }); fs.writeFileSync(f, JSON.stringify(m));
-  const s2 = spawn(process.execPath, [path.join(__dirname, "../server.js"), tmp, "--port", "0"], { env: { ...process.env, IDEA_FLOW_DATA: copy, CLAUDE_CONFIG_DIR: tmp } });
+  const s2 = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env, IDEA_FLOW_DATA: copy, CLAUDE_CONFIG_DIR: tmp } });
   try {
     const at = await new Promise(r => s2.stdout.on("data", d => { const x = /http:\S+/.exec(d); if (x) r(x[0]); })), stop = new AbortController();
     await fetch(`${at}/api/maps/${old}/events`, { signal: stop.signal }); let got;
@@ -538,4 +540,24 @@ test("notes and to-do lists are saved with the map, and the guide can find and r
   assert.match(all, /Ask about {2}tulips/); assert.match(all, /next to chat "Plan the garden"/); assert.match(todos, /^1 found[\s\S]*1 of 2 still to do[\s\S]*\[x\] Buy soil\n\[ \] Dig beds/);
   assert.match(hit, /^No chat matches[\s\S]*1 notes[\s\S]*tulips/); assert.match(tree, /To-do list "Spring", 1 of 2/); assert.match(full, /on its own/); assert.match(change, /^ERROR/);
   await post("guide/clear"); await note({ note: "note-one", gone: true }); assert.deepEqual(saved(id).notes.map(n => n.id), ["todo-one"]);
+});
+test("the page's settings are kept by the server", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
+  assert.equal((await post("saved", { values: { score: "closed", "cards:x": "[]" } })).code, 200);
+  assert.equal((await post("saved", { values: { score: 1 } })).code, 400);
+  const r = await fetch(base + "/saved.js"), window = {}; new Function("window", await r.text())(window);
+  assert.deepEqual(window.saved, { score: "closed", "cards:x": "[]" }); assert.equal(r.headers.get("cross-origin-resource-policy"), "same-origin");
+  assert.ok(!(await fetch(base + "/api/maps").then(r => r.json())).maps.some(m => !m.id), "its file is not taken for a map");
+  assert.equal((await post("pick", {})).code, 404, "only the desktop app can open a window to choose a folder");
+});
+test("maps are brought along from another data folder, once, with their files", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
+  const old = path.join(tmp, "old/data"), id = "0ld-map"; fs.mkdirSync(path.join(old, "files", id, "f1"), { recursive: true }); fs.mkdirSync(path.join(old, "imports"));
+  const turn = { id: "t1", prompt: "old one", reply: "yes", model: "haiku", status: "running", session: "s-old", tools: [], asks: [], files: [{ id: "f1", name: "a.txt", type: "", size: 2, view: false }] };
+  fs.writeFileSync(path.join(old, id + ".json"), JSON.stringify({ id, title: "Old", updated: 5, nodes: [{ id: "n", parent: null, from: null, turns: [turn] }] }));
+  fs.writeFileSync(path.join(old, "empty.json"), JSON.stringify({ id: "empty", title: "New chat", updated: 9, nodes: [] }));
+  fs.writeFileSync(path.join(old, "files", id, "f1/a.txt"), "hi"); fs.writeFileSync(path.join(old, "imports", id + ".jsonl"), "{}\n"); const was = fs.readFileSync(path.join(old, id + ".json"), "utf8");
+  const r = await post("bring", { folder: path.dirname(old) }); assert.equal(r.brought, 1, r.error); assert.equal(r.latest, id);
+  assert.equal(saved(id).nodes[0].turns[0].status, "stopped"); assert.ok(fs.existsSync(path.join(data, "imports", id + ".jsonl")));
+  assert.equal(await (await fetch(`${base}/api/maps/${id}/files/f1`)).text(), "hi"); assert.equal(fs.readFileSync(path.join(old, id + ".json"), "utf8"), was);
+  assert.deepEqual((({ brought, here }) => [brought, here])(await post("bring", { folder: old })), [0, 1]);
+  assert.equal((await post("bring", { folder: sessions })).code, 400); assert.ok(!fs.existsSync(path.join(data, "empty.json")));
 });

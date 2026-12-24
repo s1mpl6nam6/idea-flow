@@ -1,0 +1,269 @@
+[
+ {
+  "name": "outline",
+  "description": "Shows the tree of chats on a map: how they branch, their prompts, dates and boxes. Without a map: a list of all maps, and the tree of the open one.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "map": {
+     "type": "string",
+     "description": "Map ID"
+    },
+    "brief": {
+     "type": "boolean",
+     "description": "Leave out the prompts after the first, for a large map"
+    }
+   }
+  }
+ },
+ {
+  "name": "search",
+  "description": "Finds chats whose prompts or replies contain any of the words, and notes and to-do lists that do. Matches the start of words, ignoring case and accents, so \"learn\" also finds \"learning\". Best matches first, grouped by chat.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Words or short phrases. Give many: synonyms, related terms, other spellings."
+    },
+    "map": {
+     "type": "string",
+     "description": "Only this map. Leave out to search all of them."
+    }
+   },
+   "required": [
+    "words"
+   ]
+  }
+ },
+ {
+  "name": "notes",
+  "description": "Shows the person's post-its in full: notes and to-do lists, with what each lies next to. Without a map, those on every map.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "map": {
+     "type": "string",
+     "description": "Map ID"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "note",
+      "todo"
+     ],
+     "description": "Only notes, or only to-do lists"
+    },
+    "start": {
+     "type": "integer",
+     "description": "Where to carry on when the text was cut off"
+    }
+   }
+  }
+ },
+ {
+  "name": "read",
+  "description": "Reads chats, single turns or notes in full.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Chat, turn or note IDs"
+    },
+    "start": {
+     "type": "integer",
+     "description": "Where to carry on when the text was cut off"
+    }
+   },
+   "required": [
+    "ids"
+   ]
+  }
+ },
+ {
+  "name": "go",
+  "description": "Takes the person's page to a chat, turn, box, note or map, now.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "ID of a turn, or of a chat, box, note or map"
+    },
+    "quote": {
+     "type": "string",
+     "description": "A short passage copied exactly from that turn, to scroll to and mark"
+    }
+   },
+   "required": [
+    "id"
+   ]
+  }
+ },
+ {
+  "name": "box",
+  "description": "Puts whole chats in the box with this name, on the map each chat is on. Makes the box if there is none.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Name of the box"
+    },
+    "chats": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Chat IDs"
+    },
+    "color": {
+     "type": "string",
+     "description": "Outline color such as #6db8ff. Only if the person wants one."
+    }
+   },
+   "required": [
+    "name",
+    "chats"
+   ]
+  }
+ },
+ {
+  "name": "unbox",
+  "description": "Takes chats out of the box they are in.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "chats": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Chat IDs"
+    }
+   },
+   "required": [
+    "chats"
+   ]
+  }
+ },
+ {
+  "name": "change_box",
+  "description": "Renames, recolors or removes a box. Removing it leaves its chats alone.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "box": {
+     "type": "string",
+     "description": "Box ID"
+    },
+    "name": {
+     "type": "string",
+     "description": "New name"
+    },
+    "color": {
+     "type": "string",
+     "description": "New outline color such as #6db8ff"
+    },
+    "remove": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "box"
+   ]
+  }
+ },
+ {
+  "name": "worktrees",
+  "description": "Lists the git worktrees of a project: which hold commits or changes that are not merged into the main branch, whether merging would conflict, and which chats worked there.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "map": {
+     "type": "string",
+     "description": "ID of a map in the project. Leave out for the open map, or give \"all\" for every project."
+    }
+   }
+  }
+ },
+ {
+  "name": "changes",
+  "description": "Shows the work in one worktree since it left the main branch: commits and changed files, or with a file, the change itself.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "worktree": {
+     "type": "string",
+     "description": "Its branch or folder"
+    },
+    "file": {
+     "type": "string",
+     "description": "A changed file, to see its diff"
+    },
+    "start": {
+     "type": "integer",
+     "description": "Where to carry on when the text was cut off"
+    }
+   },
+   "required": [
+    "worktree"
+   ]
+  }
+ },
+ {
+  "name": "find_files",
+  "description": "Finds files in a project by name, by the text in them, or both. Without either it lists the files.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Part of the path"
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Text to look for in the files, any of these, ignoring case"
+    },
+    "worktree": {
+     "type": "string",
+     "description": "Branch or folder of a worktree or project. Leave out for where the chat the person is at works."
+    }
+   }
+  }
+ },
+ {
+  "name": "read_file",
+  "description": "Reads one text file of a project.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "file": {
+     "type": "string",
+     "description": "Path within the project"
+    },
+    "worktree": {
+     "type": "string",
+     "description": "Branch or folder of a worktree or project. Leave out for where the chat the person is at works."
+    },
+    "start": {
+     "type": "integer",
+     "description": "Where to carry on when the text was cut off"
+    }
+   },
+   "required": [
+    "file"
+   ]
+  }
+ }
+]
