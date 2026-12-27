@@ -16,6 +16,14 @@
   <p>It has something you wrote and did not send or save. Closing the pane discards that. The chats stay.</p>
   <form method="dialog"><button value="" autofocus>Cancel</button><button value="close" class="send">Close pane</button></form>
 </dialog>
+<dialog id="sessions" aria-labelledby="sessions-title">
+  <div>
+    <header><h2 id="sessions-title">Sessions</h2><button id="session-close" type="button" class="act" aria-label="Close" title="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 4.5l11 11M15.5 4.5l-11 11"/></svg></button></header>
+    <p>A session has its own panes. They stay open and keep running while you are in another one.</p>
+    <form id="session-form"><input id="session-name" aria-label="Name of the new session" placeholder="Name a new session" maxlength="60" autocomplete="off" spellcheck="false" required><button id="session-make" class="send">Create</button></form>
+    <ul id="session-list"></ul>
+  </div>
+</dialog>
 <script src="saved.js"></script>
 <script src="store.js"></script>
 <script src="panes.js"></script>

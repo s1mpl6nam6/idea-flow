@@ -247,6 +247,9 @@ Split the window to see several maps, or several views of one map, at the same t
 | `w` | opens a [website](#websites) in a new pane, in the desktop app |
 | `z` | zooms: the pane fills the window until you press this again or go to another pane |
 | `x` | closes the pane |
+| Shift+`s` | lists the [sessions](#sessions) |
+| `(` and `)` | go to the previous and the next session |
+| `$` | renames the session |
 
 After going to a pane or moving a divider you can repeat that without Ctrl+A, as long as you do not pause (0.7 seconds).
 
@@ -264,6 +267,19 @@ A new pane opens on the same map, at the chat you were on. Choose another map in
 
 Closing a pane does not stop its chats. If you wrote something there and did not send it, Bluetree asks first. Panes come back the way they were when you open the app again. A pane can be as small as 320 by 260 pixels. Panes need the desktop app or its Rust server, and a phone shows one page.
 
+### Sessions
+
+A session is a set of panes with a name, as in tmux. You start in one called Main. Each session has its own layout, maps, terminals and websites, and they stay open and keep running while you are in another one. Several sessions can show the same map.
+
+Press Ctrl+A, then Shift+`s`, or the sessions button in the top bar of a map. Without a map in the window, the button is in the title bars. The Window menu of the desktop app has the commands too. As soon as there are two sessions, the button shows the name of the one you are in.
+
+- **Create:** in the list, press `c` or click the field, type a name and press Enter. The new session has one blank pane. Press `n` there for a new map, `m` to open a map you have, `t` for a terminal or `w` for a website.
+- **Switch:** click a session in the list or press its number. The arrow keys and Enter work too.
+- **Rename:** the pencil in the list, or Ctrl+A `$`.
+- **End:** the cross in the list. It closes the panes and terminals of the session, and asks first if a program is running or you wrote something and did not send it. Maps and chats stay. Closing the last pane ends the session too, and so does `exit` in the last terminal. The only session cannot be ended.
+
+There is nothing to save: a session is always as you left it. After you quit Bluetree and open it again, all sessions are there. The panes of each load when you first go to it, with new shells in the same folders.
+
 ### Terminals
 
 A pane can also be a terminal with your own shell. Press Ctrl+A, then `\` for one beside the map or `_` for one below it. These are the keys of `|` and `-` with Shift the other way around. The split menu, the title bar of a pane and the Window menu of the desktop app open one too.
@@ -272,7 +288,7 @@ A pane can also be a terminal with your own shell. Press Ctrl+A, then `\` for on
 - **From a terminal,** `|` and `-` open another terminal in the folder that one is in now.
 - **The title bar** shows what is running and the folder.
 - **Ctrl+A twice** sends Ctrl+A to the shell, where it goes to the start of the line. On a Mac, Cmd+← and Cmd+→ go to the start and end of the line, Cmd+Backspace deletes back to its start, and Cmd+K clears the terminal.
-- **Closing:** `exit` closes the pane, and so does Ctrl+A `x`, which asks first if a program is still running. When the last pane is a terminal and closes, a map takes its place.
+- **Closing:** `exit` closes the pane, and so does Ctrl+A `x`, which asks first if a program is still running. When the last pane is a terminal and closes, its [session](#sessions) ends, or a map takes its place if there is no other session.
 - **A reload,** or closing the window of the desktop app, leaves shells and their programs running. The last 2 MB of what each wrote is kept, and you can scroll back 10,000 lines.
 - **Quitting Bluetree** ends them, and asks first if a program is running. When you open Bluetree again, a new shell starts in the same folder.
 
@@ -474,7 +490,8 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `crates/desktop/`: the app around it: window, menus, links, downloads, first start
 - `install-mac.sh`: builds the app and installs it
 - `public/app.js`: the reading page, cards, layout, camera, replay
-- `public/panes.html`, `public/panes.js`: the window with its panes. Each pane is a frame with `public/index.html`, and all of them share one connection for live updates
+- `public/panes.html`, `public/panes.js`: the window with its sessions and panes. Each pane is a frame with `public/index.html`, and all of them share one connection for live updates
+- `public/blank.html`, `public/blank.js`: a pane that shows nothing yet, with what it can become
 - `public/store.js`: what the page remembers, such as the open map
 - `public/text.js`: Markdown, formulas, quotes
 - `public/guide.js`: the guide's panel

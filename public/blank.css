@@ -1,0 +1,9 @@
+/* A pane that shows nothing yet, with what it can become. */
+body{background:var(--canvas)}
+#choices{position:fixed;inset:0;margin:auto;width:min(260px,calc(100% - 32px));height:max-content;display:grid;gap:4px}
+#choices button{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border-radius:var(--r);text-align:left}
+#choices button[hidden]{display:none}
+#choices button:hover{background:var(--hover)}
+#choices svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+#choices kbd{margin-left:auto;font:12px/20px var(--mono);color:var(--quiet)}
+#notice{top:20px}

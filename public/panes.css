@@ -40,3 +40,35 @@
 #unsent form{display:flex;justify-content:flex-end;gap:8px}
 #unsent button{min-height:36px;padding:0 16px;border-radius:var(--r)}
 #unsent button:not(.send){border:1px solid var(--edge)}
+
+/* Sessions. The button is in the top bar of maps. Without a map in sight, it is in the title bars. It has the name of the
+   session as soon as there are two. */
+body:not(.mapless) .pane header [data-run=sessions]{display:none}
+.mapless .pane header [data-run=sessions]:has(b:not(:empty)){display:flex;align-items:center;gap:6px;width:auto;padding:0 7px}
+.pane header [data-run=sessions] b{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
+.pane header [data-run=sessions] b:empty{display:none}
+#sessions{width:min(520px,calc(100% - 32px));max-height:min(640px,calc(100% - 32px));padding:0;border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--text)}
+#sessions::backdrop{background:#0c1112b8}
+#sessions>div{padding:20px}
+#sessions header{display:flex;align-items:center;justify-content:space-between}
+#sessions h2{margin:0;font-size:20px;line-height:26px}
+#sessions p{margin:6px 0 16px;line-height:21px;color:var(--quiet)}
+#sessions input{flex:1;min-width:0;height:36px;padding:0 12px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);font:inherit}
+#session-form{display:flex;gap:8px}
+#session-make{min-width:88px;padding:0 16px}
+#session-list{list-style:none;margin:16px 0 0;padding:0}
+#session-list li{display:flex;align-items:center;gap:2px;min-height:64px;border-top:1px solid var(--rule)}
+#session-list .to{flex:1;min-width:0;display:flex;align-items:center;gap:12px;height:56px;padding:0 8px;border-radius:var(--r);text-align:left}
+#session-list .to:hover,#sessions .act:hover{background:var(--hover)}
+#session-list .to svg{flex:none;width:72px;height:44px;fill:var(--well);stroke:var(--quiet);stroke-width:1}
+#session-list .to path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+#session-list .on .to rect{stroke:var(--lit)}
+#session-list .to span{flex:1;min-width:0}
+#session-list :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#session-list b{font-weight:600;line-height:21px;color:var(--text)}
+#session-list small{font-size:13px;line-height:18px;color:var(--quiet)}
+#session-list kbd{font:12px/20px var(--mono);color:var(--quiet)}
+#sessions .act{flex:none;display:grid;place-items:center;min-width:36px;height:36px;padding:0;border-radius:var(--r);color:var(--quiet)}
+#sessions .act:hover{color:var(--text)}
+#sessions .act svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+#sessions .act.sure{padding:0 10px;color:var(--bad)}

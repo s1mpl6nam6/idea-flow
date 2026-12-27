@@ -171,7 +171,7 @@
 
   let prefixed = false, moving = 0;
   function setPrefix(on, text) { clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text.map(s => s.replaceAll(" ", "\u00a0")).join("  ") : ""; }
-  const hint = () => ["Ctrl+A", "| - w browser", "\\ _ terminal", "Cmd+T new tab", ...(pane.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "b buttons"] : []), "x close"];
+  const hint = () => ["Ctrl+A", "| - w browser", "\\ _ terminal", "Cmd+T new tab", "S sessions", ...(pane.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "b buttons"] : []), "x close"];
   const back = () => step ? (pane.blur(), $("chrome-title").focus()) : cur.url && !cur.now.failed ? tell("focus", { id: view() }) : (pane.blur(), $("address").focus());
   addEventListener("keydown", e => {
     if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
