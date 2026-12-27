@@ -17,7 +17,7 @@ const NO_MAP: &str = "That map no longer exists.";
 const NO_CHAT: &str = "That chat no longer exists.";
 const BUSY: &str = "The last reply in this chat is still being written.";
 /// The last two only with some GPT models.
-const EFFORTS: [&str; 8] = ["", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+const EFFORTS: [&str; 9] = ["", "none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
 pub fn modes(app: &App) -> Vec<&'static str> {
     let mut m = vec!["default", "acceptEdits", "plan", "auto"];

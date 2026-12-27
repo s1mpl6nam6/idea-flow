@@ -19,7 +19,7 @@ pub const NO_KEY: &str = "There is no API key for this model. Add one under Opti
 
 /* Chats of the same family can carry on each other's saved sessions. A chat that changes family is passed on as text. */
 
-pub fn family(model: &str) -> &'static str { if model.starts_with("codex:") { "codex" } else if model.starts_with("openai:") { "openai" } else { "claude" } }
+pub fn family(model: &str) -> &'static str { if model.starts_with("codex:") { "codex" } else if model.starts_with("openai:") { "openai" } else if model.starts_with("ollama:") { "ollama" } else { "claude" } }
 pub fn by_claude(model: &str) -> bool { family(model) == "claude" }
 pub fn key_for(model: &str) -> Option<&'static str> { if model.starts_with("claude-api:") { Some("anthropic") } else if model.starts_with("openai:") { Some("openai") } else { None } }
 

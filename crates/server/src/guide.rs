@@ -732,7 +732,7 @@ fn usage(st: &State, args: &Value) -> Result<String, String> {
 }
 
 fn var(name: &str, fallback: &str) -> String { std::env::var(name).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.into()) }
-fn ollama_url() -> String { var("GUIDE_OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').into() }
+pub(crate) fn ollama_url() -> String { var("GUIDE_OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').into() }
 fn openai_key(app: &App) -> Option<String> {
     std::env::var("GUIDE_OPENAI_API_KEY").ok().filter(|k| !k.is_empty()).or_else(|| app.keys.get("openai"))
 }
@@ -740,7 +740,7 @@ fn gpt_models() -> Vec<String> {
     let mut seen = HashSet::new();
     var("GUIDE_OPENAI_MODELS", "gpt-5").split(',').map(str::trim).filter(|m| !m.is_empty() && seen.insert(m.to_string())).map(str::to_string).collect()
 }
-fn provider_http(seconds: u64) -> ureq::Agent {
+pub(crate) fn provider_http(seconds: u64) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(seconds)))
         .max_redirects(0).http_status_as_error(false).tls_config(tls).build().into()

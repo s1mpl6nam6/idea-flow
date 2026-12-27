@@ -4,7 +4,7 @@ const fs = require("fs"), os = require("os"), path = require("path"), http = req
 // The server to test: the one named by BLUETREE_SERVER, or the Node version.
 const [PROGRAM, ...START] = process.env.BLUETREE_SERVER ? [path.resolve(process.env.BLUETREE_SERVER)] : [process.execPath, path.join(__dirname, "../server.js")];
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "idea-flow-codex-"))), sessions = path.join(tmp, "s"), data = path.join(tmp, "d"), claude = path.join(tmp, "claude");
-const KEY = "sk-test-0123456789abcdefghij", ASTRA = "codex:gpt-6.3-astra"; let server, base, company;
+const KEY = "sk-test-0123456789abcdefghij", ASTRA = "codex:gpt-6.3-astra"; let server, base, company, ollama, loads = [], up = true;
 before(async () => {
   fs.mkdirSync(sessions); fs.mkdirSync(path.join(claude, "skills/greet"), { recursive: true }); fs.mkdirSync(path.join(tmp, ".claude/commands"), { recursive: true });
   fs.writeFileSync(path.join(claude, "CLAUDE.md"), "MY RULES");
@@ -14,11 +14,22 @@ before(async () => {
   // The two companies' lists of models, which tell whether a key works.
   company = http.createServer((req, res) => { const ok = [req.headers.authorization, req.headers["x-api-key"]].some(h => h?.includes(KEY)); res.writeHead(ok ? 200 : 401, { "content-type": "application/json" }); res.end(JSON.stringify({ data: [{ id: "gpt-6-luna" }, { id: "other" }] })); });
   await new Promise(r => company.listen(0, "127.0.0.1", r)); const url = `http://127.0.0.1:${company.address().port}`;
+  // Ollama's list of models, loading one, and what is loaded.
+  const model = (name, capabilities, more) => ({ name, capabilities, details: {}, ...more });
+  ollama = http.createServer(async (req, res) => {
+    let raw = ""; for await (const c of req) raw += c;
+    if (!up) return req.socket.destroy();
+    if (req.url === "/api/generate") { const { model } = JSON.parse(raw); loads.push(model); if (model === "broken:latest") { res.writeHead(500); return res.end('{"error":"not enough memory"}'); } return res.end('{"done":true}'); }
+    if (req.url === "/api/ps") return res.end(JSON.stringify({ models: loads.map(name => ({ name, context_length: name === "tiny:latest" ? 4096 : 65536 })) }));
+    res.end(JSON.stringify({ models: [model("seer:12b", ["completion", "vision", "tools", "thinking"]), model("hf.co/me/Plain-GGUF:latest", ["completion", "tools"]), model("tiny:latest", ["completion", "tools"]), model("broken:latest", ["completion", "tools"]),
+      model("far:cloud", ["completion", "tools"], { remote_host: "https://ollama.com" }), model("talker:latest", ["completion"]), model("embed:latest", ["embedding"])] }));
+  });
+  await new Promise(r => ollama.listen(0, "127.0.0.1", r));
   server = spawn(PROGRAM, [...START, tmp, "--port", "0"], { env: { ...process.env, CLAUDE_BIN: path.join(__dirname, "fake-claude.js"), CODEX_BIN: path.join(__dirname, "fake-codex.js"), SECURITY_BIN: path.join(__dirname, "fake-security.js"),
-    FAKE_SESSIONS: sessions, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: claude, OPENAI_API_URL: url, ANTHROPIC_API_URL: url, OPENAI_API_KEY: "should-not-reach-codex", CODEX_API_KEY: "nor-this", ANTHROPIC_API_KEY: "nor-this" } });
+    FAKE_SESSIONS: sessions, GUIDE_OLLAMA_URL: `http://127.0.0.1:${ollama.address().port}`, IDEA_FLOW_DATA: data, CLAUDE_CONFIG_DIR: claude, OPENAI_API_URL: url, ANTHROPIC_API_URL: url, OPENAI_API_KEY: "should-not-reach-codex", CODEX_API_KEY: "nor-this", ANTHROPIC_API_KEY: "nor-this" } });
   server.stderr.pipe(process.stderr); base = await new Promise(r => server.stdout.on("data", d => { const m = /http:\S+/.exec(d); if (m) r(m[0]); }));
 });
-after(() => { server.kill(); company.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { server.kill(); company.close(); ollama.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 const post = async (url, body = {}) => { const r = await fetch(`${base}/api/${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); return { code: r.status, ...(await r.json()) }; };
 const get = async url => (await fetch(`${base}/api/${url}`)).json();
@@ -135,4 +146,39 @@ test("the Rust Guide uses the chat's Codex plan and exposes Guide tools", { skip
   assert.deepEqual(turn.tools.map(x => x.name), ["usage"]);
   assert.match(turn.reply, /Total across 1 chats/);
   assert.match(turn.reply, /gpt-6.3-astra/);
+});
+
+/* Ollama, in the Rust server only */
+
+const RUST = { skip: !process.env.BLUETREE_SERVER }, SEER = "ollama:seer:12b", PLAIN = "ollama:hf.co/me/Plain-GGUF:latest";
+test("Ollama: the list has the models that can use tools, and says when it is not running", RUST, async () => {
+  const { id } = await post("maps"), list = async () => (await get(`maps/${id}/catalog?engine=codex`)).ollama, l = await list();
+  assert.deepEqual(l.models.map(m => [m.id, m.name, m.cloud, m.efforts.length]), [["seer:12b", "seer:12b", false, 4], ["hf.co/me/Plain-GGUF:latest", "Plain", false, 0], ["tiny:latest", "tiny", false, 0], ["broken:latest", "broken", false, 0], ["far:cloud", "far:cloud, Ollama's cloud", true, 0]]);
+  assert.deepEqual([l.running, l.without], [true, ["talker"]]);
+  up = false; try { assert.deepEqual(await list(), { running: false, models: [], without: [] }); assert.match((await ask(id, "a", "x", { model: SEER })).error, /Ollama is not running/); } finally { up = true; }
+});
+test("Ollama: a chat goes through Codex to the local model, branches, and costs nothing", RUST, async () => {
+  const { id } = await post("maps"), one = await ask(id, "a", "one SPEND", { model: SEER, effort: "none" }), two = await ask(id, "a", "two", { model: PLAIN }), b = await ask(id, "b", "left", { parent: "a", from: one.id, model: SEER });
+  assert.equal(two.got.id, one.got.id); assert.deepEqual(b.got.seen, ["one SPEND", "left"]); assert.deepEqual([one.spent.cost, one.got.params.effort], [0, "none"]);
+  const { setup } = one.got; assert.deepEqual([setup.model, setup.modelProvider, setup.sandbox, setup.config.model_context_window], ["seer:12b", "bluetree_ollama", "read-only", 65536]);
+  assert.match(setup.config.model_providers.bluetree_ollama.base_url, /^http:\/\/127\.0\.0\.1:\d+\/v1$/); assert.deepEqual([setup.config.web_search, setup.config["features.apps"], setup.config["features.multi_agent"]], ["disabled", false, false]);
+  assert.deepEqual(one.got.keys, [null, null, null]); const c = await ask(id, "a", "three"); assert.equal(c.got.setup.modelProvider, undefined); assert.match(c.got.seen[0], /<earlier_conversation>[\s\S]*three$/);
+  const n = loads.length; assert.equal((await ask(id, "c", "x", { model: "ollama:far:cloud" })).status, "done"); assert.equal(loads.length, n, "nothing to load"); assert.equal((await ask(id, "c", "SPEND", { model: "ollama:far:cloud" })).spent.cost, undefined, "not known");
+});
+test("Ollama: models that cannot run say why", RUST, async () => {
+  const { id } = await post("maps"), why = async (model, prompt = "x") => (await ask(id, "n" + Math.random().toString(36).slice(2), prompt, { model: "ollama:" + model })).error;
+  assert.match(await why("tiny:latest"), /room for only 4096 tokens.*Context length/); assert.match(await why("broken:latest"), /could not load broken: not enough memory/); assert.match(await why("talker:latest"), /cannot use tools/);
+  assert.match(await why("gone:7b"), /ollama pull gone:7b/); assert.match(await why("seer:12b", "BLIND"), /pictures earlier in this chat/);
+});
+test("Ollama: asks before each command except plain reads", RUST, async () => {
+  const { id } = await post("maps"), p = async more => { const { got } = await ask(id, "a", "x", { model: SEER, ...more }); return [got.params.approvalPolicy, got.params.sandboxPolicy.type, got.params.approvalsReviewer]; };
+  assert.deepEqual(await p(), ["untrusted", "workspaceWrite", "user"]); assert.deepEqual(await p({ mode: "auto" }), ["on-request", "workspaceWrite", "user"]); assert.deepEqual(await p({ mode: "plan" }), ["on-request", "readOnly", "user"]); assert.deepEqual(await p({ toolset: "none" }), ["never", "readOnly", "user"]);
+  assert.deepEqual((await ask(id, "b", "PEEK", { model: SEER })).got.answer, { decision: "accept" });
+  await post(`maps/${id}/prompt`, { node: "c", prompt: "COMMAND", model: SEER }); const a = await waiting(id, "c"); assert.equal(a.about, "npm test"); await post(`maps/${id}/answer`, { node: "c", ask: a.id, allow: false }); assert.deepEqual(JSON.parse((await settle(id, "c")).reply).answer, { decision: "decline" });
+  await post(`maps/${id}/prompt`, { node: "d", prompt: "PEEK", model: ASTRA }); assert.match((await waiting(id, "d")).about, /^cat note/, "Codex's own models are not affected"); await post(`maps/${id}/stop`, { node: "d" });
+});
+test("Ollama: only models that can see get pictures", RUST, async () => {
+  const { id } = await post("maps"), add = async () => (await (await fetch(`${base}/api/maps/${id}/files?name=a.png`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: Buffer.from("\x89PNG12345678", "latin1") })).json()).id;
+  const types = async (node, model) => (await ask(id, node, "look", { model, files: [await add()] })).got.input.map(i => i.type === "image" ? "image" : i.text).join("\n");
+  assert.match(await types("a", SEER), /^image/); const blind = await types("b", PLAIN); assert.doesNotMatch(blind, /^image/); assert.match(blind, /cannot see pictures/);
 });

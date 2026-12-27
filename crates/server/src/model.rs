@@ -93,8 +93,8 @@ pub struct Turn {
     #[serde(default, deserialize_with = "nul")] pub prompt: String,
     #[serde(default)] pub quote: Option<String>,
     #[serde(default, deserialize_with = "nul")] pub reply: String,
-    /// As Claude Code names it, or with who runs it in front: claude-api: (Claude with an API key), codex: (the ChatGPT plan)
-    /// or openai: (an OpenAI API key).
+    /// As Claude Code names it, or with who runs it in front: claude-api: (Claude with an API key), codex: (the ChatGPT plan),
+    /// openai: (an OpenAI API key) or ollama: (a model on this computer).
     #[serde(default, deserialize_with = "nul")] pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub agent: Option<String>,

@@ -80,14 +80,16 @@ const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan f
 const OLD_COLORS = { yellow: "#f2cf5b", orange: "#ff9f5a", green: "#6fd39a", blue: "#6db8ff", pink: "#ff8fc7" };   // maps used to save names
 const toHex = c => OLD_COLORS[c] || c;
 const SETTINGS = ["model", "mode", "agent", "effort", "toolset"];
-// A model from elsewhere than the Claude plan has who runs it in front: claude-api:opus, codex:gpt-6-sol, openai:gpt-6-sol.
-const parts = m => { const x = /^(claude-api|codex|openai):(.*)$/.exec(m || ""); return x ? { via: x[1], id: x[2] } : { via: "claude", id: m || "" }; };
-const isGPT = m => ["codex", "openai"].includes(parts(m).via);
+// A model from elsewhere than the Claude plan has who runs it in front: claude-api:opus, codex:gpt-6-sol, openai:gpt-6-sol, ollama:gemma4:12b.
+const parts = m => { const x = /^(claude-api|codex|openai|ollama):(.*)$/.exec(m || ""); return x ? { via: x[1], id: x[2] } : { via: "claude", id: m || "" }; };
+const isLocal = m => parts(m).via === "ollama";
+const isGPT = m => ["codex", "openai", "ollama"].includes(parts(m).via);      // runs through Codex, which local models do too
+const inCodex = m => (isLocal(m) ? codex?.ollama?.models : codex?.models)?.find(x => x.id === parts(m).id);
 const familyOf = m => isGPT(m) ? parts(m).via : "claude";     // chats of one family can carry on each other's full history
-const bareName = m => { const { id } = parts(m); return isGPT(m) ? codex?.models.find(x => x.id === id)?.name || id.replace(/^gpt/, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase()) : catalog?.models.find(x => x.value === id)?.displayName || NAMES[id] || id; };
+const bareName = m => { const { id } = parts(m); return isGPT(m) ? inCodex(m)?.name || (isLocal(m) ? id.replace(/:latest$/, "").split("/").pop() : id.replace(/^gpt/, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase())) : catalog?.models.find(x => x.value === id)?.displayName || NAMES[id] || id; };
 const modelName = m => bareName(m) + (/^(claude-api|openai)$/.test(parts(m).via) ? ", API key" : "");
 const whoIs = t => isGPT(t?.model) ? bareName(t.model) : "Claude";
-const effortsOf = m => (isGPT(m) ? codex?.models.find(x => x.id === parts(m).id)?.efforts : catalog?.models.find(x => x.value === parts(m).id)?.supportedEffortLevels) || ["low", "medium", "high", "xhigh", "max"];
+const effortsOf = m => (isGPT(m) ? inCodex(m)?.efforts : catalog?.models.find(x => x.value === parts(m).id)?.supportedEffortLevels) || ["low", "medium", "high", "xhigh", "max"];
 function settings(n) {
   if (n.set) return n.set;
   let kept = {}; try { kept = JSON.parse(store.get("settings")) || {}; } catch {}
@@ -96,7 +98,7 @@ function settings(n) {
 }
 function change(n, key, value) {
   const set = settings(n); set[key] = value;
-  if (key === "model") { if (isGPT(value)) set.agent = ""; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
+  if (key === "model") { if (isGPT(value)) set.agent = ""; if (isLocal(value) && set.mode === "auto") set.mode = "default"; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
   if (key !== "agent") store.set("settings", JSON.stringify({ ...settings(n), agent: "" }));
   fillForms(n);
 }
@@ -379,7 +381,8 @@ const modelList = () => catalog?.models.length ? catalog.models.map(m => [m.valu
 function modelGroups() {
   const gpt = (via, list) => list.map(x => [`${via}:${x.id}`, x.name]), all = codex?.models || [];
   return [["Claude, your plan", modelList()], [codex?.plan === false ? "Codex, as you signed in there" : "Codex, your ChatGPT plan", codex?.signedIn ? gpt("codex", all) : []],
-    ["Claude, API key", codex?.keys.anthropic ? modelList().map(([v, t]) => ["claude-api:" + v, t]) : []], ["OpenAI, API key", codex?.keys.openai ? gpt("openai", all.filter(x => codex.billed.includes(x.id))) : []]].filter(g => g[1].length);
+    ["Claude, API key", codex?.keys.anthropic ? modelList().map(([v, t]) => ["claude-api:" + v, t]) : []], ["OpenAI, API key", codex?.keys.openai ? gpt("openai", all.filter(x => codex.billed.includes(x.id))) : []],
+    ["Ollama", codex && !codex.error ? gpt("ollama", codex.ollama?.models || []) : []]].filter(g => g[1].length);
 }
 // Said before sending when the next prompt goes to another family of models, which cannot carry on the full history.
 function handoff(n) {
@@ -1146,7 +1149,7 @@ function showScore() {
   // Contexts do not add up, since branches share their history. Of several cards the largest is shown.
   const end = list.map(n => n.turns.findLast(t => t.tokens)).filter(Boolean).sort((a, b) => b.tokens - a.tokens)[0], first = list.length === 1 && list[0].turns[0].spent?.first;
   const full = end?.window && Math.min(100, end.tokens / end.window * 100);
-  const price = s => s.cost == null ? "–" : (s.unpriced || s.unknown ? "over " : "") + (s.cost < 0.01 ? (s.unpriced || s.unknown ? "$0" : "under $0.01") : "$" + s.cost.toFixed(2));
+  const price = s => s.cost == null ? "–" : !s.cost && !s.unpriced && !s.unknown ? "$0" : (s.unpriced || s.unknown ? "over " : "") + (s.cost < 0.01 ? (s.unpriced || s.unknown ? "$0" : "under $0.01") : "$" + s.cost.toFixed(2));
   const row = (name, tip, value, sub) => `<tr${sub ? ' class="sub"' : ""} title="${esc(tip)}"><th scope="row">${name}</th><td>${value(one)}</td>${all ? `<td>${value(all)}</td>` : ""}</tr>`;
   const missing = (all || one).unknown;
   $("score-body").innerHTML = (end ? `<div class="context" title="How much the model had in front of it at the end of the last turn"><p><span>${list.length > 1 ? "Largest context" : "Context now"}</span><b>${short(end.tokens)}${end.window ? ` <small>of ${short(end.window)}</small>` : ""}</b></p>${full ? `<div class="meter"><i style="width:${full}%"></i></div>` : ""}${first ? `<p title="What the first turn on this card was given: instructions, tools, and everything said before it"><span>Fed in at the start</span><b>${short(first)}</b></p>` : ""}</div>` : "")
@@ -1608,10 +1611,10 @@ async function loadCatalog(fresh) {
 let optionsFor = null;
 const STATUS = { connected: "Connected", failed: "Could not connect", "needs-auth": "Needs you to sign in: run claude, then /mcp", pending: "Still connecting", disabled: "Turned off" };
 function fillOptions() {
-  const set = settings(optionsFor), efforts = effortsOf(set.model), gpt = isGPT(set.model), from = gpt ? codex : catalog, groups = modelGroups();
+  const set = settings(optionsFor), efforts = effortsOf(set.model), gpt = isGPT(set.model), local = isLocal(set.model), from = gpt ? codex : catalog, groups = modelGroups();
   const known = groups.some(g => g[1].some(([v]) => v === set.model));
   $("o-model").innerHTML = (known ? "" : options([[set.model, modelName(set.model)]], set.model)) + groups.map(([name, list]) => `<optgroup label="${esc(name)}">${list.map(([v, t]) => `<option value="${esc(v)}"${v === set.model ? " selected" : ""}>${esc(t)}</option>`).join("")}</optgroup>`).join("");
-  $("o-note").textContent = [codex?.error || (codex && !codex.signedIn ? "To use your ChatGPT plan, run \"codex login\" in a terminal, then press Refresh." : ""), /^(claude-api|openai)$/.test(parts(set.model).via) ? "This chat is billed to your API key and not to a plan." : "", gpt ? CODEX_MODES[set.mode] : "", set.effort === "persistent" ? "Persistent can work for hours on one prompt and uses much more of your plan." : ""].filter(Boolean).join(" "); $("o-note").hidden = !$("o-note").textContent; $("o-mode").innerHTML = options(modes.map(m => [m, MODES[m]]), set.mode);
+  $("o-note").textContent = [codex?.error || (codex && !codex.signedIn && !local ? "To use your ChatGPT plan, run \"codex login\" in a terminal, then press Refresh." : ""), /^(claude-api|openai)$/.test(parts(set.model).via) ? "This chat is billed to your API key and not to a plan." : "", local ? localNote(set.model) : "", gpt ? (local && LOCAL_MODES[set.mode]) || CODEX_MODES[set.mode] : "", set.effort === "persistent" ? "Persistent can work for hours on one prompt and uses much more of your plan." : ""].filter(Boolean).join(" "); $("o-note").hidden = !$("o-note").textContent; $("o-mode").innerHTML = options(modes.filter(m => !local || m !== "auto").map(m => [m, MODES[m]]), set.mode);
   $("o-agent").disabled = gpt; $("o-agent").innerHTML = options([["", gpt ? "Codex" : "Claude"], ...(!gpt && catalog?.agents || []).filter(a => a.name !== "claude").map(a => [a.name, a.name])], set.agent);
   $("o-agent").title = catalog?.agents.find(a => a.name === set.agent)?.description || "";
   $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
@@ -1620,10 +1623,16 @@ function fillOptions() {
   const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = document.querySelector("[data-for=o-folder]").disabled = started;
   if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
   $("o-folder").title = started ? "The folder is fixed once a chat has started" : "";
-  $("servers").innerHTML = !from ? "<li>Checking…</li>" : [...from.servers].sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${["connected", "disabled"].includes(x.status) ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : (gpt && x.status === "needs-auth" ? `Needs you to sign in: codex mcp login ${x.name}` : STATUS[x.status]) || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
+  $("servers").innerHTML = !from ? "<li>Checking…</li>" : from.servers.filter(x => !local || x.name !== "ChatGPT apps").sort((a, b) => (b.status === "connected") - (a.status === "connected")).map(x => `<li><b>${esc(x.name)}</b> <span class="${["connected", "disabled"].includes(x.status) ? "" : "bad"}">${esc(x.status === "connected" ? plural(x.tools, "tool") : (gpt && x.status === "needs-auth" ? `Needs you to sign in: codex mcp login ${x.name}` : STATUS[x.status]) || x.status)}</span></li>`).join("") || "<li>None set up for this folder.</li>";
 }
 const CODEX_MODES = { default: "Codex looks around freely. It asks before it edits files, runs a command that changes something, or goes online.", acceptEdits: "Codex edits files and runs commands in this folder without asking. It asks before it goes outside the folder or online.",
   plan: "Codex looks around and writes a plan. To carry it out, change this and tell it to go ahead.", auto: "As with Accept edits, but a second OpenAI model answers most requests in your place.", bypassPermissions: "Codex can run anything on this computer without asking." };
+const LOCAL_MODES = { default: "It asks before each command, except those that only read, such as ls and cat." };
+function localNote(m) {
+  if (!codex?.ollama) return "";
+  const { running, without } = codex.ollama, x = inCodex(m), out = without.length ? `Not listed, because they cannot use tools: ${without.join(", ")}.` : "";
+  return [!running ? "Ollama is not running. Open the Ollama app, then press Refresh." : !x ? "Ollama does not have this model any more." : x.cloud ? "This model runs on Ollama's servers." : "This model runs in Ollama. It costs nothing and uses none of your plans.", out].filter(Boolean).join(" ");
+}
 const KEYS = { anthropic: "Anthropic", openai: "OpenAI" };
 function showKeys() {
   const box = $("keys"), now = JSON.stringify([codex?.keys, codex?.canKeep]); if (box.dataset.now === now) return; box.dataset.now = now;      // redrawn only on a change, so a half-typed key stays

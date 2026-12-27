@@ -99,6 +99,18 @@ Codex is OpenAI's coding agent. If it is installed and signed in, its models are
 
 The guide and "Summarize them first" always use Claude.
 
+## Models on your computer, with Ollama
+
+[Ollama](https://ollama.com) runs language models on your own computer. Its models are in the model list under "Options", in the group "Ollama", when the Ollama app is running and Codex is installed. Codex reads files, runs commands and edits for them, but you need not be signed in to it. Requests go to Ollama and not to OpenAI, cost nothing and use none of your plans. This is in the Rust server only.
+
+- **Which models:** those that can use tools. The others are named under the options when you choose an Ollama model. After `ollama pull`, press Refresh. Models with "Ollama's cloud" after their name run on Ollama's servers.
+- **What works:** branches, stopping, switching in the middle of a chat, attachments, shared context, boxes, `/` commands and MCP servers, as with GPT models. Web search, ChatGPT apps and helper agents are off, because they are OpenAI's. A model that cannot see pictures is told that one was left out.
+- **Permissions:** "Ask first" asks before each command, except plain reads such as `ls`, `cat` and `grep`. After a yes, the command can write in the project folder. If it needs more, you are asked again. There is no "Auto", since that uses an OpenAI model.
+- **Effort:** for models that can think. "none" turns thinking off, which is faster.
+- **Context length:** a chat needs at least 16,384 tokens, because Codex's instructions take 4,000 to 9,000. If Ollama gives a model less, the chat says so. Change it in the settings of the Ollama app.
+- **Speed and quality:** the first prompt waits until the model is in memory. Small models make more mistakes, and very small ones (1B) cannot handle Codex's tools. If a model goes on without end, press Stop.
+- **Another address:** set `GUIDE_OLLAMA_URL` before starting the server. The Guide uses the same one.
+
 ## API keys
 
 Under "Options" you can add a key from Anthropic or OpenAI. Its models then appear in groups of their own in the model list. Only chats that use those are billed to the key, and they say "API key" next to the model. Nothing changes from a plan to a key by itself, also not when a plan runs out.
@@ -172,7 +184,7 @@ Select one or more cards on the map and a score card in the bottom right corner 
 | Tokens in | Everything sent to Claude, split into new and from cache (sent before and remembered). Each call sends the whole context again, so this grows much faster than the context |
 | Tokens out | Everything Claude wrote, thinking included |
 | Calls | How often Claude was called. Every round of tool use is another call |
-| At API prices | What it costs with an API key. With a plan it is covered. For GPT models it is worked out from OpenAI's price list of December 2026, in `engines/codex.js`. Agents are counted with the chat that started them, so an agent's own card shows "–" |
+| At API prices | What it costs with an API key. With a plan it is covered. For GPT models it is worked out from OpenAI's price list of December 2026, in `engines/codex.js`. Models that Ollama runs on your computer cost $0. Agents are counted with the chat that started them, so an agent's own card shows "–" |
 
 Tries that failed or were stopped count too, as far as Claude Code reported them. For turns from before this was added, the tokens are looked up in Claude Code's saved chats, without a price ("over $1.20" means some turns have none). Turns it has already deleted are listed as "without a record".
 
