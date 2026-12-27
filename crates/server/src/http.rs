@@ -19,7 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 #[folder = "../../public/"]
 struct Public;
 
-const PAGE: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const PAGE: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 /// Pages Claude made run in frame.html. The browser treats it as another site, so they cannot reach this app or its data.
 const FRAME: &str = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com; font-src data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 
@@ -92,6 +92,8 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
         let kept = Value::Object(app.state.lock().kept.clone());
         return Ok(reply(200, &[("content-type", "text/javascript"), ("cache-control", "no-store"), ("cross-origin-resource-policy", "same-origin"), ("x-content-type-options", "nosniff")], format!("window.saved = {kept};\n")));
     }
+    // On this computer "/" is the window with its panes, each of which is a frame with the page. A phone gets the page itself.
+    if path == "/" && !mobile { return page("/panes.html") }
     if api != "api" { return page(&path) }
 
     match (kind.as_str(), post) {
@@ -163,6 +165,32 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
             let b = body(req).await?;
             return good(teleport::act(&app, job, &action, b).await?);
         }
+        // A browser keeps only about six connections to one address open, so all panes of a window share this one.
+        ("window", false) if get => {
+            need(good_id(&id), "Bad id.")?;
+            let (tx, rx) = unbounded_channel();
+            let _ = tx.send(": hi\n\n".into());
+            let st = &mut *app.state.lock();
+            let who = st.next();
+            st.windows.insert(id, (who, tx));
+            let app = app.clone();
+            return Ok(events(lines(rx).boxed(), move || {
+                let st = &mut *app.state.lock();
+                st.windows.retain(|_, w| w.0 != who);
+                st.listeners.retain(|l| l.id != who);
+            }));
+        }
+        // Which map a pane of that window shows from now on, or none.
+        ("window", true) => {
+            let b = body(req).await?;
+            let (page, map) = (s(&b, "page").to_string(), s(&b, "map").to_string());
+            need(good_id(&page), "Bad page id.")?;
+            let st = &mut *app.state.lock();
+            let (who, tx) = st.windows.get(&id).cloned().ok_or_else(|| Refused::new(410, "That window is closed."))?;
+            st.listeners.retain(|l| l.id != who || l.page.as_ref() != Some(&page));
+            if !map.is_empty() { listen(&app, st, Listener { id: who, map, page: Some(page), tx, named: true })?; }
+            return good(json!({ "ok": true }));
+        }
         ("maps", _) => {}
         _ => return Err(missing()),
     }
@@ -181,16 +209,10 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
             let (tx, rx) = unbounded_channel();
             let who = {
                 let st = &mut *app.state.lock();
-                let m = actions::map(st, &id)?;
-                let first = json!({ "type": "map", "map": m, "home": app.home_of(m), "usage": st.usage, "guide": st.guide.state(), "context": st.every.text, "contextFiles": st.every.files, "chats": status_list(st) });
-                let _ = tx.send(format!("data: {first}\n\n"));
                 let who = st.next();
-                st.listeners.push(Listener { id: who, map: id.clone(), page: query(&ask, "page"), tx });
-                look_up_usage(&app, st);
+                listen(&app, st, Listener { id: who, map: id, page: query(&ask, "page"), tx, named: false })?;
                 who
             };
-            let owner = app.clone();
-            tokio::task::spawn_blocking(move || run::recall(&owner, &id));
             Ok(events(lines(rx).boxed(), move || app.state.lock().listeners.retain(|l| l.id != who)))
         }
         "files" if post => {
@@ -293,6 +315,18 @@ async fn receive(from: Body, file: &Path) -> Result<(), Refused> {
 }
 
 /* live updates */
+
+/// Gives a page its map as it is now, and from then on what changes.
+fn listen(app: &Shared, st: &mut State, l: Listener) -> Result<(), Refused> {
+    let m = actions::map(st, &l.map)?;
+    let first = json!({ "type": "map", "map": m, "home": app.home_of(m), "usage": st.usage, "guide": st.guide.state(), "context": st.every.text, "contextFiles": st.every.files, "chats": status_list(st) });
+    l.send(&format!("data: {first}\n\n"));
+    let (owner, id) = (app.clone(), l.map.clone());
+    st.listeners.push(l);
+    look_up_usage(app, st);
+    tokio::task::spawn_blocking(move || run::recall(&owner, &id));
+    Ok(())
+}
 
 /// Does something once the page has gone.
 struct Leave<F: FnOnce()>(Option<F>);

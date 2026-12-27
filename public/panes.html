@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bluetree</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="panes.css">
+<meta name="theme-color" content="#1d2426">
+</head>
+<body>
+<main id="panes"></main>
+<div id="drop" hidden></div>
+<dialog id="unsent" aria-labelledby="unsent-title">
+  <h2 id="unsent-title">Close this pane?</h2>
+  <p>It has something you wrote and did not send or save. Closing the pane discards that. The chats stay.</p>
+  <form method="dialog"><button value="" autofocus>Cancel</button><button value="close" class="send">Close pane</button></form>
+</dialog>
+<script src="saved.js"></script>
+<script src="store.js"></script>
+<script src="panes.js"></script>
+</body>
+</html>

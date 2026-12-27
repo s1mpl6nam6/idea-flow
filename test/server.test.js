@@ -733,6 +733,25 @@ test("keyword search finds literal prompt and reply matches across maps", { skip
   assert.equal((await post("search", { query: "   " })).code, 400);
 });
 
+test("one connection carries every pane of a window, each with its own map", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const { id: m1 } = await post("maps"), { id: m2 } = await post("maps"), heard = [], ctl = new AbortController();
+  assert.equal((await post("window/win1", { page: "p1", map: m1 })).code, 410, "nobody listens yet");
+  const r = await fetch(`${base}/api/window/win1`, { signal: ctl.signal });
+  (async () => { let buf = ""; const dec = new TextDecoder(); try { for await (const c of r.body) { buf += dec.decode(c, { stream: true }); const parts = buf.split("\n\n"); buf = parts.pop(); for (const p of parts) { const m = /^event: (.*)\ndata: (.*)$/s.exec(p); if (m) heard.push([m[1], JSON.parse(m[2])]); } } } catch {} })();
+  const until = async f => { for (let i = 0; i < 100; i++) { const x = heard.find(f); if (x) return x; await new Promise(r => setTimeout(r, 30)); } throw Error("no such event"); };
+  for (const [page, map] of [["p1", m1], ["p2", m1], ["p3", m2]]) assert.equal((await post("window/win1", { page, map })).code, 200);
+  for (const [page, map] of [["p1", m1], ["p2", m1], ["p3", m2]]) await until(([p, d]) => p === page && d.type === "map" && d.map.id === map);
+  const turns = text => heard.filter(([, d]) => d.type === "turn" && d.turn.prompt === text && d.turn.status === "done").map(([p]) => p).sort();
+  await ask(m1, "w-one", "first"); await until(([p, d]) => p === "p2" && d.type === "turn" && d.turn.status === "done"); assert.deepEqual(turns("first"), ["p1", "p2"]);
+  // The guide moves one pane only, a pane can change maps, and one that closed hears nothing more.
+  assert.equal((await post("guide/go", { id: "go-w-one", page: "p3" })).code, 200); await until(([, d]) => d.type === "guideGo"); assert.deepEqual(heard.filter(([, d]) => d.type === "guideGo").map(([p]) => p), ["p3"]);
+  assert.equal((await post("window/win1", { page: "p1", map: m2 })).code, 200); assert.equal((await post("window/win1", { page: "p2" })).code, 200);
+  await ask(m2, "w-two", "second"); await until(([p, d]) => p === "p1" && d.type === "turn" && d.turn.prompt === "second" && d.turn.status === "done"); assert.deepEqual(turns("second"), ["p1", "p3"]);
+  assert.equal((await post("window/win1", { page: "p2", map: "nope" })).code, 404); assert.equal((await post("window/win1", { page: "a\nb", map: m1 })).code, 400);
+  ctl.abort(); let code; for (let i = 0; i < 100 && code !== 410; i++) { code = (await post("window/win1", { page: "p1", map: m1 })).code; await new Promise(r => setTimeout(r, 30)); } assert.equal(code, 410, "it is gone with its connection");
+  const top = await fetch(base + "/"); assert.match(await top.text(), /panes\.js/); assert.match(top.headers.get("content-security-policy"), /frame-ancestors 'self'/);
+});
+
 test("phone pairing is single-use and isolated from desktop controls", { skip: !process.env.BLUETREE_SERVER }, async () => {
   const host = "mac.example.ts.net:8443", origin = "https://" + host;
   const manage = action => post("phone", { action, host }, { origin: new URL(base).origin });
@@ -760,6 +779,7 @@ test("phone pairing is single-use and isolated from desktop controls", { skip: !
     const session = response.cookie.split(";")[0];
     assert.equal((await request("/pair", "", pair.code)).status, 403);
     assert.equal((await request("/api/maps", session)).status, 200);
+    assert.doesNotMatch((await request("/", session)).text, /panes\.js/, "a phone gets one page without panes");
     assert.equal((await request("/api/phone", session, "{}")).status, 403);
     assert.equal((await request("/api/saved", session, "{}")).status, 403);
     assert.ok(JSON.parse((await request("/api/push", session, "{}")).text).key);

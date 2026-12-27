@@ -1,0 +1,42 @@
+/* The window around the panes. With one pane there is nothing to see of it. */
+#panes{position:fixed;inset:0;overflow:hidden}
+.pane{position:absolute;display:flex;flex-direction:column;background:var(--canvas)}
+.pane iframe{flex:1;min-height:0;width:100%;border:0;display:block;color-scheme:dark}
+.pane.behind{visibility:hidden}
+.pane header{display:none}
+.split{background:var(--well)}
+.split .pane{border:1px solid var(--rule)}
+.split .pane.active{border-color:var(--lit)}
+.split .pane header{flex:none;position:relative;z-index:1;display:flex;align-items:center;gap:10px;height:28px;padding-left:10px;border-bottom:1px solid var(--rule);background:var(--button);color:var(--quiet);font:12px/16px var(--mono);cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+.split.bare .pane header{display:none}
+.pane header b{font-weight:600}
+.pane.active header{color:var(--text)}
+.pane.active header b{color:var(--lit)}
+.pane header span.name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane header .more{border:0;padding:0;min-height:0}
+.pane header .tool{width:30px;height:27px;border:0;background:none;color:inherit}
+.pane header .tool:hover{background:var(--hover);color:var(--text)}
+.pane header .tool[aria-pressed=true]{color:var(--lit)}
+.pane header .tool svg{width:16px;height:16px}
+.pane header .tool:focus-visible{outline-offset:-2px}
+.pane header .tip{left:auto;right:0;transform:none;font:14px/20px "Instrument Sans",system-ui,sans-serif}
+.pane header>div{display:flex}
+
+.divider{position:absolute;z-index:2;touch-action:none}
+.divider::after{content:"";position:absolute;inset:-2px}
+.divider[aria-orientation=vertical]{cursor:col-resize}
+.divider[aria-orientation=horizontal]{cursor:row-resize}
+.divider:hover,.divider.held{background:var(--edge)}
+.divider:focus-visible{background:var(--lit);outline:0}
+/* While something is dragged the pages must not take the pointer. */
+.held iframe{pointer-events:none}
+.held,.held .pane header{cursor:inherit}
+#drop{position:fixed;z-index:3;border:1.5px dashed var(--lit);background:color-mix(in srgb,var(--lit) 14%,transparent);pointer-events:none}
+
+#unsent{width:min(420px,calc(100% - 32px));padding:20px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--text)}
+#unsent::backdrop{background:#0c1112b8}
+#unsent h2{margin:0;font-size:20px;line-height:26px}
+#unsent p{margin:10px 0 18px;line-height:21px}
+#unsent form{display:flex;justify-content:flex-end;gap:8px}
+#unsent button{min-height:36px;padding:0 16px;border-radius:var(--r)}
+#unsent button:not(.send){border:1px solid var(--edge)}

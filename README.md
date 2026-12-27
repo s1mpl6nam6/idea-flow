@@ -214,6 +214,36 @@ At the left edge of the map are two post-its, "Note" and "To-do". Drag one onto 
 
 [The guide](#the-guide) can read them: ask it what is left to do, or to take you to a note. Chats do not see them. They are saved with the map.
 
+## Panes
+
+Split the window to see several maps, or several views of one map, at the same time. It works as in tmux (a terminal program that splits its window with a shortcut followed by a key).
+
+| After Ctrl+A | What it does |
+| --- | --- |
+| `\|` | splits the pane in two, side by side |
+| `-` | splits the pane in two, one above the other |
+| ↑ ↓ ← → | goes to the pane on that side. At the edge of the window it goes on at the other side |
+| Alt+↑ ↓ ← → (Option on a Mac) | moves the divider beside the pane |
+| `o` | goes to the next pane |
+| `z` | zooms: the pane fills the window until you press this again or go to another pane |
+| `x` | closes the pane |
+
+After going to a pane or moving a divider you can repeat that without Ctrl+A, as long as you do not pause (0.7 seconds).
+
+With several panes, Shift+arrow [moves through the tree](#moving-through-the-tree) of the pane you are in.
+
+With the mouse, press the split button in the top bar. Once there are several panes, each has a title bar with buttons to split, zoom and close it. You can [hide the title bars](#moving-through-the-tree) with the other buttons. The keys and the dividers still work then.
+
+- **Resize:** drag the divider between two panes. Double-click it to make both sides equal.
+- **Rearrange:** drag a title bar onto the edge of another pane to put the pane there, or onto its middle to swap the two.
+- **Zoom:** double-click a title bar.
+
+In the desktop app these commands are also in the Window menu.
+
+A new pane opens on the same map, at the chat you were on. Choose another map in the pane's own list. Each pane has its own map, view, zoom, open cards and [guide](#the-guide) panel. Changes to chats, boxes and notes appear in every pane that shows the map, and so do archived, split and joined cards. The pane with the amber border has the keyboard. The status of all chats is shown once, in the bottom left corner of the window.
+
+Closing a pane does not stop its chats. If you wrote something there and did not send it, Bluetree asks first. Panes come back the way they were when you open the app again. A pane can be as small as 320 by 260 pixels. Panes need the desktop app or its Rust server, and a phone shows one page.
+
 ## Keyboard commands
 
 On the map, Ctrl+Z (or Cmd+Z) undoes the last change, and Ctrl+Shift+Z or Ctrl+Y redoes it. This covers:
@@ -222,7 +252,7 @@ On the map, Ctrl+Z (or Cmd+Z) undoes the last change, and Ctrl+Shift+Z or Ctrl+Y
 - **Boxes:** making, naming, coloring, minimizing and removing one, and changing which cards are in it. A removed box comes back with its name, colors, cards and [shared context](#shared-context). Edits to shared context itself are not covered.
 - **Notes and to-do lists:** making, writing, ticking off, coloring, moving, resizing and deleting one. All you write before leaving a field is one step.
 
-While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo box changes". Each map keeps the last 100 changes until you close or reload the window.
+While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo box changes". Each map keeps the last 100 changes until you close or reload the window, and each [pane](#panes) has its own list.
 
 Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal program where one shortcut makes the next key a command). This also works while you are typing. Esc cancels.
 
@@ -234,7 +264,11 @@ Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal pr
 | ↓ or `j` | a chat that branched from this one: the one you came up from, or else the leftmost |
 | ← or `h`, → or `l` | the next chat on the same level |
 
-`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context).
+With several [panes](#panes), hold Shift with the arrow keys, since the arrows alone go to another pane. With one pane, both work.
+
+`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context). The keys for splitting the window are under [Panes](#panes).
+
+`b` hides the buttons of the top bar and the map and the title bars of [panes](#panes), and shows them again. So does the button with the double arrow beside the name of the map. What stays is the list of maps, Back to chat, the status of all chats, anything that waits for you, and the tools for cards you select. The keys of hidden buttons still work. The choice counts for every pane and is remembered.
 
 After a move you can keep pressing these keys without Ctrl+A, as long as you do not pause (0.7 seconds). In a text field only the arrow keys do this, so you can start typing.
 
@@ -379,6 +413,8 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `crates/desktop/`: the app around it: window, menus, links, downloads, first start
 - `install-mac.sh`: builds the app and installs it
 - `public/app.js`: the reading page, cards, layout, camera, replay
+- `public/panes.html`, `public/panes.js`: the window with its panes. Each pane is a frame with `public/index.html`, and all of them share one connection for live updates
+- `public/store.js`: what the page remembers, such as the open map
 - `public/text.js`: Markdown, formulas, quotes
 - `public/guide.js`: the guide's panel
 - `public/notes.js`: notes and to-do lists on the map

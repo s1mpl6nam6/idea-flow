@@ -48,7 +48,13 @@ pub struct Config {
 #[derive(Clone, PartialEq, Debug)]
 pub struct At { pub map: String, pub node: String, pub turn: String }
 
-pub struct Listener { pub id: u64, pub map: String, pub page: Option<String>, pub tx: UnboundedSender<String> }
+/// `named` = the connection carries several pages, so every line says which one it is for.
+pub struct Listener { pub id: u64, pub map: String, pub page: Option<String>, pub tx: UnboundedSender<String>, pub named: bool }
+impl Listener {
+    pub fn send(&self, line: &str) {
+        let _ = self.tx.send(match &self.page { Some(p) if self.named => format!("event: {p}\n{line}"), _ => line.into() });
+    }
+}
 
 /// Something at work for a turn. Agents share the job of the chat that started them.
 pub enum Job { Claude(Box<ClaudeJob>), Codex(Box<CodexJob>), Brief { stop: watch::Sender<bool>, stopped: bool } }
@@ -65,6 +71,8 @@ pub struct State {
     pub own: HashSet<String>,
     pub every: Every,
     pub listeners: Vec<Listener>,
+    /// Connections for windows that show several maps at once, by the name the window gave: who it is, and where to send.
+    pub windows: HashMap<String, (u64, UnboundedSender<String>)>,
     /// How much of each plan is used: { claude, codex }, each { hours, week } from 0 to 1.
     pub usage: serde_json::Map<String, Value>,
     pub usage_at: Option<Instant>,
@@ -208,16 +216,16 @@ impl App {
 
     pub fn tell(self: &Arc<Self>, st: &mut State, map: &str, data: Value) {
         let line = format!("data: {data}\n\n");
-        for l in st.listeners.iter().filter(|l| l.map == map) { let _ = l.tx.send(line.clone()); }
+        for l in st.listeners.iter().filter(|l| l.map == map) { l.send(&line); }
         if data["type"] != "delta" { self.tell_status(st); }
     }
     pub fn tell_all(&self, st: &State, data: &Value) {
         let line = format!("data: {data}\n\n");
-        for l in &st.listeners { let _ = l.tx.send(line.clone()); }
+        for l in &st.listeners { l.send(&line); }
     }
     pub fn tell_page(&self, st: &State, page: &str, data: &Value) -> bool {
         let line = format!("data: {data}\n\n");
-        st.listeners.iter().filter(|l| l.page.as_deref() == Some(page)).map(|l| l.tx.send(line.clone())).count() > 0
+        st.listeners.iter().filter(|l| l.page.as_deref() == Some(page)).map(|l| l.send(&line)).count() > 0
     }
     pub fn tell_turn(self: &Arc<Self>, st: &mut State, at: &At) {
         if let Some(t) = st.turn(at) { let data = json!({ "type": "turn", "node": at.node, "turn": t }); self.tell(st, &at.map, data); }

@@ -481,7 +481,7 @@ a mark[data-h]{color:#fff}
 #box-list span{flex:none;color:var(--quiet);font:12px/16px var(--mono)}
 #box-list [data-state=needs]{color:var(--lit)}
 #box-list [data-state=failed]{color:var(--bad)}
-#prefix{position:fixed;z-index:9;left:20px;bottom:20px;padding:8px 12px;border-radius:var(--r);background:var(--lit);color:var(--dark);font:600 13px/18px var(--mono);white-space:pre}
+#prefix{position:fixed;z-index:9;left:20px;bottom:20px;max-width:calc(100% - 40px);padding:8px 12px;border-radius:var(--r);background:var(--lit);color:var(--dark);font:600 13px/18px var(--mono);white-space:pre-wrap}
 #prefix:empty{display:none}
 /* Bluetree activity mark, shown beside the live status text. */
 :root{--work-cycle:1.4s;--work-shimmer:linear-gradient(100deg,var(--link) 40%,#fff 50%,var(--link) 60%) 100% 0/250% 100%}
@@ -788,3 +788,40 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #corner.compact #shape-info.hint-only{display:none}
 #corner.compact:has(#score-top[aria-expanded=false]):has(.hint-only){width:auto;bottom:84px}
 #corner.compact #score-top[aria-expanded=false] span{display:none}
+
+/* Panes: the menu that splits, and what a page leaves out when it is one of several. panes.css has the window around them. */
+#splits{position:fixed;inset:auto;margin:0;width:262px;padding:6px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);box-shadow:0 6px 30px #0009}
+#splits button{display:flex;align-items:center;gap:10px;width:100%;height:40px;padding:0 10px;border-radius:var(--r)}
+#splits button:hover{background:var(--hover)}
+#splits svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+#splits kbd{margin-left:auto;white-space:nowrap;font:12px/20px var(--mono);color:var(--quiet)}
+.many #to-split,.elsewhere :is(#status,#usage){display:none}
+@media(max-width:400px){
+  #top{gap:4px;left:10px}
+  [data-view=map] #top{max-width:calc(100% - 20px)}
+  [data-view=read] #top{padding-inline:10px}
+  #top .tool{width:30px}
+  #top #manage-maps{width:26px}
+  #zoom button{min-width:34px;padding-inline:5px;font-size:14px}
+}
+
+/* Without the extra buttons. What stays: the map's name, what waits for the person, the way back to the chat, the status,
+   and what belongs to the selected cards. */
+#less svg{transition:rotate .15s}
+.bare #less svg{rotate:180deg}
+.bare #top>:not(#title,#maps,#less,#waiting),.bare #zoom>:not(#read),.bare #pad,.bare #timeline{display:none}
+.bare[data-view=map] #usage{display:none}
+/* The top bar is short now, so Back to chat fits on its line, unless a narrow page also has to say that a chat waits. */
+body.bare #zoom{top:20px}
+@media(max-width:400px){body.bare #zoom{right:10px}}
+@media(max-width:480px){body.bare:has(#waiting:not([hidden])) #zoom{top:74px}}
+/* The status and the usage card make room for the replay bar. Without it, hidden or not needed, both go down to the edge.
+   Where they would meet, the card stays above the status, unless another pane has that. */
+body[data-view=map]:is(.bare,:has(#timeline[hidden])){
+  #status{bottom:9px}
+  #usage{bottom:46px}
+  #corner{bottom:9px!important}
+}
+@media(max-width:560px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner:not(.compact:has(#score-top[aria-expanded=false]):has(.hint-only)){bottom:45px!important}}
+@media(max-width:350px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner{bottom:45px!important}}
+@media(max-width:350px){body[data-view=map]:not(.elsewhere) #corner{bottom:122px!important}}

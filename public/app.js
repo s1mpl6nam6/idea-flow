@@ -15,23 +15,11 @@ const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG)
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const newId = () => "n" + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
-// How this page looks and what was chosen last. The server keeps it in a file and hands it over as saved.js, because a
-// browser ties what it remembers to one address. The browser's own copy is for when there is no such server.
-const store = (() => {
-  const kept = window.saved || {}, own = k => { try { return localStorage.getItem(k); } catch { return null; } };
-  const MINE = /^(cards:|archived:|(settings|focus|focus-turn|score|map|colors|guide|guide-model)$)/;
-  let news = {}, timer = null;
-  const send = () => {
-    clearTimeout(timer); timer = null; const values = news; news = {}; if (!Object.keys(values).length) return;
-    fetch("/api/saved", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }), keepalive: JSON.stringify(values).length < 60000 }).catch(() => { news = { ...values, ...news }; });
-  };
-  const keep = (k, v) => { kept[k] = v; if (window.saved) { news[k] = v; timer ||= setTimeout(send, 300); } };
-  if (window.saved) {
-    try { for (const k of Object.keys(localStorage)) if (MINE.test(k) && !(k in kept)) keep(k, own(k)); } catch {}   // from before the server kept them
-    addEventListener("pagehide", send);
-  }
-  return { get: k => kept[k] ?? own(k), set: (k, v) => { v = String(v); try { localStorage.setItem(k, v); } catch {} keep(k, v); } };
-})();
+// In a pane this page is a frame, and the window around it (panes.js) looks after settings and live updates.
+const pane = parent !== window && parent.Panes?.of(window) || null;
+const store = pane ? pane.store : openStore();
+// What happens in one pane must not take the cursor out of another, where the person may be typing.
+if (pane) { const give = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (how) { if (pane.active()) give.call(this, how); }; }
 
 // A node is one chat: { id, parent, from, turns }, plus what is needed to draw it.
 let nodes = [], step = 0, picked = null, live = false, mapId = null, folder = "", catalog = null, codex = null, modes = ["default"], usageText = "";   // catalog and codex = what Claude Code and Codex offer in this folder
@@ -772,7 +760,7 @@ function frameDock() {
 }
 new ResizeObserver(frameDock).observe($("dock"));
 function setView(v) {
-  view = v; document.body.dataset.view = v; hideSelection(); $("slash").hidden = true;
+  view = v; document.body.dataset.view = v; if (pane) store.set("view", v); hideSelection(); $("slash").hidden = true;
   if (v === "read") { setFocus(picked || focus || nodes[0]); return; }
   unhide(focus); const at = standIn(focus); picked = !at.turns || archived(at) ? null : at; layout(); paint(); showWaiting(); untouched = true;
   animate({ camera: home(at), pin: null, instant: true });
@@ -819,7 +807,7 @@ function see(list) {
 }
 // What is in front of the person right now: the conversation on the full page, or the open card they are in on the map.
 function look() {
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible" || (pane && !pane.shown())) return;
   if (view === "map") return see(picked?.opened ? [picked] : []);
   const line = new Set(trail(focus).map(x => x.t)); see(nodes.filter(n => line.has(last(n))));
 }
@@ -1583,17 +1571,20 @@ function load(map, smooth = false) {
   setFocus((going?.map === map.id && going.turn && byTurn(going.turn)) || find(focusWas) || latest);   // on the way to a chat, no other counts as seen
   if (same && view === "map") { [picked, extra] = sel; extraFor = picked; }   // reading focus and map selection differ
   if (same) $("flow").scrollTop = flowAt; else loadCatalog();
-  if (view === "map") paint();
+  if (startsOnMap) { startsOnMap = false; setView("map"); } else if (view === "map") paint();
 }
 
-let stream = null;
+let stream = null, startsOnMap = false;                    // startsOnMap = a pane that opens on the map, at the chat it was on
 const PAGE_ID = newId();                                    // so the guide moves the window that asked, and no other
 function openMap(id) {
   stream?.close(); store.set("map", id); catalog = codex = null;
-  $("maps").value = id; $("manage-maps").disabled = !$("maps").value;
+  $("maps").value = id; $("manage-maps").disabled = !$("maps").value; namePane();
+  const take = d => onEvent[d.type]?.(d);
+  if (pane) { stream = pane.listen(PAGE_ID, id, take, () => listMaps().catch(e => notice(e.message))); return; }
   stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
-  stream.onmessage = e => { const d = JSON.parse(e.data); onEvent[d.type]?.(d); };
+  stream.onmessage = e => take(JSON.parse(e.data));
 }
+const namePane = () => pane?.named($("maps").selectedOptions[0]?.textContent || "");
 /* agents, commands, models and MCP servers that Claude Code and Codex have in this folder */
 
 async function loadCatalog(fresh) {
@@ -1655,10 +1646,14 @@ $("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalo
 async function newMap(onlyIfEmpty = false) {
   try { const m = await api("maps", { onlyIfEmpty }); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
 }
+function fillMaps(list) {
+  const now = $("maps").value;
+  $("maps").innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join(""); $("maps").value = now;
+}
 async function listMaps(want) {
   const info = await api("maps");
   if (!info.maps.length) return newMap(true);
-  $("maps").innerHTML = info.maps.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
+  fillMaps(info.maps); pane?.tell("maps", info.maps);          // another pane may not have heard of a new map yet
   const id = [want, store.get("map")].find(i => info.maps.some(m => m.id === i)) || info.maps[0].id;
   modes = info.modes; showUsage(info.usage); for (const b of document.querySelectorAll(".choose")) b.hidden = !info.picks; $("bring").hidden = !info.picks; openMap(id);
 }
@@ -1671,6 +1666,7 @@ const mapOption = id => [...$("maps").options].find(o => o.value === id);
 function mapRenamed(id, title) {
   const option = mapOption(id);
   if (option) option.textContent = title;
+  namePane();
 }
 function mapGone(id) {
   const option = mapOption(id);
@@ -1978,6 +1974,16 @@ $("box").onclick = () => boxUp(selected());
 $("unbox").onclick = () => { const list = [...new Set(selected().map(boxFor).filter(Boolean))]; if (list.length) editBox(...list.map(b => ({ box: b.id, out: idsOf(withTucked(selected().filter(n => boxFor(n) === b))) }))); };
 $("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-pressed") !== "true");
 let drawing = false;
+// Hides the buttons of the top bar and the map, for more room and less to look at. The choice counts for every pane.
+const bare = () => store.get("bare") === "1";
+function showBare() {
+  const on = bare(), name = on ? "Show buttons" : "Hide buttons";
+  document.body.classList.toggle("bare", on); if (on && drawing) setDrawing(false);
+  $("less").setAttribute("aria-label", name); $("less").querySelector(".tip span").textContent = name;
+  placeShape();
+}
+function toggleBare() { store.set("bare", bare() ? "" : "1"); showBare(); }
+$("less").onclick = toggleBare;
 function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
 
 /* ---------- shared context: what every chat, or every chat in a box, should know ---------- */
@@ -2092,13 +2098,24 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 // As in tmux: Ctrl+A makes the next key a command. Pressing it twice does what Ctrl+A does without this page.
 // After a move, more moves need no Ctrl+A for a moment. In a text field only the arrow keys do that, so letters can be typed.
 const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
+// In a window with panes, some keys are for the window: what they do is in run() in panes.js.
+const PANE_KEYS = { "|": "right", "-": "down", x: "close", z: "zoom", o: "next" };
+function forWindow(e) {
+  if (!pane || e.metaKey) return null;
+  const way = /^Arrow/.test(e.key) && e.key.slice(5).toLowerCase();
+  // With Shift the arrows move through the tree. Without it they do too while there is only one pane.
+  if (way) return e.ctrlKey || e.shiftKey || !pane.many() ? null : (e.altKey ? "grow-" : "go-") + way;
+  const key = e.key.toLowerCase(); return /[|-]/.test(key) || !(e.ctrlKey || e.altKey) ? Object.hasOwn(PANE_KEYS, key) && PANE_KEYS[key] : null;
+}
+const moveHint = () => pane?.many() ? "⇧↑↓←→ move" : "↑↓←→ move";
+const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "b buttons", moveHint(), ...(pane ? ["| - split"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
 const AGAIN = 700;
-let prefixed = false, moving = 0;                          // moving = the timer that ends a series of moves
+let prefixed = false, moving = 0, inWindow = false;        // moving = the timer that ends a series of moves, which are between panes if inWindow
 let typedIn = null;                                        // the field with the cursor, once something was typed in it
 addEventListener("focusin", () => typedIn = null);
 addEventListener("input", e => typedIn = e.target.closest?.("input, textarea, [contenteditable]"), true);
-function setPrefix(on, text = "Ctrl+A  s boxes  g guide  c context  n note  t to-do  ↑↓←→ move") {
-  clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text : "";
+function setPrefix(on, text = hint().map(s => s.replaceAll(" ", "\u00a0")).join("  ")) {
+  clearTimeout(moving); moving = 0; inWindow = false; prefixed = on; $("prefix").textContent = on ? text : "";
 }
 addEventListener("keydown", e => {
   if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
@@ -2111,21 +2128,24 @@ addEventListener("keydown", e => {
     if (idle) field.blur();
     replayMapEdit(e.shiftKey || key === "y"); e.preventDefault(); e.stopPropagation(); setPrefix(false); return;
   }
-  const move = !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
-  if (again && !(move && !e.metaKey && !e.shiftKey && (key.startsWith("arrow") || !(e.target.matches("textarea,input") || e.target.isContentEditable)))) setPrefix(false);
+  const win = forWindow(e), move = !win && !e.altKey && Object.hasOwn(MOVES, key) && MOVES[key];
+  if (again && !(inWindow ? /^(go|grow)-/.test(win) : move && !e.metaKey && (key.startsWith("arrow") || !e.shiftKey && !(e.target.matches("textarea,input") || e.target.isContentEditable)))) setPrefix(false);
   if (!prefixed) {
     if (!start || area || drawing || document.querySelector("dialog[open]")) return;
     e.preventDefault(); e.stopPropagation(); return setPrefix(true);
   }
   setPrefix(false);
   if (start) return;
-  const command = move ? () => go(move) : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext()) || (key === "n" || key === "t") && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => { if (view === "read") setView("map"); Notes.add(key === "n" ? "note" : "todo"); });
+  if (win) { e.preventDefault(); e.stopPropagation(); return pane.run(win, true); }
+  const command = move ? () => go(move) : key === "b" && !e.altKey && !e.ctrlKey && !e.metaKey && live ? toggleBare : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext()) || (key === "n" || key === "t") && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => { if (view === "read") setView("map"); Notes.add(key === "n" ? "note" : "todo"); });
   if (e.metaKey && !command) return;                         // such as Cmd+R
   e.preventDefault(); e.stopPropagation(); if (command) command();
-  if (move) { setPrefix(true, "↑↓←→ move"); moving = setTimeout(() => setPrefix(false), AGAIN); }
+  if (move) keepMoving(moveHint());
 }, true);
 addEventListener("pointerdown", () => setPrefix(false), true);
 addEventListener("blur", () => setPrefix(false));
+
+const keepMoving = text => { setPrefix(true, text); moving = setTimeout(() => setPrefix(false), AGAIN); };
 
 // Going through the tree. The stops are what the map shows: cards, archived cards and minimized boxes. On the full page
 // they are the chats.
@@ -2352,7 +2372,7 @@ stage.addEventListener("focusin", e => {
 addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (area || drawing) { if (area) endDrag(false); return setDrawing(false); }
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open], :popover-open")) return;
   if (!$("status-list").hidden) { openStatus(false); return $("status-top").focus({ preventScroll: true }); }
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
   if (e.target.matches("textarea,input") || e.target.isContentEditable) e.target.blur(); else if (view === "map" && picked) pick(null);
@@ -2367,6 +2387,47 @@ addEventListener("resize", () => {
   layout(); animate({ camera: untouched ? home(nodes[0]) : null, pin: null, instant: true });
 });
 
+/* ---------- panes ---------- */
+
+// What the window asks of the page in a pane.
+if (pane) {
+  if (pane.startsOn() === "map") { view = "map"; startsOnMap = true; }
+  let hadFocus = null;
+  const read = k => { try { return JSON.parse(store.get(k)) || []; } catch { return []; } };
+  pane.join({
+    notice, fillMaps,
+    // The keyboard is here now. It goes to what had it before, or else on the full page to the prompt box.
+    enter() {
+      const back = hadFocus?.isConnected ? hadFocus : view === "read" && live && matchMedia("(hover:hover)").matches ? $("dock").querySelector("textarea") : null; hadFocus = null;
+      if (document.activeElement === document.body) back?.focus({ preventScroll: true });
+      look();
+    },
+    leave() { hadFocus = document.activeElement === document.body ? null : document.activeElement; },
+    prefix: () => setPrefix(true), again() { keepMoving("↑↓←→ go to pane  ⌥↑↓←→ resize"); inWindow = true; },
+    at() { const n = view === "map" && picked || focus; return { map: mapId, focus: n?.id, turn: last(n)?.id }; },
+    unsent: () => unsaved.size > 0 || nodes.some(n => n.text?.trim() || n.files?.length),
+    // The status of all chats and the map's line about plan usage are shown once, in the bottom left corner of the window.
+    placed({ many, corner }) {
+      document.body.classList.toggle("many", many); document.body.classList.toggle("elsewhere", !corner); if (!corner) openStatus(false);
+      if (!$("status").hidden) document.body.style.setProperty("--status", $("status-top").offsetWidth + "px");
+      look();
+    },
+    // Another pane changed how something looks.
+    changed(key) {
+      if (key === "cards:" + mapId) { links = new Map(read(key)); regroupNow(); }
+      else if (key === "archived:" + mapId) { archive = new Set(read(key)); nodes.forEach(refresh); if (picked && archived(picked)) picked = null; layout(); paint(); animate({ camera: null, pin: null }); }
+      else if (key === "settings") nodes.forEach(fillForms);
+      else if (key === "colors") recent = read(key);
+      else if (key === scoreKey()) showScore();
+      else if (key === "bare") showBare();
+    },
+  });
+  $("to-split").hidden = false;
+  $("splits").addEventListener("beforetoggle", e => { const r = $("to-split").getBoundingClientRect(); Object.assign($("splits").style, { left: Math.max(8, Math.min(r.left, innerWidth - 270)) + "px", top: r.bottom + 8 + "px" }); $("to-split").setAttribute("aria-expanded", e.newState === "open"); });
+  $("splits").onclick = e => { const b = e.target.closest("button"); if (b) { $("splits").hidePopover(); pane.run(b.dataset.run); } };
+  addEventListener("focus", () => pane.entered()); addEventListener("pointerdown", () => pane.entered(), true); addEventListener("blur", () => pane.left());
+}
+
 /* ---------- start ---------- */
 
 async function start() {
@@ -2377,8 +2438,9 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("manage-maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = $("to-search").hidden = !live;
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("less").hidden = $("manage-maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = $("to-context").hidden = $("to-search").hidden = !live;
   if (live) {
+    showBare();
     Notes.start({ api, notice, newId, cam, spot, byTurn, archived, shown, moved, page: PAGE_ID, map: () => mapId, nodes: () => nodes, boxes: () => boxes, drawing: () => drawing, remember: rememberMapEdit,
       tray: (rect, what, byKey) => { showTray(rect, { ...what, now: toHex(what.now) }); if (byKey) $("swatches").firstChild.focus({ preventScroll: true }); },
       beside: () => { const a = here(); return a ? { of: a.to } : { x: (room() / 2 - cam.x) / cam.k, y: (innerHeight / 2 - cam.y) / cam.k }; },

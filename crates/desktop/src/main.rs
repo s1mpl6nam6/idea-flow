@@ -194,7 +194,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     first.append(&item("quit", &format!("Quit {NAME}"), Some("CmdOrCtrl+Q"))?)?;
     let edit = Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::undo(app, None)?, &PredefinedMenuItem::redo(app, None)?, &line()?, &PredefinedMenuItem::cut(app, None)?, &PredefinedMenuItem::copy(app, None)?, &PredefinedMenuItem::paste(app, None)?, &PredefinedMenuItem::select_all(app, None)?])?;
     let view = Submenu::with_items(app, "View", true, &[&item("reload", "Reload", Some("CmdOrCtrl+R"))?, &item("browser", "Open in Browser", None)?, &item("data", "Show Data Folder", None)?, &line()?, &item("tools", "Developer Tools", Some("CmdOrCtrl+Alt+I"))?])?;
-    let window = Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?, &PredefinedMenuItem::close_window(app, None)?])?;
+    // The page listens for the keys (Ctrl+A and then another), which a menu cannot show as a shortcut.
+    let window = Submenu::with_items(app, "Window", true, &[&item("pane-right", "Split Side by Side", None)?, &item("pane-down", "Split Stacked", None)?, &item("pane-next", "Next Pane", None)?, &item("pane-zoom", "Zoom Pane", None)?, &item("pane-close", "Close Pane", None)?, &line()?, &PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?, &PredefinedMenuItem::close_window(app, None)?])?;
     m.append_items(&[&first, &edit, &view, &window])?;
     Ok(m)
 }
@@ -207,6 +208,7 @@ fn chosen(app: &AppHandle, what: &str) {
         #[cfg(target_os = "macos")]
         "previous-version" => update::restore(app),
         "reload" => { let focused = app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)).or(main); if let Some(w) = focused { let _ = w.reload(); } }
+        _ if what.starts_with("pane-") => if let Some(w) = main { let _ = w.eval(format!("window.Panes?.run('{}')", &what[5..])); },
         "tools" => if let Some(w) = main { w.open_devtools(); },
         "browser" => if let Some(s) = app.try_state::<Shared>() { let _ = app.opener().open_url(address(&s).as_str(), None::<&str>); },
         "data" => if let Some(s) = app.try_state::<Shared>() { let _ = app.opener().open_path(s.config.data.to_string_lossy(), None::<&str>); },

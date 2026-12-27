@@ -27,14 +27,20 @@
 <header id="top">
   <h1 id="title"></h1>
   <select id="maps" aria-label="Current map" hidden></select>
+  <button id="less" class="tool" aria-label="Hide buttons" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9.5 5 4.5 10l5 5M15.5 5l-5 5 5 5"/></svg><span class="tip" aria-hidden="true"><span>Hide buttons</span><kbd>Ctrl+A, B</kbd></span></button>
   <button id="manage-maps" aria-label="Manage current map" title="Manage current map" hidden>⋯</button>
   <button id="new" class="tool" aria-label="New chat" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3.5h14v10H9l-4 3.5v-3.5H3zM10 6v5M7.5 8.5h5"/></svg><span class="tip" aria-hidden="true">New chat</span></button>
   <button id="import" class="tool" aria-label="Import" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10M6.2 8.8 10 12.6l3.8-3.8M3 12v5h14v-5"/></svg><span class="tip" aria-hidden="true">Import</span></button>
   <button id="to-context" class="tool" aria-label="Context" aria-description="What every chat, or every chat in a box, should know" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.2C8 3.7 5.5 3.3 2.5 3.5v12c3-.2 5.5.2 7.5 1.7 2-1.5 4.5-1.9 7.5-1.7v-12c-3-.2-5.5.2-7.5 1.7zM10 5.2v12"/></svg><i></i><span class="tip" aria-hidden="true">Context<kbd>Ctrl+A, C</kbd></span></button>
   <button id="to-search" class="tool" type="button" aria-label="Search" aria-haspopup="dialog" aria-controls="keyword-search" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"/><path d="m13 13 4.5 4.5"/></svg><span class="tip" aria-hidden="true">Search</span></button>
   <button id="to-guide" class="tool" aria-label="Meta Agent" aria-description="Find chats and sort them into boxes" aria-expanded="false" aria-controls="guide" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="6.5" width="13" height="10" rx="2"/><path d="M10 6.5V3.8M1.5 10v3M18.5 10v3M7.3 10v1.3M12.7 10v1.3M8 14h4"/><circle cx="10" cy="2.8" r="1"/></svg><span class="tip" aria-hidden="true">Meta Agent<kbd>Ctrl+A, G</kbd></span></button>
+  <button id="to-split" class="tool" aria-label="Split" aria-description="Show another map, or this one again, beside this" aria-expanded="false" popovertarget="splits" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 3.5h15v13h-15zM10 3.5v13"/></svg><span class="tip" aria-hidden="true">Split</span></button>
   <button id="waiting" hidden></button>
 </header>
+<div id="splits" popover role="group" aria-label="Split">
+  <button data-run="right"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 3.5h15v13h-15zM10 3.5v13"/></svg>Side by side<kbd>Ctrl+A, |</kbd></button>
+  <button data-run="down"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 3.5h15v13h-15zM2.5 10h15"/></svg>Stacked<kbd>Ctrl+A, -</kbd></button>
+</div>
 
 <dialog id="keyword-search" aria-labelledby="search-title">
   <header><strong id="search-title">Search chats</strong><button id="search-close" type="button">Close</button></header>
@@ -195,6 +201,7 @@
 <div id="notice" role="alert" hidden></div>
 
 <script src="saved.js"></script>
+<script src="store.js"></script>
 <script src="vendor/katex.min.js"></script>
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
