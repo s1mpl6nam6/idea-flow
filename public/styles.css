@@ -813,7 +813,6 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 #less svg{transition:rotate .15s}
 .bare #less svg{rotate:180deg}
 .bare #top>:not(#title,#maps,#less,#waiting),.bare #zoom>:not(#read),.bare #pad,.bare #timeline{display:none}
-.bare[data-view=map] #usage{display:none}
 /* The top bar is short now, so Back to chat fits on its line, unless a narrow page also has to say that a chat waits. */
 body.bare #zoom{top:20px}
 @media(max-width:400px){body.bare #zoom{right:10px}}

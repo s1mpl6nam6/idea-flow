@@ -329,7 +329,7 @@ With several [panes](#panes), hold Shift with the arrow keys, since the arrows a
 
 `g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context). The keys for splitting the window are under [Panes](#panes).
 
-`b` hides the buttons of the top bar and the map and the title bars of [panes](#panes), and shows them again. So does the button with the double arrow beside the name of the map. What stays is the list of maps, Back to chat, the status of all chats, anything that waits for you, and the tools for cards you select. The keys of hidden buttons still work. The choice counts for every pane and is remembered.
+`b` hides the buttons of the top bar and the map and the title bars of [panes](#panes), and shows them again. So does the button with the double arrow beside the name of the map. What stays is the list of maps, Back to chat, the status of all chats, how much of your plan is used, anything that waits for you, and the tools for cards you select. The keys of hidden buttons still work. The choice counts for every pane and is remembered.
 
 After a move you can keep pressing these keys without Ctrl+A, as long as you do not pause (0.7 seconds). In a text field only the arrow keys do this, so you can start typing.
 
