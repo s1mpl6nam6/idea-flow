@@ -812,6 +812,7 @@ test("a terminal in a pane runs the person's shell, outlives a reload and ends w
     const { code } = await post("window/" + win, { page, terminal: id }); return Object.assign(w, { code });
   };
   assert.equal((await post("terminal", {})).code, 403, "only a page may open one");
+  assert.equal((await post("browser", { do: "state" })).code, 403); assert.equal((await post("browser", { do: "state" }, from)).code, 404, "only the desktop app shows websites");
   const { id, code } = await term("", { folder, cols: 91, rows: 23 }); assert.equal(code, 200);
   const a = await open("t1", "a", id); assert.equal(a.code, 200); assert.equal(a.types[0] ?? "all", "all");
   await term(`/${id}/input`, { data: "echo si''ze $(stty size) $TERM; mkdir -p inner; cd inner\r" });
@@ -863,6 +864,7 @@ test("phone pairing is single-use and isolated from desktop controls", { skip: !
     assert.doesNotMatch((await request("/", session)).text, /panes\.js/, "a phone gets one page without panes");
     assert.equal((await request("/api/phone", session, "{}")).status, 403);
     assert.equal((await request("/api/terminal", session, "{}")).status, 403);
+    assert.equal((await request("/api/browser", session, "{}")).status, 403);
     assert.equal((await request("/api/window/w1", session, "{}")).status, 403);
     assert.equal((await request("/api/saved", session, "{}")).status, 403);
     assert.ok(JSON.parse((await request("/api/push", session, "{}")).text).key);

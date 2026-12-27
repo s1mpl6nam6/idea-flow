@@ -1,0 +1,53 @@
+/* A website in a pane. The desktop app lays the site itself over #view, so nothing can be shown on top of that, and
+   hints and notices go over the bar. */
+body{display:flex;flex-direction:column;background:var(--well)}
+header{position:relative;flex:none;display:flex;align-items:center;gap:2px;height:44px;padding:0 6px;border-bottom:1px solid var(--rule);background:var(--card)}
+header>button{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r)}
+header>button:hover:enabled{background:var(--hover)}
+header>button:disabled{color:var(--rule);cursor:default}
+header svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+#reload svg+svg,.loading #reload svg:first-child{display:none}
+.loading #reload svg+svg{display:block}
+#go{flex:1;min-width:0;margin:0 4px}
+#address{width:100%;height:32px;padding:0 10px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);font:13px/18px var(--mono);text-overflow:ellipsis}
+#address:focus-visible{outline-offset:-1px}
+#prefix,#notice{position:absolute;z-index:1;inset:0;left:0;top:0;bottom:0;max-width:none;translate:none;display:flex;align-items:center;overflow:hidden;padding:0 12px;border:0;border-radius:0;font-size:12px;line-height:16px;white-space:pre-wrap}
+#notice[hidden]{display:none}
+#view{flex:1;min-height:0;display:grid;place-items:center;padding:24px}
+#say{max-width:420px;text-align:center}
+#say p{margin:0 0 16px;line-height:22px;overflow-wrap:anywhere}
+#say .send{height:36px;padding:0 16px;border-radius:var(--r)}
+.quiet{height:36px;padding:0 14px;border:1px solid var(--edge);border-radius:var(--r)}
+.quiet:hover{background:var(--hover)}
+#start[hidden],#chrome [hidden]{display:none}
+#view:has(#chrome:not([hidden])){overflow:auto;place-items:start center}
+#chrome{width:100%;max-width:460px;line-height:20px}
+#chrome h1{margin:0 0 8px;font-size:18px;line-height:24px;outline:0}
+#chrome p{margin:0 0 16px;overflow-wrap:anywhere}
+#chrome-which{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+#chrome-which select{flex:1;min-width:0;height:32px;padding:0 8px;border:1px solid var(--edge);border-radius:var(--r);background:var(--card);color:var(--text);font:inherit}
+#chrome .pick{display:flex;gap:10px;align-items:flex-start;padding:8px 0;cursor:pointer}
+#chrome .pick input{flex:none;width:16px;height:16px;margin:2px 0 0}
+#chrome .pick b{font-weight:600}
+#chrome small{display:block;font-size:12px;line-height:16px;opacity:.75}
+#chrome fieldset{margin:8px 0 0;padding:12px 0 0;border:0;border-top:1px solid var(--rule)}
+#chrome legend{float:left;padding:0;width:100%;font-weight:600}
+#chrome legend+div{clear:both}
+#chrome fieldset p{margin:4px 0 0;font-size:12px;line-height:16px;opacity:.75}
+#chrome ul{margin:0 0 16px;padding:0 0 0 18px}
+#chrome li{margin:4px 0;overflow-wrap:anywhere}
+#chrome .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+#chrome .send{height:36px}
+#chrome .send:disabled{opacity:.45;cursor:default}
+#tabs{flex:none;display:flex;height:34px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border-bottom:1px solid var(--rule);background:var(--well)}
+#tabs::-webkit-scrollbar{display:none}
+#tabs[hidden]{display:none}
+.tab{flex:0 1 200px;min-width:84px;display:flex;align-items:center;border-right:1px solid var(--rule);font-size:12px;line-height:16px;opacity:.75}
+.tab:hover{background:var(--hover);opacity:1}
+.tab.on{background:var(--card);opacity:1;font-weight:600}
+.tab [role=tab]{flex:1;min-width:0;height:100%;padding:0 4px 0 10px;overflow:hidden;text-align:left;text-overflow:ellipsis;white-space:nowrap}
+.tab [role=tab]:focus-visible{outline-offset:-2px}
+.tab.loading [role=tab]{font-style:italic}
+.tab .shut{flex:none;display:grid;place-items:center;width:24px;height:24px;margin-right:4px;border-radius:var(--r)}
+.tab .shut:hover{background:var(--hover)}
+.tab .shut svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}

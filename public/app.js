@@ -2122,7 +2122,7 @@ const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft:
 // In a window with panes, some keys are for the window: see key() and run() in panes.js.
 const forWindow = e => pane ? pane.key(e) : null;
 const moveHint = () => pane?.many() ? "⇧↑↓←→ move" : "↑↓←→ move";
-const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
+const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal", ...(pane.browses() ? ["w browser"] : [])] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
 const AGAIN = 700;
 let prefixed = false, moving = 0, inWindow = false;        // moving = the timer that ends a series of moves, which are between panes if inWindow
 let typedIn = null;                                        // the field with the cursor, once something was typed in it
@@ -2436,7 +2436,7 @@ if (pane) {
       else if (key === "bare") showBare();
     },
   });
-  $("to-split").hidden = false;
+  $("to-split").hidden = false; $("splits").querySelector("[data-run=browser]").hidden = !pane.browses();
   $("splits").addEventListener("beforetoggle", e => { const r = $("to-split").getBoundingClientRect(); Object.assign($("splits").style, { left: Math.max(8, Math.min(r.left, innerWidth - 270)) + "px", top: r.bottom + 8 + "px" }); $("to-split").setAttribute("aria-expanded", e.newState === "open"); });
   $("splits").onclick = e => { const b = e.target.closest("button"); if (b) { $("splits").hidePopover(); pane.run(b.dataset.run); } };
   addEventListener("focus", () => pane.entered()); addEventListener("pointerdown", () => pane.entered(), true); addEventListener("blur", () => pane.left());

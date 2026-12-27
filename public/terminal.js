@@ -93,7 +93,7 @@
 
   let prefixed = false, moving = 0;
   function setPrefix(on, text) { clearTimeout(moving); moving = 0; prefixed = on; $("prefix").textContent = on ? text.map(s => s.replaceAll(" ", "\u00a0")).join("  ") : ""; }
-  const hint = () => ["Ctrl+A", "| - terminal", "\\ _ map", ...(pane.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "b buttons"] : []), "x close", "Ctrl+A to the shell"];
+  const hint = () => ["Ctrl+A", "| - terminal", "\\ _ map", ...(pane.browses() ? ["w browser"] : []), ...(pane.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "b buttons"] : []), "x close", "Ctrl+A to the shell"];
   addEventListener("keydown", e => {
     if (e.isComposing || ["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); }, start = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === "a";

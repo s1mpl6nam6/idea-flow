@@ -74,7 +74,7 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     // The guide's tools. Its Claude Code finds the secret address in a file only this user can read.
     let mobile = req.extensions().get::<crate::phone::Remote>().is_some();
     if mobile {
-        need_or(api != "mcp" && !matches!(kind.as_str(), "phone" | "pick" | "bring" | "terminal" | "window"), 403, "Use Bluetree on the Mac.")?;
+        need_or(api != "mcp" && !matches!(kind.as_str(), "phone" | "pick" | "bring" | "terminal" | "browser" | "window"), 403, "Use Bluetree on the Mac.")?;
         if path == "/api/push" && post {
             return good(crate::phone::push(&app, body(req).await?)?);
         }
@@ -172,6 +172,12 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
             return good(aside(move || if id.is_empty() { shells::open(&app, &b) } else { shells::act(app.shells.get(&id)?, &action, &b) }).await?);
         }
         ("terminal", false) if get => return good(aside(move || Ok(app.shells.get(&id)?.about())).await?),
+        // Websites in panes, for the window of the desktop app.
+        ("browser", true) => {
+            need_or(!origin.is_empty(), 403, "Not allowed.")?;
+            let b = body(req).await?;
+            return good(aside(move || app.browser.get().ok_or_else(missing)?(b).map_err(|e| Refused::new(400, e))).await?);
+        }
         // A browser keeps only about six connections to one address open, so all panes of a window share this one.
         ("window", false) if get => {
             need(good_id(&id), "Bad id.")?;

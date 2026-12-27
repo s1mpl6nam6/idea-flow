@@ -1,5 +1,5 @@
 // The window: one or more panes, split as in tmux. Each pane is a frame with the whole page (index.html), so it has its
-// own map, view and camera, or a terminal (terminal.html). Frames never move within the document, since that would load them again. They are placed over
+// own map, view and camera, a terminal (terminal.html) or a website (browser.html). Frames never move within the document, since that would load them again. They are placed over
 // each other's edges by coordinates instead.
 window.Panes = (() => {
   const $ = id => document.getElementById(id);
@@ -12,7 +12,9 @@ window.Panes = (() => {
   /* what is saved. Every pane has its own copy of these, and the plain name has the latest of any */
 
   const OWN = new Set(["map", "focus", "focus-turn", "guide", "view"]), own = (id, k) => `pane:${id}:${k}`;
-  const isTerm = id => store.get(own(id, "kind")) === "terminal";
+  const PAGES = { map: "/index.html", terminal: "/terminal.html", browser: "/browser.html" };
+  const kindOf = id => { const k = store.get(own(id, "kind")); return Object.hasOwn(PAGES, k || "") ? k : "map"; }, isMap = id => kindOf(id) === "map";
+  const browses = !!window.browses;                        // only the window of the desktop app can show websites
   const storeOf = id => ({
     get: k => OWN.has(k) ? store.get(own(id, k)) ?? store.get(k) : store.get(k),
     set(k, v) {
@@ -50,7 +52,7 @@ window.Panes = (() => {
   const lines = [];                                        // the divider elements, used again so that one can be held
   function layout() {
     const many = panes.size > 1, list = place(tree, whole(), []);
-    const maps = [...panes.keys()].filter(id => !isTerm(id));
+    const maps = [...panes.keys()].filter(isMap);
     // Without a map in sight only the title bar has buttons.
     document.body.classList.toggle("split", many || !maps.length); document.body.classList.toggle("bare", maps.length > 0 && store.get("bare") === "1");
     // The status of all chats is in the map closest to the bottom left corner.
@@ -70,6 +72,7 @@ window.Panes = (() => {
       const now = { many, corner: p.id === corner, shown: !zoomed || on }, was = JSON.stringify(now);
       if (p.page && p.placed !== was) { p.placed = was; p.page.placed(now); }
     });
+    placeSites();
   }
   addEventListener("resize", layout);
 
@@ -77,41 +80,42 @@ window.Panes = (() => {
 
   const say = text => panes.get(active)?.page?.notice(text);
   // The keyboard goes to the page in the pane in use.
-  function give() { const p = panes.get(active); p.frame.contentWindow.focus(); p.page?.enter(); }
+  // more = arrow keys may follow, and those must not go into a website.
+  function give(more = false) { const p = panes.get(active); if (kindOf(active) !== "browser") blurSite(); p.frame.contentWindow.focus(); if (!(more && kindOf(active) === "browser")) p.page?.enter(); }
   function use(id) {
     if (!panes.has(id)) return;
     panes.get(id).used = ++clock; if (id === active) return;
     panes.get(active)?.page?.leave();
     active = id; zoomed = false; save(); layout();
   }
-  // kind = "terminal" or "map". Without it the new pane is like the one that is split.
-  function split(way, id, kind = isTerm(id) ? "terminal" : "map") {
+  // kind = "terminal", "browser" or "map". Without it the new pane is like the one that is split.
+  function split(way, id, kind = kindOf(id), url = "") {
     const side = way === "|" ? "w" : "h"; zoomed = false;
     if (rects.get(id)[side] < MIN[side] * 2 + GAP) { layout(); return say("There is no room to split this pane."); }
     let n = 1; while (panes.has(String(n))) n++;
     // The new pane opens on the map, at the chat this one is on.
-    const made = String(n), at = panes.get(id).page?.at() || {}, from = storeOf(id);
+    const like = kind === "browser" && kindOf(id) === "browser", made = String(n), at = panes.get(id).page?.at() || {}, from = storeOf(id);
     for (const [k, v] of Object.entries({ map: at.map || from.get("map"), focus: at.focus || from.get("focus"), "focus-turn": at.turn ?? from.get("focus-turn"), guide: "", view: "map" })) store.set(own(made, k), v ?? "");
     // A shell starts in the folder of the terminal, chat or map it is split from.
-    for (const [k, v] of Object.entries({ kind, term: "", folder: "", start: JSON.stringify(at.terminal ? { like: at.terminal, map: from.get("map") } : { map: at.map, turn: at.turn }) })) store.set(own(made, k), v);
+    for (const [k, v] of Object.entries({ kind, url: url || (like ? at.url || "" : ""), tabs: "", term: "", folder: "", start: JSON.stringify(at.terminal ? { like: at.terminal, map: from.get("map") } : { map: at.map, turn: at.turn }) })) store.set(own(made, k), v);
     tree = edit(tree, id, { way, at: 0.5, a: id, b: made });
     add(made); use(made);
   }
-  // sure = do not ask. A terminal that is the last pane makes room for a map.
+  // sure = do not ask. A terminal or website that is the last pane makes room for a map.
   async function close(id, sure = false) {
-    if (panes.size < 2 && !isTerm(id)) return say("This is the only pane.");
+    if (panes.size < 2 && isMap(id)) return say("This is the only pane.");
     const p = panes.get(id), lost = !sure && await p.page?.unsent(); if (!panes.has(id)) return;
     if (lost) {
       const ask = $("unsent"); if (ask.open) return;
-      const [title, text, does] = isTerm(id) ? ["Close this terminal?", `${lost} is still running in it. Closing the terminal ends that.`, "Close terminal"]
+      const [title, text, does] = kindOf(id) === "terminal" ? ["Close this terminal?", `${lost} is still running in it. Closing the terminal ends that.`, "Close terminal"]
         : ["Close this pane?", "It has something you wrote and did not send or save. Closing the pane discards that. The chats stay.", "Close pane"];
       $("unsent-title").textContent = title; ask.querySelector("p").textContent = text; ask.querySelector(".send").textContent = does;
-      ask.returnValue = ""; ask.showModal(); await new Promise(r => ask.addEventListener("close", r, { once: true }));
+      ask.returnValue = ""; ask.showModal(); placeSites(); await new Promise(r => ask.addEventListener("close", r, { once: true })); placeSites();
       if (ask.returnValue !== "close" || !panes.has(id)) return;
     }
     if (p.listens) forget(p.listens);
-    if (isTerm(id)) {
-      const shell = store.get(own(id, "term")); store.set(own(id, "term"), ""); store.set(own(id, "kind"), "map");
+    if (!isMap(id)) {
+      const shell = store.get(own(id, "term")); store.set(own(id, "term"), ""); store.set(own(id, "url"), ""); store.set(own(id, "kind"), "map");
       if (shell && !sure) fetch(`/api/terminal/${shell}/close`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}", keepalive: true }).catch(() => {});
       if (panes.size < 2) { p.page = p.listens = null; p.name = ""; fill(p); return layout(); }
     }
@@ -140,7 +144,7 @@ window.Panes = (() => {
     const d = near.findLast(d => ids(d.t.a).includes(active)) || near.at(-1); setSplit(d, d.size * d.t.at + sign * STEP);
   }
   // Every command, from the keyboard, the buttons and the menus of the desktop app.
-  const KEYS = { "|": "right", "-": "down", "\\": "other-right", _: "other-down", x: "close", z: "zoom", o: "next" };
+  const KEYS = { "|": "right", "-": "down", "\\": "other-right", _: "other-down", x: "close", z: "zoom", o: "next", ...(browses && { w: "browser" }) };
   // What a key after Ctrl+A does to the window, if anything.
   function key(e) {
     if (e.metaKey) return null;
@@ -151,19 +155,21 @@ window.Panes = (() => {
   }
   async function run(what, byKey = false, id = active) {
     const [does, way] = what.split("-"), moves = does === "go" || does === "grow";
-    if (does === "terminal" || does === "map") {
+    if (Object.hasOwn(PAGES, does)) {
+      if (does === "browser" && !browses) { say("Websites open in panes in the desktop app."); return give(); }
       // Without a way, along the longer side.
-      const r = rects.get(id); split((way || (r.w > r.h * 1.4 ? "right" : "down")) === "right" ? "|" : "-", id, does);
+      const r = rects.get(id), fits = side => r[side] >= MIN[side] * 2 + GAP;
+      split((way || (r.w > r.h * 1.4 && fits("w") || !fits("h") ? "right" : "down")) === "right" ? "|" : "-", id, does);
     }
-    else if (does === "other") return run((isTerm(id) ? "map" : "terminal") + (way ? "-" + way : ""), byKey, id);
+    else if (does === "other") return run((kindOf(id) === "terminal" ? "map" : "terminal") + (way ? "-" + way : ""), byKey, id);
     else if (does === "right" || does === "down") split(does === "right" ? "|" : "-", id);
     else if (does === "close") await close(id);
     else if (does === "zoom") { if (panes.size > 1) { const to = !(zoomed && id === active); use(id); zoomed = to; layout(); } else say("This is the only pane."); }
     else if (does === "next") { const all = ids(tree); use(all[(all.indexOf(active) + 1) % all.length]); }
     else if (does === "go") { const to = beside(way); if (to) use(to); }
     else if (does === "grow") grow(way);
-    give();
-    if (byKey && moves && panes.size > 1) panes.get(active).page?.again();
+    const more = byKey && moves && panes.size > 1; give(more);
+    if (more) panes.get(active).page?.again();
   }
 
   /* moving things with the pointer */
@@ -198,13 +204,14 @@ window.Panes = (() => {
     const w = r.w / 2, h = r.h / 2;
     return { p, edge, rect: { left: { ...r, w }, right: { ...r, x: r.x + w, w }, top: { ...r, h }, bottom: { ...r, y: r.y + h, h } }[edge] };
   }
+  let dragging = false;                                    // websites would cover where the pane can go
   function drag(p, bar, e) {
     let to = null, moved = false; const from = [e.clientX, e.clientY];
     hold(bar, e, e => {
       if (!moved && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6) return;
-      moved = true; to = zoomed ? null : target(e, p.id); $("drop").hidden = !to; if (to) put($("drop"), to.rect);
+      moved = true; if (!dragging) { dragging = true; placeSites(); } to = zoomed ? null : target(e, p.id); $("drop").hidden = !to; if (to) put($("drop"), to.rect);
     }, ok => {
-      $("drop").hidden = true; if (!ok || !to) return;
+      $("drop").hidden = true; dragging = false; if (!ok || !to) return placeSites();
       if (!to.edge) tree = edit(edit(edit(tree, p.id, "?"), to.p, p.id), "?", to.p);
       else { const first = to.edge === "left" || to.edge === "top"; tree = edit(without(tree, p.id), to.p, { way: to.edge === "left" || to.edge === "right" ? "|" : "-", at: 0.5, a: first ? p.id : to.p, b: first ? to.p : p.id }); }
       save(); layout();
@@ -214,7 +221,8 @@ window.Panes = (() => {
   /* a pane */
 
   const button = (what, name, key, path) => `<button class="tool" data-run="${what}" aria-label="${name}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${path}"/></svg><span class="tip" aria-hidden="true">${name}<kbd>Ctrl+A, ${key}</kbd></span></button>`;
-  const other = term => term ? button("map", "Open a map", "\\ or _", "M3 3.5h6v4H3zM11 12.5h6v4h-6zM6 7.5v7h5") : button("terminal", "Open a terminal", "\\ or _", "M2.5 3.5h15v13h-15zM5.5 7l3 3-3 3M10.5 13h4");
+  const SITE = button("browser", "Open a browser", "W", "M2.5 10a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0M2.5 10h15M10 2.5c-5 5-5 10 0 15M10 2.5c5 5 5 10 0 15");
+  const other = kind => (kind === "browser" || !browses ? "" : SITE) + (kind === "browser" ? button("map", "Open a map", "", "M3 3.5h6v4H3zM11 12.5h6v4h-6zM6 7.5v7h5").replace(/<kbd>.*?<\/kbd>/, "") : "") + (kind === "terminal" ? button("map", "Open a map", "\\ or _", "M3 3.5h6v4H3zM11 12.5h6v4h-6zM6 7.5v7h5") : button("terminal", "Open a terminal", "\\ or _", "M2.5 3.5h15v13h-15zM5.5 7l3 3-3 3M10.5 13h4"));
   const BUTTONS = button("right", "Split side by side", "|", "M2.5 3.5h15v13h-15zM10 3.5v13") + button("down", "Split stacked", "-", "M2.5 3.5h15v13h-15zM2.5 10h15")
     + button("zoom", "Zoom", "Z", "M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5") + button("close", "Close pane", "X", "M4.5 4.5l11 11M15.5 4.5l-11 11");
   function add(id) {
@@ -228,8 +236,8 @@ window.Panes = (() => {
     $("panes").append(el); fill(p); return p;
   }
   function fill(p) {
-    const term = isTerm(p.id); p.el.querySelector("header>div").innerHTML = other(term) + BUTTONS;
-    p.frame.src = term ? "/terminal.html" : "/index.html";
+    const kind = kindOf(p.id); p.el.querySelector("header>div").innerHTML = other(kind) + BUTTONS;
+    p.frame.src = PAGES[kind];
   }
   // What the page in a frame gets to talk to the window with.
   function of(win) {
@@ -237,7 +245,7 @@ window.Panes = (() => {
     if (p.listens) forget(p.listens);                      // the frame was loaded again
     p.page = p.placed = null; const { id } = p;
     return {
-      store: storeOf(id), own: { get: k => store.get(own(id, k)), set: (k, v) => store.set(own(id, k), v) }, run, key, active: () => active === id, many: () => panes.size > 1, shown: () => !zoomed || active === id,
+      id, native, post, browses: () => browses, blur: blurSite, place: placeSites, store: storeOf(id), own: { get: k => store.get(own(id, k)), set: (k, v) => store.set(own(id, k), v) }, run, key, active: () => active === id, many: () => panes.size > 1, shown: () => !zoomed || active === id,
       startsOn: () => panes.size > 1 ? store.get(own(id, "view")) : "read",
       join(page) { p.page = page; layout(); if (id === active) give(); },
       named(name) { if (p.name !== name) { p.name = name; layout(); } },
@@ -247,10 +255,53 @@ window.Panes = (() => {
       left() { setTimeout(() => { const o = [...panes.values()].find(o => o.frame === document.activeElement); if (o && o.id !== active) use(o.id); }); },
       // what = { map } or { terminal }, with an id
       listen(page, what, take, gone) { p.listens = page; return listen(page, what, take, gone); },
-      ended() { close(id, true).then(give); },
+      ended() { close(id, true).then(() => give()); },
       toggleBare() { store.set("bare", store.get("bare") === "1" ? "" : "1"); for (const o of panes.values()) o.page?.changed("bare"); layout(); },
     };
   }
+
+  /* websites: the desktop app shows them over their panes, and does what is asked here one after another */
+
+  let queue = Promise.resolve(), placedAt = "", placing = false, inSite = false;   // inSite = a website may have the keyboard
+  async function post(ask) {
+    const res = await fetch("/api/browser", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(ask) }), out = await res.json();
+    if (!res.ok) throw new Error(out.error); return out;
+  }
+  function native(ask) {
+    if (ask.do === "focus") inSite = true;
+    // A new one is hidden until it is told where it goes.
+    const done = queue.then(async () => { const out = await post(ask); if (ask.do === "open" || ask.do === "go") { placedAt = ""; await placeNow(); } return out; });
+    queue = done.catch(() => {}); return done;
+  }
+  function blurSite() { if (inSite) { inSite = false; native({ do: "blur" }).catch(() => {}); } }
+  async function placeNow() {
+    const views = [...panes.values()].filter(p => kindOf(p.id) === "browser").flatMap(p => {
+      const room = p.page?.room?.(), f = p.frame.getBoundingClientRect(), shown = !!room && !dragging && !$("unsent").open && (!zoomed || p.id === active);
+      // While the page of the pane loads, its tabs are the ones it kept. One that is left out here is closed.
+      const tabs = p.page?.tabs?.() || (() => { try { return JSON.parse(store.get(own(p.id, "tabs"))).all.map(t => t.id); } catch { return [1]; } })();
+      return tabs.map(t => ({ id: `${p.id}.${t}`, shown: shown && t === p.page.tab(), ...(shown && t === p.page.tab() && { x: f.x + room.x, y: f.y + room.y, w: room.w, h: room.h }) }));
+    }), now = JSON.stringify(views);
+    if (now === placedAt) return;
+    placedAt = now; try { await post({ do: "place", views }); } catch { placedAt = ""; }
+  }
+  // Once per round, as the size can change with every move of the pointer.
+  function placeSites() {
+    if (!browses || placing) return; placing = true;
+    queue = queue.then(() => { placing = false; return placeNow(); });
+  }
+  if (browses) setInterval(async () => {
+    const sites = [...panes.values()].filter(p => p.page?.state); if (!sites.length) return;   // also while other windows cover this one, to keep the addresses
+    try { const { views } = await native({ do: "state" }); for (const s of views) { const [id, tab] = s.id.split("."); panes.get(id)?.page?.state?.(tab, s); } } catch {}
+  }, 400);
+  // What the desktop app tells: a click into a website, Ctrl+A or Cmd+L while one has the keyboard.
+  // Also what happens to its tabs. more = which one, for "nth".
+  function fromNative(what, view, more) {
+    const [id, tab] = view.split("."), p = panes.get(id); if (!p?.page) return;
+    p.frame.contentWindow.focus(); use(id); inSite = what === "entered"; if (what !== "entered") p.page[what]?.(tab, more);
+  }
+
+  // A web view is named after its pane and its tab, such as 2.3.
+  const pageOf = view => panes.get(view.split(".")[0])?.page;
 
   /* live updates: one connection for all panes, since a browser keeps only about six open to one address */
 
@@ -297,5 +348,5 @@ window.Panes = (() => {
   ({ tree, active } = saved());
   // The frames ask for their pane as they load, so all of them have to be known by then.
   queueMicrotask(() => { for (const id of ids(tree)) add(id); panes.get(active).used = ++clock; layout(); });
-  return { of, run };
+  return { of, run, native: fromNative, openTab: (view, url, front) => pageOf(view)?.openTab?.(url, front), show: (view, url) => pageOf(view)?.show?.(url), notice: (view, text) => pageOf(view)?.notice(text) };
 })();

@@ -244,6 +244,7 @@ Split the window to see several maps, or several views of one map, at the same t
 | ↑ ↓ ← → | goes to the pane on that side. At the edge of the window it goes on at the other side |
 | Alt+↑ ↓ ← → (Option on a Mac) | moves the divider beside the pane |
 | `o` | goes to the next pane |
+| `w` | opens a [website](#websites) in a new pane, in the desktop app |
 | `z` | zooms: the pane fills the window until you press this again or go to another pane |
 | `x` | closes the pane |
 
@@ -276,6 +277,33 @@ A pane can also be a terminal with your own shell. Press Ctrl+A, then `\` for on
 - **Quitting Bluetree** ends them, and asks first if a program is running. When you open Bluetree again, a new shell starts in the same folder.
 
 Chats do not see your terminals. A paired phone cannot open or see them.
+
+### Websites
+
+In the desktop app on a Mac, a pane can also show a website, such as the app you are working on or its documentation. Press Ctrl+A, then `w`. The split menu, the title bar of a pane and the Window menu open one too. It goes beside the pane, or below it if there is more room.
+
+- **The address bar** takes an address or words to search for, with Google or the search engine you imported. `localhost:3000` opens with http, other addresses with https.
+- **Tabs:** the plus button or Cmd+T opens one. The tabs show above the address bar as soon as there are two. Cmd+W closes one, and the pane with the last one. Cmd+Shift+T brings a closed one back. Ctrl+Tab and Ctrl+Shift+Tab (or Cmd+Shift+] and Cmd+Shift+[) go through them, Cmd+1 to Cmd+8 go to one by its place, and Cmd+9 to the last. Drag a tab to move it within its pane.
+- **From a website,** `|` and `-` open the same address again, and `\` and `_` a terminal.
+- **With the site in use,** Ctrl+A still gives commands. Cmd+L goes to the address, Cmd+R reloads, and Cmd+[ and Cmd+] go back and forward. So does a swipe with two fingers.
+- **Links for a new window** open in a new tab. Cmd+click opens any link in a tab behind this one, and Cmd+Shift+click in front. Small windows that a site opens, such as to sign you in, stay windows, with the name of the site as their title.
+- **Zoom:** Cmd+plus, Cmd+minus and Cmd+0. Each site keeps its size.
+- **Downloads** go to your Downloads folder, or the one you imported from Chrome.
+- **Your browser:** the button at the right end of the bar opens the address there.
+
+The sites run in WebKit, the engine of Safari, with their own cookies, so you sign in here separately or [import from Chrome](#import-from-chrome). Sites stay open when you reload Bluetree. After quitting, each pane has its tabs again, and each loads when you go to it. Chats do not see these panes, and the sites cannot reach Bluetree.
+
+#### Import from Chrome
+
+An empty browser pane has an "Import from Chrome" button, and the extensions menu (the puzzle piece) has the same command. Choose a profile and what to copy:
+
+- **Cookies** keep you signed in on most sites. Chrome encrypts them with a key in your keychain (the password store of macOS), so macOS asks for your Mac password. Some sites tie a sign-in to Chrome itself, and there you sign in again. Cookies that Chrome would drop when it closes last until you quit Bluetree.
+- **Settings and bookmarks:** search engine, zoom of each site, font sizes, download folder, home page and startup pages. The bookmark button in the bar has the bookmarks and those pages. Languages follow your Mac.
+- **Extensions** are copied with the access to sites you gave them in Chrome. The puzzle piece opens their popups, and its Manage menu turns one off, opens its options or removes it. This needs macOS 15.4 or later. The import says which ones ask for something WebKit does not have. Extensions that work with another app on your Mac, as many password managers do, cannot reach that app from here. An extension starts with fresh data, and new versions come with the next import.
+
+Passwords, history and open tabs are not copied. It is a copy: Chrome stays as it is, and later changes in one do not reach the other. Import again to bring in what is new, which replaces cookies, settings and bookmarks of the same name here. If macOS does not let Bluetree read Chrome's folder, turn on Bluetree in System Settings, under Privacy & Security, in Full Disk Access.
+
+The settings and extensions are in `browser/` in the data folder. Cookies are not: they go straight to WebKit's own store.
 
 ## Keyboard commands
 

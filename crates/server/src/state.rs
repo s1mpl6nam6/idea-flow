@@ -110,6 +110,8 @@ impl Node {
 }
 
 pub type Shared = Arc<App>;
+/// Does what the page asks of the websites in its panes.
+pub type Browser = Box<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
 /// Gets the folder to begin in and gives the chosen one.
 pub type Picker = Box<dyn Fn(Option<PathBuf>) -> Option<PathBuf> + Send + Sync>;
 pub struct App {
@@ -125,6 +127,8 @@ pub struct App {
     pub status: watch::Sender<Vec<Value>>,
     /// Lets the person choose a folder in a window of the system. Only the desktop app has one.
     pub picker: OnceLock<Picker>,
+    /// Shows websites in panes. Only the desktop app can.
+    pub browser: OnceLock<Browser>,
     pub teleports: crate::teleport::Jobs,
     /// Terminals in panes.
     pub shells: crate::shells::Shells,
@@ -178,7 +182,7 @@ impl App {
             let used = st.every.files.iter().chain(st.maps.values().flat_map(|m| m.context_files.iter().chain(m.boxes.iter().flat_map(|b| b.files.iter())).chain(m.turns().flat_map(|t| t.told_files())))).map(|f| f.id.clone()).collect();
             files.clean(SHELF, &used);
         }
-        Ok(Arc::new(App { phone: Default::default(), config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), teleports: Default::default(), shells: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))
+        Ok(Arc::new(App { phone: Default::default(), config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), browser: OnceLock::new(), teleports: Default::default(), shells: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))
     }
 
     pub fn hosts(&self) -> [String; 2] { let p = self.port.get().copied().unwrap_or(0); [format!("localhost:{p}"), format!("127.0.0.1:{p}")] }

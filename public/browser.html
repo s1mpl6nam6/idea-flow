@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Browser</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="browser.css">
+</head>
+<body>
+<div id="tabs" role="tablist" aria-label="Tabs" hidden></div>
+<header>
+  <button id="back" aria-label="Back" title="Back" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg></button>
+  <button id="forward" aria-label="Forward" title="Forward" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4 6 6-6 6"/></svg></button>
+  <button id="reload" aria-label="Reload" title="Reload" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3L16 7.5M16 3.5v4h-4"/></svg><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+  <form id="go"><input id="address" aria-label="Address" placeholder="Address or search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></form>
+  <button id="new" aria-label="New tab" title="New tab (Cmd+T)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
+  <button id="bookmarks" aria-label="Bookmarks" title="Bookmarks" aria-haspopup="menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 3.5h9v13L10 13l-4.5 3.5z"/></svg></button>
+  <button id="extensions" aria-label="Extensions" title="Extensions" aria-haspopup="menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6.5H7a2 2 0 1 1 4 0h3.5V10a2 2 0 1 1 0 4v2.5h-11z"/></svg></button>
+  <button id="outside" aria-label="Open in your browser" title="Open in your browser" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.5 4.5h-5v12h12v-5M11.5 3.5h5v5M16.5 3.5l-8 8"/></svg></button>
+  <div id="prefix" role="status"></div>
+  <div id="notice" role="alert" hidden></div>
+</header>
+<main id="view">
+  <div id="say" hidden><p></p><button class="send">Try again</button></div>
+  <div id="start" hidden><button id="start-chrome" class="quiet">Import from Chrome</button></div>
+  <section id="chrome" aria-labelledby="chrome-title" hidden>
+    <h1 id="chrome-title" tabindex="-1">Import from Chrome</h1>
+    <p id="chrome-text"></p>
+    <form id="chrome-form" hidden>
+      <label id="chrome-which">Profile <select id="chrome-profile"></select></label>
+      <label class="pick"><input type="checkbox" id="chrome-cookies" checked><span><b>Cookies</b><small>Keep you signed in on most sites. macOS asks for your Mac password, to unlock them.</small></span></label>
+      <label class="pick"><input type="checkbox" id="chrome-settings" checked><span><b>Settings and bookmarks</b><small id="chrome-has"></small></span></label>
+      <fieldset id="chrome-extensions"><legend>Extensions</legend><div></div><p>They keep the access to sites that you gave them in Chrome.</p></fieldset>
+    </form>
+    <ul id="chrome-did" hidden></ul>
+    <div class="row"><button id="chrome-go" class="send">Continue</button><button id="chrome-access" class="quiet" hidden>Open System Settings</button><button id="chrome-close" class="quiet">Cancel</button></div>
+  </section>
+</main>
+<script src="browser.js"></script>
+</body>
+</html>
