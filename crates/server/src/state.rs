@@ -165,7 +165,7 @@ impl App {
         }
         // Files taken out of the shared context stay while a chat still shows that it got them.
         if !unread {
-            let used = st.every.files.iter().chain(st.maps.values().flat_map(|m| m.boxes.iter().flat_map(|b| b.files.iter()).chain(m.turns().flat_map(|t| t.told_files())))).map(|f| f.id.clone()).collect();
+            let used = st.every.files.iter().chain(st.maps.values().flat_map(|m| m.context_files.iter().chain(m.boxes.iter().flat_map(|b| b.files.iter())).chain(m.turns().flat_map(|t| t.told_files())))).map(|f| f.id.clone()).collect();
             files.clean(SHELF, &used);
         }
         Ok(Arc::new(App { phone: Default::default(), config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), teleports: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))

@@ -149,8 +149,11 @@ What to know about it:
 
 Write down once what your chats should know: facts, decisions, how you like answers. Press "Context" (the book in the top bar), or Ctrl+A and then `c`. It can hold text and up to 20 files: use the button, paste, or drop them on the window.
 
-- **Every chat, on every map** is what all chats get.
-- **A box** can have its own, for the chats in it, on top of the first. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
+- **Every chat, on all maps** is what all chats get, such as who you are and how you like answers.
+- **This map** is for the chats on the map you have open, on top of the first, such as what the project is. The window opens on this one.
+- **A box** can have its own, for the chats in it, on top of both. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
+
+To keep a chat small, for example with a small model, turn off "Use shared context" under Options. The chat then gets nothing new from any of the three. What it got before stays in its history. The choice is remembered for each model: turned off with Haiku, it is off in new chats with Haiku and stays on for the others. Agents that Claude starts do as the chat that started them.
 
 After a change, each chat gets the new version with its next prompt, including old and imported chats and agents you write to. It replaces the version the chat had, and clearing it tells the chat that it is gone. The same happens when a chat is moved into, out of or between boxes with context. A chat that is working when you save gets it with your next prompt there.
 
@@ -158,7 +161,7 @@ It is sent only when it changed for that chat, not with every prompt. A chat is 
 
 Claude sees files as it does [attachments](#attachments): images, PDFs up to 10 MB and text files up to 60 kB directly, and the path for anything else. An agent that is at work gets the paths. Files are copied, so to update one, remove it and add the new version. They are kept in `data/files/shared/`, and once no chat refers to one any more, it is deleted when the server starts, at the earliest a day after it was added.
 
-Removing a box deletes its context, and so does taking out its last chat. The guide does not get shared context. The text for every chat is in `data/context.md`; change it in the app, because the file is read only when the server starts.
+Removing a box deletes its context, and so does taking out its last chat. Deleting a map deletes the context of the map and its boxes. The guide does not get shared context. The Node server does not have context for a map or the switch. The text for all maps is in `data/context.md`; change it in the app, because the file is read only when the server starts.
 
 ## Status
 

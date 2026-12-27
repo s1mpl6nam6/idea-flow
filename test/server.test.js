@@ -448,6 +448,24 @@ test("shared context can hold files, and each chat is shown them once", async ()
   for (const bad of [["nope"], ["../" + logo.id], "x", Array.from({ length: 21 }, (_, i) => "f" + i)]) assert.equal((await post("context", { text: "", files: bad })).code, 400);
   await post("context", { text: "", files: [] }); assert.match(note(await ask(id, "a", "seven")), /<for_every_chat>\(empty\)/);
 });
+test("each map can have its own shared context, and a chat can go without any", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
+  const { id } = await post("maps"), { id: other } = await post("maps"), onMap = (text, more) => post(`maps/${id}/context`, { text, ...more });
+  const note = t => t.got.blocks?.find(b => b.text?.startsWith("<shared_context>"))?.text;
+  const file = await (await fetch(`${base}/api/maps/shared/files?name=plan.md`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: "the plan" })).json();
+  await post("context", { text: "Use metres." }); await ask(id, "a", "one"); await ask(other, "o", "one");
+  assert.equal((await onMap(" Build a boat. ", { files: [file.id] })).code, 200); assert.equal(saved(id).context, "Build a boat."); assert.equal(saved(id).contextFiles[0].name, "plan.md");
+  const two = await ask(id, "a", "two"); assert.match(note(two), /metres[\s\S]*<for_chats_on_this_map>\nBuild a boat\.\n\nFiles:\n- .*plan\.md/); assert.match(two.got.blocks[0].text, /the plan/);
+  assert.deepEqual([two.told.map, two.told.mapFiles.length], ["Build a boat.", 1]); assert.equal(two.got.dir, path.join(data, "files/shared", file.id));
+  assert.equal(note(await ask(id, "a", "three")), undefined, "sent once"); assert.equal(note(await ask(other, "o", "two")), undefined, "only on its map");
+  await onMap("Build a raft."); assert.equal(saved(id).contextFiles.length, 1, "files stay when only the text is sent");
+  const off = await ask(id, "a", "four", { context: false }); assert.equal(note(off), undefined, "turned off"); assert.equal(off.noContext, true); assert.equal(off.told, undefined);
+  assert.equal(note(await ask(id, "n", "new", { context: false })), undefined, "nor in a new chat");
+  const on = await ask(id, "a", "five"); assert.match(note(on), /raft/, "gets what it missed"); assert.match(note(on), /plan\.md \(you have this/); assert.match(note(await ask(id, "n", "again")), /metres[\s\S]*raft/);
+  await post(`maps/${id}/prompt`, { node: "g", prompt: "AGENT", model: "opus", context: false }); let agent; for (let i = 0; i < 100 && !agent; i++) { await new Promise(r => setTimeout(r, 30)); agent = saved(id).nodes.find(n => n.sub); }
+  await post(`maps/${id}/prompt`, { node: agent.id, prompt: "hey", model: "opus" }); assert.doesNotMatch((await settle(id, agent.id)).reply, /shared_context/, "an agent does as the chat that started it");
+  await onMap("", { files: [] }); assert.match(note(await ask(id, "a", "six")), /<for_chats_on_this_map>\(empty\)/); assert.equal(saved(id).context, undefined);
+  assert.equal((await onMap(5)).code, 400); assert.equal((await onMap("x".repeat(50001))).code, 413); assert.equal((await onMap("", { files: ["nope"] })).code, 400); await post("context", { text: "" });
+});
 test("shared context reaches an agent at work", async () => {
   const { id } = await post("maps"); await post(`maps/${id}/prompt`, { node: "a", prompt: "AGENT", model: "opus" });
   let agent; for (let i = 0; i < 100 && !agent; i++) { await new Promise(r => setTimeout(r, 30)); agent = saved(id).nodes.find(n => n.sub); }

@@ -12,7 +12,7 @@ fn off(b: &bool) -> bool { !*b }
 fn nul<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> { Ok(Option::deserialize(d)?.unwrap_or_default()) }
 fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> { Option::deserialize(d).map(Some) }
 
-/// notes = post-its, see notes.rs
+/// notes = post-its, see notes.rs. context and context_files = what its chats should know.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -23,6 +23,8 @@ pub struct Map {
     pub nodes: Vec<Node>,
     #[serde(default, deserialize_with = "nul", skip_serializing_if = "Vec::is_empty")] pub boxes: Vec<Frame>,
     #[serde(default, deserialize_with = "nul", skip_serializing_if = "Vec::is_empty")] pub notes: Vec<Note>,
+    #[serde(default, deserialize_with = "nul", skip_serializing_if = "String::is_empty")] pub context: String,
+    #[serde(default, rename = "contextFiles", deserialize_with = "nul", skip_serializing_if = "Vec::is_empty")] pub context_files: Vec<File>,
     #[serde(flatten)] pub more: Object<String, Value>,
 }
 
@@ -100,6 +102,8 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub toolset: Option<String>,
+    /// The person turned shared context off for it.
+    #[serde(default, rename = "noContext", deserialize_with = "nul", skip_serializing_if = "off")] pub no_context: bool,
     #[serde(default)] pub session: Option<String>,
     /// Codex's id of the turn within `session`. See codex.rs.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub upto: Option<String>,
@@ -158,7 +162,7 @@ impl Turn {
     pub fn effort(&self) -> &str { self.effort.as_deref().unwrap_or("") }
     /// Usage that was never found counts as not known.
     pub fn settle_spent(&mut self) { self.spent.get_or_insert(None); }
-    pub fn told_files(&self) -> impl Iterator<Item = &File> { self.told.iter().flat_map(|t| t.every_files.iter().chain(&t.box_files)) }
+    pub fn told_files(&self) -> impl Iterator<Item = &File> { self.told.iter().flat_map(|t| t.files()) }
 }
 
 /// tree = the top folder of its git worktree, left out when that is the one the map itself is in.
@@ -220,6 +224,7 @@ pub struct Spent {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Knows {
     #[serde(default, deserialize_with = "nul")] pub every: String,
+    #[serde(default, deserialize_with = "nul")] pub map: String,
     #[serde(default, rename = "box", deserialize_with = "nul")] pub frame: String,
     #[serde(default, deserialize_with = "nul")] pub files: Vec<String>,
 }
@@ -228,9 +233,14 @@ pub struct Knows {
 pub struct Told {
     #[serde(default)] pub every: String,
     #[serde(default)] pub every_files: Vec<File>,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub map: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub map_files: Vec<File>,
     #[serde(default, rename = "box")] pub frame: String,
     #[serde(default)] pub box_files: Vec<File>,
     #[serde(default)] pub title: String,
+}
+impl Told {
+    pub fn files(&self) -> impl Iterator<Item = &File> { self.every_files.iter().chain(&self.map_files).chain(&self.box_files) }
 }
 
 /// from = the turn it was taken at, turns = what is covered, text = what Claude is given, brief = as a summary, done = it is written.

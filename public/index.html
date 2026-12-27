@@ -30,7 +30,7 @@
   <button id="manage-maps" aria-label="Manage current map" title="Manage current map" hidden>⋯</button>
   <button id="new" class="tool" aria-label="New chat" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3.5h14v10H9l-4 3.5v-3.5H3zM10 6v5M7.5 8.5h5"/></svg><span class="tip" aria-hidden="true">New chat</span></button>
   <button id="import" class="tool" aria-label="Import" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v10M6.2 8.8 10 12.6l3.8-3.8M3 12v5h14v-5"/></svg><span class="tip" aria-hidden="true">Import</span></button>
-  <button id="to-context" class="tool" aria-label="Context" aria-description="What every chat, or every chat in a box, should know" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.2C8 3.7 5.5 3.3 2.5 3.5v12c3-.2 5.5.2 7.5 1.7 2-1.5 4.5-1.9 7.5-1.7v-12c-3-.2-5.5.2-7.5 1.7zM10 5.2v12"/></svg><i></i><span class="tip" aria-hidden="true">Context<kbd>Ctrl+A, C</kbd></span></button>
+  <button id="to-context" class="tool" aria-label="Context" aria-description="What every chat, those on this map, or those in a box should know" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.2C8 3.7 5.5 3.3 2.5 3.5v12c3-.2 5.5.2 7.5 1.7 2-1.5 4.5-1.9 7.5-1.7v-12c-3-.2-5.5.2-7.5 1.7zM10 5.2v12"/></svg><i></i><span class="tip" aria-hidden="true">Context<kbd>Ctrl+A, C</kbd></span></button>
   <button id="to-search" class="tool" type="button" aria-label="Search" aria-haspopup="dialog" aria-controls="keyword-search" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"/><path d="m13 13 4.5 4.5"/></svg><span class="tip" aria-hidden="true">Search</span></button>
   <button id="to-guide" class="tool" aria-label="Meta Agent" aria-description="Find chats and sort them into boxes" aria-expanded="false" aria-controls="guide" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="6.5" width="13" height="10" rx="2"/><path d="M10 6.5V3.8M1.5 10v3M18.5 10v3M7.3 10v1.3M12.7 10v1.3M8 14h4"/><circle cx="10" cy="2.8" r="1"/></svg><span class="tip" aria-hidden="true">Meta Agent<kbd>Ctrl+A, G</kbd></span></button>
   <button id="waiting" hidden></button>
@@ -153,6 +153,8 @@
       <option value="full">Everything set up in Claude Code</option>
       <option value="read">Read files and search the web</option>
       <option value="none">None, just talk</option></select>
+    <label for="o-context">Context</label><div class="check"><input type="checkbox" id="o-context" aria-describedby="o-context-why"><label for="o-context">Use shared context</label></div>
+    <p id="o-context-why"></p>
     <label for="o-folder">Folder</label><div><input id="o-folder" spellcheck="false" autocomplete="off"><button type="button" class="choose" data-for="o-folder" hidden>Choose…</button><button id="o-set">Set</button></div>
     <p id="o-note" role="status" hidden></p>
   </form>

@@ -90,15 +90,20 @@ const bareName = m => { const { id } = parts(m); return isGPT(m) ? inCodex(m)?.n
 const modelName = m => bareName(m) + (/^(claude-api|openai)$/.test(parts(m).via) ? ", API key" : "");
 const whoIs = t => isGPT(t?.model) ? bareName(t.model) : "Claude";
 const effortsOf = m => (isGPT(m) ? inCodex(m)?.efforts : catalog?.models.find(x => x.value === parts(m).id)?.supportedEffortLevels) || ["low", "medium", "high", "xhigh", "max"];
+// Whether chats get shared context is remembered for each model, so it can stay off for small ones.
+const noContext = () => { try { return JSON.parse(store.get("no-context")) || []; } catch { return []; } };
+const usesContext = model => !noContext().includes(model);
 function settings(n) {
   if (n.set) return n.set;
   let kept = {}; try { kept = JSON.parse(store.get("settings")) || {}; } catch {}
   const from = last(n) || (n.up && settings(n.up)) || kept;
-  return n.set = { model: from.model || "default", mode: from.mode || "default", agent: from.agent || "", effort: from.effort || "", toolset: from.toolset || "full" };
+  const model = from.model || "default", context = last(n) ? !last(n).noContext : n.up ? from.context : usesContext(model);
+  return n.set = { model, context, mode: from.mode || "default", agent: from.agent || "", effort: from.effort || "", toolset: from.toolset || "full" };
 }
 function change(n, key, value) {
   const set = settings(n); set[key] = value;
-  if (key === "model") { if (isGPT(value)) set.agent = ""; if (isLocal(value) && set.mode === "auto") set.mode = "default"; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
+  if (key === "context") store.set("no-context", JSON.stringify([...noContext().filter(m => m !== set.model), ...(value ? [] : [set.model])]));
+  if (key === "model") { set.context = usesContext(value); if (isGPT(value)) set.agent = ""; if (isLocal(value) && set.mode === "auto") set.mode = "default"; if (set.effort && !effortsOf(value).includes(set.effort)) set.effort = ""; }
   if (key !== "agent") store.set("settings", JSON.stringify({ ...settings(n), agent: "" }));
   fillForms(n);
 }
@@ -373,7 +378,7 @@ function composer(n) {
 // What the next message will use, and where the chat stands.
 const about = n => {
   const set = settings(n), t = last(n), size = n.turns.findLast(t => t.tokens)?.tokens;
-  const uses = [set.agent, modelName(set.model), MODES[set.mode] || set.mode];
+  const uses = [set.agent, modelName(set.model), MODES[set.mode] || set.mode, !set.context && "no shared context"];
   return !t ? [n.with ? "Combined chat" : n.up ? "New branch, knows everything up to here" : "New chat", ...uses].filter(Boolean).join(", ")
     : [...uses, n.part || plural(n.turns.length, "turn"), size && `${size < 1000 ? size : Math.round(size / 1000) + "k"} tokens of context`].filter(Boolean).join(", ");
 };
@@ -629,9 +634,9 @@ function fillTurn(el, n, t) {
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
   part("told", t.told ? JSON.stringify(t.told) : "-", box => {
-    box.hidden = !t.told; if (!t.told) return; const { every, everyFiles = [], box: inside, boxFiles = [], title } = t.told;
-    box.querySelector("summary").textContent = every || inside || everyFiles.length || boxFiles.length ? "Sent with your shared context" : "Told that the shared context is gone";
-    box.querySelector("div").innerHTML = [["Every chat", every, everyFiles], [title ? `Box “${title}”` : "Its box", inside, boxFiles]].filter(x => x[1] || x[2].length).map(([who, s, files]) => `<b>${esc(who)}</b>${s ? `<pre>${esc(s)}</pre>` : ""}<div class="files">${fileLinks(files)}</div>`).join("");
+    box.hidden = !t.told; if (!t.told) return; const { every, everyFiles = [], map: onMap, mapFiles = [], box: inside, boxFiles = [], title } = t.told;
+    box.querySelector("summary").textContent = every || onMap || inside || everyFiles.length || mapFiles.length || boxFiles.length ? "Sent with your shared context" : "Told that the shared context is gone";
+    box.querySelector("div").innerHTML = [["Every map", every, everyFiles], ["This map", onMap, mapFiles], [title ? `Box “${title}”` : "Its box", inside, boxFiles]].filter(x => x[1] || x[2].length).map(([who, s, files]) => `<b>${esc(who)}</b>${s ? `<pre>${esc(s)}</pre>` : ""}<div class="files">${fileLinks(files)}</div>`).join("");
   });
   part("joined", (t.with || []).map(w => w.from + !!w.done + !!byTurn(w.from)).join() || "-", box => {
     box.hidden = !t.with?.length; if (box.hidden) return;
@@ -1462,9 +1467,10 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { mapRenamed(e.map.id, e.map.title); homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [], notes: e.map.notes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
+  map(e) { mapRenamed(e.map.id, e.map.title); homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [], notes: e.map.notes || [] }); showUsage(e.usage); Guide.on.guide({ turns: e.guide || [] }); everyChat = { text: e.context || "", files: e.contextFiles || [] }; mapChat = { text: e.map.context || "", files: e.map.contextFiles || [] }; showContext(); showChats(e.chats || []); arrive(); },
   chats(e) { showChats(e.chats); },
   context({ text, files }) { everyChat = { text, files }; showContext(); },
+  mapContext({ text, files }) { mapChat = { text, files }; showContext(); },
   ...Guide.on, ...Notes.on,
   guideGo(e) {
     going = e; if (e.map === mapId) return arrive();
@@ -1619,6 +1625,8 @@ function fillOptions() {
   $("o-agent").title = catalog?.agents.find(a => a.name === set.agent)?.description || "";
   $("o-effort").innerHTML = options([["", "Default"], ...efforts.map(e => [e, e])], set.effort);
   $("o-toolset").options[0].textContent = `Everything set up in ${gpt ? "Codex" : "Claude Code"}`; $("o-toolset").value = set.toolset; showKeys();
+  $("o-context").checked = set.context;
+  $("o-context-why").textContent = `${set.context ? "This chat gets what you wrote under Context." : `This chat gets nothing new from Context.${before(optionsFor)?.knows ? " What it already got stays in its history." : ""}`} Also used for new chats with ${bareName(set.model)}.`;
   $("servers-of").textContent = `MCP servers in ${gpt ? "Codex" : "Claude Code"}`; $("servers-why").hidden = gpt; $("servers-why-codex").hidden = !gpt;
   const started = nodes.some(n => n.turns.length); $("o-folder").disabled = $("o-set").disabled = document.querySelector("[data-for=o-folder]").disabled = started;
   if (document.activeElement !== $("o-folder")) $("o-folder").value = folder;
@@ -1657,6 +1665,7 @@ for (const b of document.querySelectorAll(".choose[data-for]")) b.onclick = asyn
   const field = $(b.dataset.for);
   try { const { folder: to } = await api("pick", { from: field.value }); if (to) { field.value = to; if (field.id === "o-folder") $("options").querySelector("form").requestSubmit(); } } catch (e) { notice(e.message); }
 };
+$("o-context").onchange = e => { change(optionsFor, "context", e.target.checked); fillOptions(); };
 for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
 $("options-close").onclick = () => $("options").close();
 $("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalog(true); };
@@ -1989,12 +1998,13 @@ $("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-presse
 let drawing = false;
 function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
 
-/* ---------- shared context: what every chat, or every chat in a box, should know ---------- */
+/* ---------- shared context: what every chat, those on this map, or those in a box should know ---------- */
 
-let everyChat = { text: "", files: [] };
-const unsaved = new Map();                                 // "" for every chat, or a box id -> { text, files } not saved yet, kept when the window is closed
+let everyChat = { text: "", files: [] }, mapChat = { text: "", files: [] };      // on every map, and on this one
+const forMap = () => "map:" + mapId;
+const unsaved = new Map();                                 // "" for every map, "map:" and its id for one, or a box id -> { text, files } not saved yet, kept when the window is closed
 const hasContext = b => !!(b.context || b.files?.length);
-const savedContext = id => { if (!id) return everyChat; const b = boxes.find(b => b.id === id); return { text: b?.context || "", files: b?.files || [] }; };
+const savedContext = id => { if (!id) return everyChat; if (id === forMap()) return mapChat; const b = boxes.find(b => b.id === id); return { text: b?.context || "", files: b?.files || [] }; };
 const nowContext = id => unsaved.get(id) || savedContext(id);
 function editContext(id, change) {
   const d = { ...nowContext(id), ...change }, was = savedContext(id), ids = list => list.map(f => f.id || f.key).join();
@@ -2002,21 +2012,22 @@ function editContext(id, change) {
   if ($("context").open) fillContext($("context-for").value);
 }
 const sayContext = s => $("context-said").textContent = s;
-function openContext(id = "") { fillContext(id); sayContext(""); if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
+function openContext(id = forMap()) { fillContext(id); sayContext(""); if (!$("context").open) $("context").showModal(); $("context-text").focus(); }
 function fillContext(id) {
-  if (id && !boxes.some(b => b.id === id && !b.turnsOnly)) id = "";     // new prompts never start in a prompt box, so its context would reach nobody
+  if (id && !boxes.some(b => b.id === id && !b.turnsOnly)) id = forMap();     // new prompts never start in a prompt box, so its context would reach nobody
   const filled = x => { const c = savedContext(x); return c.text || c.files.length; };
   const name = (x, s) => `<option value="${esc(x)}">${esc(s)}${unsaved.has(x) ? " (not saved)" : filled(x) ? " ✓" : ""}</option>`;
-  $("context-for").innerHTML = name("", "Every chat, on every map") + boxes.filter(b => !b.turnsOnly).map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
+  $("context-for").innerHTML = name("", "Every chat, on all maps") + name(forMap(), `This map: ${$("maps").selectedOptions[0]?.textContent || "Untitled"}`) + boxes.filter(b => !b.turnsOnly).map(b => name(b.id, `Box: ${b.title || "Unnamed box"}`)).join("");
   $("context-for").value = id; const { text, files } = nowContext(id); if ($("context-text").value !== text) $("context-text").value = text;
   drawChips($("context-files"), files);
-  $("context-text").placeholder = id ? "What should the chats in this box know?" : "What should all your chats know? Facts, decisions, how you like answers…";
-  $("context-why").textContent = `${id ? "Chats in this box get this on top of what every chat gets." : "Every chat gets this."} They see a change with their next prompt.`;
+  const onMap = id === forMap();
+  $("context-text").placeholder = !id ? "What should all your chats know? About you, how you like answers…" : onMap ? "What should the chats on this map know? The project, facts, decisions…" : "What should the chats in this box know?";
+  $("context-why").textContent = `${!id ? "Chats on all your maps get this." : onMap ? "Only chats on this map get this, on top of what all maps get." : "Chats in this box get this on top of what all maps and this map get."} They see a change with their next prompt. Turn it off for a chat under Options.`;
   $("context-undo").hidden = !unsaved.has(id); $("context").querySelector(".send").disabled = !unsaved.has(id) || savingContext;
 }
 function showContext() {
-  $("to-context").classList.toggle("knows", !!everyChat.text || !!everyChat.files.length || boxes.some(hasContext));
-  for (const id of unsaved.keys()) if (id && !boxes.some(b => b.id === id)) unsaved.delete(id);
+  $("to-context").classList.toggle("knows", !!everyChat.text || !!everyChat.files.length || !!mapChat.text || !!mapChat.files.length || boxes.some(hasContext));
+  for (const id of unsaved.keys()) if (id && !id.startsWith("map:") && !boxes.some(b => b.id === id)) unsaved.delete(id);
   if ($("context").open) fillContext($("context-for").value);
 }
 function attachContext(list) {
@@ -2028,7 +2039,7 @@ function attachContext(list) {
     editContext(id, { files: [...nowContext(id).files, f] });
   }
 }
-$("to-context").onclick = () => openContext(view === "map" && picked && boxFor(picked)?.id || "");
+$("to-context").onclick = () => openContext(view === "map" && picked && boxFor(picked)?.id || undefined);
 $("context-close").onclick = () => $("context").close();
 $("context-for").onchange = e => { sayContext(""); fillContext(e.target.value); };
 $("context-text").oninput = e => { sayContext(""); editContext($("context-for").value, { text: e.target.value }); };
@@ -2047,11 +2058,12 @@ $("context").querySelector("form").onsubmit = async e => {
     const d = unsaved.get(id); if (!d || (id && map !== mapId)) return sayContext("");
     if (d.files.some(f => !f.id)) return sayContext("A file is still being added. Save again in a moment.");
     const files = d.files.map(f => f.id), text = d.text;
-    await (id ? api(`maps/${map}/box`, { box: id, context: text, files }) : api("context", { text, files }));
+    const onMap = id === "map:" + map;
+    await (!id ? api("context", { text, files }) : onMap ? api(`maps/${map}/context`, { text, files }) : api(`maps/${map}/box`, { box: id, context: text, files }));
     const saved = { text: text.trim(), files: d.files.map(({ key, done, ...f }) => f) };
-    if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = saved.text; b.files = saved.files; showBox(b); } } else everyChat = saved;
+    if (onMap) { if (map === mapId) mapChat = saved; } else if (id) { const b = boxes.find(b => b.id === id); if (b) { b.context = saved.text; b.files = saved.files; showBox(b); } } else everyChat = saved;
     if (unsaved.get(id) === d) unsaved.delete(id);
-    const n = nodes.filter(n => busy(n) && (!id || boxFor(n)?.id === id)).length;
+    const n = nodes.filter(n => busy(n) && settings(n).context && (!id || onMap || boxFor(n)?.id === id)).length;
     sayContext(`Saved.${n ? ` ${plural(n, "chat")} still working will get it with your next prompt there.` : ""}`);
   } catch (e) { sayContext(e instanceof TypeError ? "Not saved. Cannot reach the server." : `Not saved. ${e.message}`); }
   finally { savingContext = false; showContext(); }

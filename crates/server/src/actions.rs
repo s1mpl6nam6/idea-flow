@@ -104,6 +104,7 @@ pub fn act(app: &Shared, id: &str, action: &str, b: &Value) -> Done {
         "folder" => folder(app, st, id, b),
         "color" => color(app, st, id, b),
         "box" => change_box(app, st, id, b),
+        "context" => map_context(app, st, id, b),
         "undo-box" => undo_box(app, st, id, b),
         "note" => note(app, st, id, b),
         "highlight" => highlight(app, st, id, b),
@@ -180,7 +181,7 @@ fn prompt(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     let turn = Turn {
         id: uuid(), began: Some(began), before: Some(before), place: Some(place), quote: Some(text(&b["quote"], 20000)).filter(|q| !q.is_empty()), model: model.into(),
         mode: Some(if mode.is_empty() { "default" } else { mode }.into()), agent: Some(if run::by_claude(model) { agent } else { "" }.into()), effort: Some(s(b, "effort").into()),
-        toolset: Some(if toolset.is_empty() { "full" } else { toolset }.into()), at: Some(now()), files, with, color: last.as_ref().and_then(|t| t.color.clone()), frame: prev.and_then(|t| t.frame).filter(|id| m.frame(Some(id)).is_some_and(|b| !b.turns_only)), prompt, ..Default::default()
+        toolset: Some(if toolset.is_empty() { "full" } else { toolset }.into()), no_context: b["context"] == false, at: Some(now()), files, with, color: last.as_ref().and_then(|t| t.color.clone()), frame: prev.and_then(|t| t.frame).filter(|id| m.frame(Some(id)).is_some_and(|b| !b.turns_only)), prompt, ..Default::default()
     };
     let at = At { map: id.into(), node: node.into(), turn: turn.id.clone() };
     if let Some(t) = &last { app.see(st, id, std::slice::from_ref(&t.id)); } // replying to it means it was read
@@ -277,6 +278,20 @@ fn color(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
 
 /// Makes a box around turns (`add`), or changes one: puts turns in or takes them `out`, sets its looks, or removes it
 /// (`gone`), which leaves the chats alone. A turn is in one box at most, and a box without turns goes away.
+/// Changes what every chat on this map should know.
+fn map_context(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
+    need(b["text"].is_string(), "Expected text.")?;
+    let text = good_context(s(b, "text"))?;
+    let files = if yes(b, "files") { Some(good_shared(app, &b["files"])?) } else { None };
+    let m = st.maps.get_mut(id).unwrap();
+    m.context = text;
+    if let Some(f) = files { m.context_files = f; }
+    let data = json!({ "type": "mapContext", "text": m.context, "files": m.context_files });
+    app.save(st, id, false);
+    app.tell(st, id, data);
+    ok()
+}
+
 /// Returns the change, which `undo_box` takes back.
 fn change_box(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
     let frame = s(b, "box");
