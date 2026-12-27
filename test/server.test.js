@@ -801,6 +801,38 @@ test("one connection carries every pane of a window, each with its own map", { s
   const top = await fetch(base + "/"); assert.match(await top.text(), /panes\.js/); assert.match(top.headers.get("content-security-policy"), /frame-ancestors 'self'/);
 });
 
+test("a terminal in a pane runs the person's shell, outlives a reload and ends with its pane", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const from = { origin: new URL(base).origin }, term = (url, body) => post("terminal" + url, body, from), folder = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "shell-")));
+  const about = async id => (await fetch(`${base}/api/terminal/${id}`)).json();
+  const until = async (f, what) => { for (let i = 0; i < 200; i++) { const x = await f(); if (x) return x; await new Promise(r => setTimeout(r, 40)); } throw Error("never: " + what); };
+  // A window with one page, and what the terminal in it shows.
+  const open = async (win, page, id) => {
+    const ctl = new AbortController(), w = { text: "", types: [], close: () => ctl.abort() }, r = await fetch(`${base}/api/window/${win}`, { signal: ctl.signal });
+    (async () => { let buf = ""; const dec = new TextDecoder(); try { for await (const c of r.body) { buf += dec.decode(c, { stream: true }); const parts = buf.split("\n\n"); buf = parts.pop(); for (const p of parts) { const m = /^event: (.*)\ndata: (.*)$/s.exec(p); if (!m || m[1] !== page) continue; const d = JSON.parse(m[2]); w.types.push(d.type); if (d.type === "all") w.text = ""; if (d.data) w.text += Buffer.from(d.data, "base64"); } } } catch {} })();
+    const { code } = await post("window/" + win, { page, terminal: id }); return Object.assign(w, { code });
+  };
+  assert.equal((await post("terminal", {})).code, 403, "only a page may open one");
+  const { id, code } = await term("", { folder, cols: 91, rows: 23 }); assert.equal(code, 200);
+  const a = await open("t1", "a", id); assert.equal(a.code, 200); assert.equal(a.types[0] ?? "all", "all");
+  await term(`/${id}/input`, { data: "echo si''ze $(stty size) $TERM; mkdir -p inner; cd inner\r" });
+  await until(() => a.text.includes("size 23 91 xterm-256color"), "its size");
+  await until(async () => (await about(id)).folder === path.join(folder, "inner"), "the folder it is in");
+  await term(`/${id}/size`, { cols: 100, rows: 30 }); await term(`/${id}/input`, { data: "echo no''w $(stty size)\r" }); await until(() => a.text.includes("now 30 100"), "its new size");
+  // One split from it starts where it is, and knows what runs in it.
+  const { id: two } = await term("", { like: id }); await until(async () => (await about(two)).folder === path.join(folder, "inner"), "the same folder");
+  assert.equal((await about(two)).program, null); await term(`/${two}/input`, { data: "sleep 60\r" }); await until(async () => (await about(two)).program === "sleep", "what runs");
+  // A reload: the page gets all of it again and nothing twice.
+  a.close(); const b = await open("t2", "b", id); await until(() => b.text.includes("size 23 91") && b.text.includes("now 30 100"), "the text from before");
+  // A flood does not hold up the shell. The page is told to start over.
+  await term(`/${id}/input`, { data: "head -c 6000000 /dev/zero | tr '\\0' x; echo; echo do''ne\r" }); await until(() => b.types.includes("behind"), "behind");
+  await until(async () => { await post("window/t2", { page: "b", terminal: id }); await new Promise(r => setTimeout(r, 100)); return b.text.includes("done"); }, "the end of a flood");
+  assert.ok(b.text.length < 3e6);
+  await term(`/${id}/input`, { data: "exit\r" }); await until(() => b.types.includes("end"), "the end"); assert.equal((await term(`/${id}/input`, { data: "x" })).code, 404); assert.equal((await post("window/t2", { page: "b", terminal: id })).code, 404);
+  assert.equal((await term(`/${two}/close`)).code, 200); await until(async () => (await about(two)).error, "closed"); b.close();
+  // From a map it starts in the folder of the map.
+  const { id: map } = await post("maps"), { id: three } = await term("", { map, folder: "/nowhere" }); assert.equal((await about(three)).folder, fs.realpathSync(tmp)); await term(`/${three}/close`);
+});
+
 test("phone pairing is single-use and isolated from desktop controls", { skip: !process.env.BLUETREE_SERVER }, async () => {
   const host = "mac.example.ts.net:8443", origin = "https://" + host;
   const manage = action => post("phone", { action, host }, { origin: new URL(base).origin });
@@ -830,6 +862,8 @@ test("phone pairing is single-use and isolated from desktop controls", { skip: !
     assert.equal((await request("/api/maps", session)).status, 200);
     assert.doesNotMatch((await request("/", session)).text, /panes\.js/, "a phone gets one page without panes");
     assert.equal((await request("/api/phone", session, "{}")).status, 403);
+    assert.equal((await request("/api/terminal", session, "{}")).status, 403);
+    assert.equal((await request("/api/window/w1", session, "{}")).status, 403);
     assert.equal((await request("/api/saved", session, "{}")).status, 403);
     assert.ok(JSON.parse((await request("/api/push", session, "{}")).text).key);
     const next = await manage("pair");

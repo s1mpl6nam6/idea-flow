@@ -298,6 +298,7 @@ fn busy(server: &Shared) -> bool {
         || !state.running.is_empty()
         || state.guide.busy()
         || server.teleports.busy()
+        || server.shells.busy() > 0
 }
 
 fn restart_choice(app: &AppHandle, previous: bool) {

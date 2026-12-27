@@ -24,6 +24,7 @@ mod proc;
 mod project;
 mod run;
 mod sessions;
+mod shells;
 mod state;
 mod teleport;
 mod trees;

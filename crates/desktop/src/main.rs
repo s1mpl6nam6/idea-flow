@@ -195,7 +195,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let edit = Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::undo(app, None)?, &PredefinedMenuItem::redo(app, None)?, &line()?, &PredefinedMenuItem::cut(app, None)?, &PredefinedMenuItem::copy(app, None)?, &PredefinedMenuItem::paste(app, None)?, &PredefinedMenuItem::select_all(app, None)?])?;
     let view = Submenu::with_items(app, "View", true, &[&item("reload", "Reload", Some("CmdOrCtrl+R"))?, &item("browser", "Open in Browser", None)?, &item("data", "Show Data Folder", None)?, &line()?, &item("tools", "Developer Tools", Some("CmdOrCtrl+Alt+I"))?])?;
     // The page listens for the keys (Ctrl+A and then another), which a menu cannot show as a shortcut.
-    let window = Submenu::with_items(app, "Window", true, &[&item("pane-right", "Split Side by Side", None)?, &item("pane-down", "Split Stacked", None)?, &item("pane-next", "Next Pane", None)?, &item("pane-zoom", "Zoom Pane", None)?, &item("pane-close", "Close Pane", None)?, &line()?, &PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?, &PredefinedMenuItem::close_window(app, None)?])?;
+    let window = Submenu::with_items(app, "Window", true, &[&item("pane-right", "Split Side by Side", None)?, &item("pane-down", "Split Stacked", None)?, &item("pane-terminal-right", "Terminal Beside", None)?, &item("pane-terminal-down", "Terminal Below", None)?, &item("pane-next", "Next Pane", None)?, &item("pane-zoom", "Zoom Pane", None)?, &item("pane-close", "Close Pane", None)?, &line()?, &PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?, &PredefinedMenuItem::close_window(app, None)?])?;
     m.append_items(&[&first, &edit, &view, &window])?;
     Ok(m)
 }
@@ -215,13 +215,17 @@ fn chosen(app: &AppHandle, what: &str) {
         _ => {}
     }
 }
-/// Asks first if that would stop chats.
+/// Asks first if that would stop chats or programs in terminals.
 fn quit(app: &AppHandle) {
     let busy = app.try_state::<Shared>().map_or(0, |s| s.status.borrow().iter().filter(|c| works(c)).count());
-    if busy == 0 { return app.exit(0) }
+    let programs = app.try_state::<Shared>().map_or(0, |s| s.shells.busy());
+    if busy + programs == 0 { return app.exit(0) }
     let handle = app.clone();
     front(app);
-    let mut ask = app.dialog().message(format!("{} still working. Quitting stops {}. What was written so far is kept.", if busy == 1 { "A chat is".into() } else { format!("{busy} chats are") }, if busy == 1 { "it" } else { "them" }))
+    let mut ask = app.dialog().message([
+        (busy > 0).then(|| format!("{} still working. Quitting stops {}. What was written so far is kept.", if busy == 1 { "A chat is".into() } else { format!("{busy} chats are") }, if busy == 1 { "it" } else { "them" })),
+        (programs > 0).then(|| format!("{} still running a program. Quitting ends it.", if programs == 1 { "A terminal is".into() } else { format!("{programs} terminals are") })),
+    ].into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
         .title(format!("Quit {NAME}?")).kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()));
     if let Some(w) = app.get_webview_window("main") { ask = ask.parent(&w); }
     ask.show(move |yes| if yes { handle.exit(0); });

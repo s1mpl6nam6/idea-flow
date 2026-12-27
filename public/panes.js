@@ -1,5 +1,5 @@
 // The window: one or more panes, split as in tmux. Each pane is a frame with the whole page (index.html), so it has its
-// own map, view and camera. Frames never move within the document, since that would load them again. They are placed over
+// own map, view and camera, or a terminal (terminal.html). Frames never move within the document, since that would load them again. They are placed over
 // each other's edges by coordinates instead.
 window.Panes = (() => {
   const $ = id => document.getElementById(id);
@@ -12,6 +12,7 @@ window.Panes = (() => {
   /* what is saved. Every pane has its own copy of these, and the plain name has the latest of any */
 
   const OWN = new Set(["map", "focus", "focus-turn", "guide", "view"]), own = (id, k) => `pane:${id}:${k}`;
+  const isTerm = id => store.get(own(id, "kind")) === "terminal";
   const storeOf = id => ({
     get: k => OWN.has(k) ? store.get(own(id, k)) ?? store.get(k) : store.get(k),
     set(k, v) {
@@ -49,7 +50,11 @@ window.Panes = (() => {
   const lines = [];                                        // the divider elements, used again so that one can be held
   function layout() {
     const many = panes.size > 1, list = place(tree, whole(), []);
-    document.body.classList.toggle("split", many); document.body.classList.toggle("bare", store.get("bare") === "1");
+    const maps = [...panes.keys()].filter(id => !isTerm(id));
+    // Without a map in sight only the title bar has buttons.
+    document.body.classList.toggle("split", many || !maps.length); document.body.classList.toggle("bare", maps.length > 0 && store.get("bare") === "1");
+    // The status of all chats is in the map closest to the bottom left corner.
+    const low = id => { const r = rects.get(id); return r.y + r.h; }, corner = zoomed ? active : maps.sort((a, b) => low(b) - low(a) || rects.get(a).x - rects.get(b).x)[0];
     while (lines.length < list.length) lines.push(divider());
     lines.forEach((el, i) => {
       const d = el.now = list[i]; el.hidden = !d || zoomed; if (!d) return;
@@ -62,7 +67,7 @@ window.Panes = (() => {
       const zoom = p.el.querySelector("[data-run=zoom]"); zoom.ariaPressed = big;
       p.el.querySelector("b").textContent = p.id; p.el.querySelector(".name").textContent = p.name + (big ? ` (zoomed, ${panes.size - 1} more)` : "");
       p.el.ariaLabel = p.frame.title = `Pane ${p.id}${p.name ? ": " + p.name : ""}`;
-      const now = { many, corner: zoomed ? on : r.x === 0 && r.y + r.h >= innerHeight - 1, shown: !zoomed || on }, was = JSON.stringify(now);
+      const now = { many, corner: p.id === corner, shown: !zoomed || on }, was = JSON.stringify(now);
       if (p.page && p.placed !== was) { p.placed = was; p.page.placed(now); }
     });
   }
@@ -79,25 +84,37 @@ window.Panes = (() => {
     panes.get(active)?.page?.leave();
     active = id; zoomed = false; save(); layout();
   }
-  function split(way, id) {
+  // kind = "terminal" or "map". Without it the new pane is like the one that is split.
+  function split(way, id, kind = isTerm(id) ? "terminal" : "map") {
     const side = way === "|" ? "w" : "h"; zoomed = false;
     if (rects.get(id)[side] < MIN[side] * 2 + GAP) { layout(); return say("There is no room to split this pane."); }
     let n = 1; while (panes.has(String(n))) n++;
     // The new pane opens on the map, at the chat this one is on.
     const made = String(n), at = panes.get(id).page?.at() || {}, from = storeOf(id);
     for (const [k, v] of Object.entries({ map: at.map || from.get("map"), focus: at.focus || from.get("focus"), "focus-turn": at.turn ?? from.get("focus-turn"), guide: "", view: "map" })) store.set(own(made, k), v ?? "");
+    // A shell starts in the folder of the terminal, chat or map it is split from.
+    for (const [k, v] of Object.entries({ kind, term: "", folder: "", start: JSON.stringify(at.terminal ? { like: at.terminal, map: from.get("map") } : { map: at.map, turn: at.turn }) })) store.set(own(made, k), v);
     tree = edit(tree, id, { way, at: 0.5, a: id, b: made });
     add(made); use(made);
   }
-  async function close(id) {
-    if (panes.size < 2) return say("This is the only pane.");
-    const p = panes.get(id);
-    if (p.page?.unsent()) {
+  // sure = do not ask. A terminal that is the last pane makes room for a map.
+  async function close(id, sure = false) {
+    if (panes.size < 2 && !isTerm(id)) return say("This is the only pane.");
+    const p = panes.get(id), lost = !sure && await p.page?.unsent(); if (!panes.has(id)) return;
+    if (lost) {
       const ask = $("unsent"); if (ask.open) return;
+      const [title, text, does] = isTerm(id) ? ["Close this terminal?", `${lost} is still running in it. Closing the terminal ends that.`, "Close terminal"]
+        : ["Close this pane?", "It has something you wrote and did not send or save. Closing the pane discards that. The chats stay.", "Close pane"];
+      $("unsent-title").textContent = title; ask.querySelector("p").textContent = text; ask.querySelector(".send").textContent = does;
       ask.returnValue = ""; ask.showModal(); await new Promise(r => ask.addEventListener("close", r, { once: true }));
       if (ask.returnValue !== "close" || !panes.has(id)) return;
     }
     if (p.listens) forget(p.listens);
+    if (isTerm(id)) {
+      const shell = store.get(own(id, "term")); store.set(own(id, "term"), ""); store.set(own(id, "kind"), "map");
+      if (shell && !sure) fetch(`/api/terminal/${shell}/close`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}", keepalive: true }).catch(() => {});
+      if (panes.size < 2) { p.page = p.listens = null; p.name = ""; fill(p); return layout(); }
+    }
     panes.delete(id); rects.delete(id); p.el.remove(); tree = without(tree, id);
     if (id === active) { active = null; use([...panes.values()].sort((a, b) => b.used - a.used)[0].id); }
     if (panes.size < 2) zoomed = false;
@@ -123,16 +140,30 @@ window.Panes = (() => {
     const d = near.findLast(d => ids(d.t.a).includes(active)) || near.at(-1); setSplit(d, d.size * d.t.at + sign * STEP);
   }
   // Every command, from the keyboard, the buttons and the menus of the desktop app.
+  const KEYS = { "|": "right", "-": "down", "\\": "other-right", _: "other-down", x: "close", z: "zoom", o: "next" };
+  // What a key after Ctrl+A does to the window, if anything.
+  function key(e) {
+    if (e.metaKey) return null;
+    const way = /^Arrow/.test(e.key) && e.key.slice(5).toLowerCase();
+    // With Shift the arrows move through the tree of a map. Without it they do too while there is only one pane.
+    if (way) return e.ctrlKey || e.shiftKey || panes.size < 2 ? null : (e.altKey ? "grow-" : "go-") + way;
+    const k = e.key.toLowerCase(); return /[|\\_-]/.test(k) || !(e.ctrlKey || e.altKey) ? Object.hasOwn(KEYS, k) && KEYS[k] : null;
+  }
   async function run(what, byKey = false, id = active) {
-    const [does, way] = what.split("-");
-    if (does === "right" || does === "down") split(does === "right" ? "|" : "-", id);
+    const [does, way] = what.split("-"), moves = does === "go" || does === "grow";
+    if (does === "terminal" || does === "map") {
+      // Without a way, along the longer side.
+      const r = rects.get(id); split((way || (r.w > r.h * 1.4 ? "right" : "down")) === "right" ? "|" : "-", id, does);
+    }
+    else if (does === "other") return run((isTerm(id) ? "map" : "terminal") + (way ? "-" + way : ""), byKey, id);
+    else if (does === "right" || does === "down") split(does === "right" ? "|" : "-", id);
     else if (does === "close") await close(id);
     else if (does === "zoom") { if (panes.size > 1) { const to = !(zoomed && id === active); use(id); zoomed = to; layout(); } else say("This is the only pane."); }
     else if (does === "next") { const all = ids(tree); use(all[(all.indexOf(active) + 1) % all.length]); }
     else if (does === "go") { const to = beside(way); if (to) use(to); }
     else if (does === "grow") grow(way);
     give();
-    if (byKey && way && panes.size > 1) panes.get(active).page?.again();
+    if (byKey && moves && panes.size > 1) panes.get(active).page?.again();
   }
 
   /* moving things with the pointer */
@@ -183,17 +214,22 @@ window.Panes = (() => {
   /* a pane */
 
   const button = (what, name, key, path) => `<button class="tool" data-run="${what}" aria-label="${name}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${path}"/></svg><span class="tip" aria-hidden="true">${name}<kbd>Ctrl+A, ${key}</kbd></span></button>`;
+  const other = term => term ? button("map", "Open a map", "\\ or _", "M3 3.5h6v4H3zM11 12.5h6v4h-6zM6 7.5v7h5") : button("terminal", "Open a terminal", "\\ or _", "M2.5 3.5h15v13h-15zM5.5 7l3 3-3 3M10.5 13h4");
   const BUTTONS = button("right", "Split side by side", "|", "M2.5 3.5h15v13h-15zM10 3.5v13") + button("down", "Split stacked", "-", "M2.5 3.5h15v13h-15zM2.5 10h15")
     + button("zoom", "Zoom", "Z", "M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5") + button("close", "Close pane", "X", "M4.5 4.5l11 11M15.5 4.5l-11 11");
   function add(id) {
     const el = document.createElement("section"), p = { id, el, name: "", used: ++clock, page: null }; el.className = "pane";
-    el.innerHTML = `<header><b></b><span class="name"></span><div>${BUTTONS}</div></header><iframe allow="clipboard-read; clipboard-write; fullscreen"></iframe>`;
+    el.innerHTML = `<header><b></b><span class="name"></span><div></div></header><iframe allow="clipboard-read; clipboard-write; fullscreen"></iframe>`;
     p.frame = el.querySelector("iframe"); panes.set(id, p);
     const bar = el.querySelector("header");
     bar.onpointerdown = e => { if (e.button || e.target.closest("button")) return; use(id); drag(p, bar, e); };
     bar.ondblclick = e => { if (!e.target.closest("button")) run("zoom", false, id); };
     bar.onclick = e => { const b = e.target.closest("button"); if (b) run(b.dataset.run, false, id); };
-    $("panes").append(el); p.frame.src = "/index.html"; return p;
+    $("panes").append(el); fill(p); return p;
+  }
+  function fill(p) {
+    const term = isTerm(p.id); p.el.querySelector("header>div").innerHTML = other(term) + BUTTONS;
+    p.frame.src = term ? "/terminal.html" : "/index.html";
   }
   // What the page in a frame gets to talk to the window with.
   function of(win) {
@@ -201,7 +237,7 @@ window.Panes = (() => {
     if (p.listens) forget(p.listens);                      // the frame was loaded again
     p.page = p.placed = null; const { id } = p;
     return {
-      store: storeOf(id), run, active: () => active === id, many: () => panes.size > 1, shown: () => !zoomed || active === id,
+      store: storeOf(id), own: { get: k => store.get(own(id, k)), set: (k, v) => store.set(own(id, k), v) }, run, key, active: () => active === id, many: () => panes.size > 1, shown: () => !zoomed || active === id,
       startsOn: () => panes.size > 1 ? store.get(own(id, "view")) : "read",
       join(page) { p.page = page; layout(); if (id === active) give(); },
       named(name) { if (p.name !== name) { p.name = name; layout(); } },
@@ -209,21 +245,24 @@ window.Panes = (() => {
       entered() { use(id); },
       // The keyboard may have gone into a drawing or page inside another pane, which does not tell us.
       left() { setTimeout(() => { const o = [...panes.values()].find(o => o.frame === document.activeElement); if (o && o.id !== active) use(o.id); }); },
-      listen(page, map, take, gone) { p.listens = page; return listen(page, map, take, gone); },
+      // what = { map } or { terminal }, with an id
+      listen(page, what, take, gone) { p.listens = page; return listen(page, what, take, gone); },
+      ended() { close(id, true).then(give); },
+      toggleBare() { store.set("bare", store.get("bare") === "1" ? "" : "1"); for (const o of panes.values()) o.page?.changed("bare"); layout(); },
     };
   }
 
   /* live updates: one connection for all panes, since a browser keeps only about six open to one address */
 
   const WINDOW = "w" + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
-  const heard = new Map(), due = new Set();                // page -> { map, take, gone, on }, and the pages whose map the server has yet to be told
+  const heard = new Map(), due = new Set();                // page -> { what, take, gone, on }, and the pages whose map or terminal the server has yet to be told
   let source = null, up = false, asking = false, wired = new Set();
   function hear(page) {
     if (!source || wired.has(page)) return; wired.add(page);
     source.addEventListener(page, e => {
       const h = heard.get(page), d = JSON.parse(e.data); if (!h) return;
-      if (d.type === "map") h.on = d.map.id === h.map;
-      if (h.on) h.take(d);                                 // until then it is still about the map before
+      if (d.type === "map") h.on = d.map.id === h.what.map; if (d.type === "all") h.on = d.id === h.what.terminal;
+      if (h.on) h.take(d);                                 // until then it is still about the one before
     });
   }
   function connect() {
@@ -237,15 +276,15 @@ window.Panes = (() => {
     await null;                                            // a page that changes maps stops and starts at once
     while (up && due.size) {
       const [page] = due, h = heard.get(page); due.delete(page);
-      const code = await fetch("/api/window/" + WINDOW, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ page, map: h?.map || "" }) }).then(r => r.status, () => 0);
+      const code = await fetch("/api/window/" + WINDOW, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ page, ...h?.what }) }).then(r => r.status, () => 0);
       if (code === 404 && h && heard.get(page) === h) h.gone();
     }
     asking = false;
   }
-  function listen(page, map, take, gone) {
-    const h = { map, take, gone, on: false }; heard.set(page, h); hear(page);
+  function listen(page, what, take, gone) {
+    const h = { what, take, gone, on: false }; heard.set(page, h); hear(page);
     due.add(page); if (!source) connect(); ask();
-    return { close() { if (heard.get(page) === h) forget(page); } };
+    return { again() { if (heard.get(page) === h) { due.add(page); ask(); } }, close() { if (heard.get(page) === h) forget(page); } };
   }
   function forget(page) { heard.delete(page); due.add(page); ask(); }
 

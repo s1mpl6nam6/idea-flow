@@ -1589,7 +1589,7 @@ function openMap(id) {
   stream?.close(); store.set("map", id); catalog = codex = null;
   $("maps").value = id; $("manage-maps").disabled = !$("maps").value; namePane();
   const take = d => onEvent[d.type]?.(d);
-  if (pane) { stream = pane.listen(PAGE_ID, id, take, () => listMaps().catch(e => notice(e.message))); return; }
+  if (pane) { stream = pane.listen(PAGE_ID, { map: id }, take, () => listMaps().catch(e => notice(e.message))); return; }
   stream = new EventSource(`/api/maps/${id}/events?page=${PAGE_ID}`);
   stream.onmessage = e => take(JSON.parse(e.data));
 }
@@ -2119,17 +2119,10 @@ addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(f
 // As in tmux: Ctrl+A makes the next key a command. Pressing it twice does what Ctrl+A does without this page.
 // After a move, more moves need no Ctrl+A for a moment. In a text field only the arrow keys do that, so letters can be typed.
 const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft: "left", h: "left", arrowright: "right", l: "right" };
-// In a window with panes, some keys are for the window: what they do is in run() in panes.js.
-const PANE_KEYS = { "|": "right", "-": "down", x: "close", z: "zoom", o: "next" };
-function forWindow(e) {
-  if (!pane || e.metaKey) return null;
-  const way = /^Arrow/.test(e.key) && e.key.slice(5).toLowerCase();
-  // With Shift the arrows move through the tree. Without it they do too while there is only one pane.
-  if (way) return e.ctrlKey || e.shiftKey || !pane.many() ? null : (e.altKey ? "grow-" : "go-") + way;
-  const key = e.key.toLowerCase(); return /[|-]/.test(key) || !(e.ctrlKey || e.altKey) ? Object.hasOwn(PANE_KEYS, key) && PANE_KEYS[key] : null;
-}
+// In a window with panes, some keys are for the window: see key() and run() in panes.js.
+const forWindow = e => pane ? pane.key(e) : null;
 const moveHint = () => pane?.many() ? "⇧↑↓←→ move" : "↑↓←→ move";
-const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "b buttons", moveHint(), ...(pane ? ["| - split"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
+const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
 const AGAIN = 700;
 let prefixed = false, moving = 0, inWindow = false;        // moving = the timer that ends a series of moves, which are between panes if inWindow
 let typedIn = null;                                        // the field with the cursor, once something was typed in it

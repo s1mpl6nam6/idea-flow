@@ -3,7 +3,7 @@
 use crate::files::{MAX, SHELF};
 use crate::state::*;
 use crate::util::*;
-use crate::{actions, bring, claude, codex, commands, guide, keys, ollama, run, sessions, teleport};
+use crate::{actions, bring, claude, codex, commands, guide, keys, ollama, run, sessions, shells, teleport};
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
@@ -74,7 +74,7 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     // The guide's tools. Its Claude Code finds the secret address in a file only this user can read.
     let mobile = req.extensions().get::<crate::phone::Remote>().is_some();
     if mobile {
-        need_or(api != "mcp" && !matches!(kind.as_str(), "phone" | "pick" | "bring"), 403, "Use Bluetree on the Mac.")?;
+        need_or(api != "mcp" && !matches!(kind.as_str(), "phone" | "pick" | "bring" | "terminal" | "window"), 403, "Use Bluetree on the Mac.")?;
         if path == "/api/push" && post {
             return good(crate::phone::push(&app, body(req).await?)?);
         }
@@ -165,6 +165,13 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
             let b = body(req).await?;
             return good(teleport::act(&app, job, &action, b).await?);
         }
+        // The person's own shell, for a pane of the window.
+        ("terminal", true) => {
+            need_or(!origin.is_empty(), 403, "Not allowed.")?;
+            let b = body(req).await?;
+            return good(aside(move || if id.is_empty() { shells::open(&app, &b) } else { shells::act(app.shells.get(&id)?, &action, &b) }).await?);
+        }
+        ("terminal", false) if get => return good(aside(move || Ok(app.shells.get(&id)?.about())).await?),
         // A browser keeps only about six connections to one address open, so all panes of a window share this one.
         ("window", false) if get => {
             need(good_id(&id), "Bad id.")?;
@@ -178,9 +185,10 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
                 let st = &mut *app.state.lock();
                 st.windows.retain(|_, w| w.0 != who);
                 st.listeners.retain(|l| l.id != who);
+                app.shells.leave(who, None);
             }));
         }
-        // Which map a pane of that window shows from now on, or none.
+        // Which map or terminal a pane of that window shows from now on, or none.
         ("window", true) => {
             let b = body(req).await?;
             let (page, map) = (s(&b, "page").to_string(), s(&b, "map").to_string());
@@ -188,7 +196,9 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
             let st = &mut *app.state.lock();
             let (who, tx) = st.windows.get(&id).cloned().ok_or_else(|| Refused::new(410, "That window is closed."))?;
             st.listeners.retain(|l| l.id != who || l.page.as_ref() != Some(&page));
-            if !map.is_empty() { listen(&app, st, Listener { id: who, map, page: Some(page), tx, named: true })?; }
+            app.shells.leave(who, Some(&page));
+            if yes(&b, "terminal") { app.shells.get(s(&b, "terminal"))?.watch(who, &page, tx); }
+            else if !map.is_empty() { listen(&app, st, Listener { id: who, map, page: Some(page), tx, named: true })?; }
             return good(json!({ "ok": true }));
         }
         ("maps", _) => {}

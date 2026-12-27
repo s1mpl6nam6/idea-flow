@@ -240,6 +240,7 @@ Split the window to see several maps, or several views of one map, at the same t
 | --- | --- |
 | `\|` | splits the pane in two, side by side |
 | `-` | splits the pane in two, one above the other |
+| `\` and `_` | split the same two ways, and open a [terminal](#terminals) beside or below a map, or a map beside or below a terminal |
 | ↑ ↓ ← → | goes to the pane on that side. At the edge of the window it goes on at the other side |
 | Alt+↑ ↓ ← → (Option on a Mac) | moves the divider beside the pane |
 | `o` | goes to the next pane |
@@ -261,6 +262,20 @@ In the desktop app these commands are also in the Window menu.
 A new pane opens on the same map, at the chat you were on. Choose another map in the pane's own list. Each pane has its own map, view, zoom, open cards and [guide](#the-guide) panel. Changes to chats, boxes and notes appear in every pane that shows the map, and so do archived, split and joined cards. The pane with the amber border has the keyboard. The status of all chats is shown once, in the bottom left corner of the window.
 
 Closing a pane does not stop its chats. If you wrote something there and did not send it, Bluetree asks first. Panes come back the way they were when you open the app again. A pane can be as small as 320 by 260 pixels. Panes need the desktop app or its Rust server, and a phone shows one page.
+
+### Terminals
+
+A pane can also be a terminal with your own shell. Press Ctrl+A, then `\` for one beside the map or `_` for one below it. These are the keys of `|` and `-` with Shift the other way around. The split menu, the title bar of a pane and the Window menu of the desktop app open one too.
+
+- **Where it starts:** in the folder the chat works in, also when that is a [worktree](#worktrees), or else in the folder of the map.
+- **From a terminal,** `|` and `-` open another terminal in the folder that one is in now.
+- **The title bar** shows what is running and the folder.
+- **Ctrl+A twice** sends Ctrl+A to the shell, where it goes to the start of the line. On a Mac, Cmd+← and Cmd+→ go to the start and end of the line, Cmd+Backspace deletes back to its start, and Cmd+K clears the terminal.
+- **Closing:** `exit` closes the pane, and so does Ctrl+A `x`, which asks first if a program is still running. When the last pane is a terminal and closes, a map takes its place.
+- **A reload,** or closing the window of the desktop app, leaves shells and their programs running. The last 2 MB of what each wrote is kept, and you can scroll back 10,000 lines.
+- **Quitting Bluetree** ends them, and asks first if a program is running. When you open Bluetree again, a new shell starts in the same folder.
+
+Chats do not see your terminals. A paired phone cannot open or see them.
 
 ## Keyboard commands
 

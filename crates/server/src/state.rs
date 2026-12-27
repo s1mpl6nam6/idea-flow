@@ -126,6 +126,8 @@ pub struct App {
     /// Lets the person choose a folder in a window of the system. Only the desktop app has one.
     pub picker: OnceLock<Picker>,
     pub teleports: crate::teleport::Jobs,
+    /// Terminals in panes.
+    pub shells: crate::shells::Shells,
     pub catalogs: crate::claude::Catalogs,
     pub codex: crate::codex::Known,
     /// For work that starts on a thread of its own, such as the one of the desktop app's menus.
@@ -176,7 +178,7 @@ impl App {
             let used = st.every.files.iter().chain(st.maps.values().flat_map(|m| m.context_files.iter().chain(m.boxes.iter().flat_map(|b| b.files.iter())).chain(m.turns().flat_map(|t| t.told_files())))).map(|f| f.id.clone()).collect();
             files.clean(SHELF, &used);
         }
-        Ok(Arc::new(App { phone: Default::default(), config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), teleports: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))
+        Ok(Arc::new(App { phone: Default::default(), config, files, keys: Keys::default(), port: OnceLock::new(), state: Mutex::new(st), requests: Default::default(), status: watch::channel(vec![]).0, picker: OnceLock::new(), teleports: Default::default(), shells: Default::default(), catalogs: Default::default(), codex: Default::default(), work: tokio::runtime::Handle::current(), _lock: lock }))
     }
 
     pub fn hosts(&self) -> [String; 2] { let p = self.port.get().copied().unwrap_or(0); [format!("localhost:{p}"), format!("127.0.0.1:{p}")] }
@@ -291,6 +293,7 @@ impl App {
         for j in st.jobs.values() { match j { Job::Claude(j) => j.kill(), Job::Codex(j) => j.kill(), Job::Brief { stop, .. } => { stop.send_replace(true); } } }
         st.guide.stop();
         self.teleports.stop_all();
+        self.shells.stop_all();
         let busy: Vec<String> = st.maps.values().filter(|m| m.nodes.iter().any(|n| n.turns.last().is_some_and(Turn::running))).map(|m| m.id.clone()).collect();
         for m in busy { self.save(st, &m, false); }
         crate::proc::end_all();
