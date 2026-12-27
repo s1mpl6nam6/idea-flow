@@ -1,6 +1,6 @@
-//! What the person wants chats to know: text and files for every chat, and for each box. It travels with a prompt, since
+//! What the person wants chats to know: text and files for every chat, for those on one map, and for each box. It travels with a prompt, since
 //! Claude Code keeps the instructions a chat began with, and only when it differs from what that chat was last given.
-use crate::model::{File, Frame, Knows, Told};
+use crate::model::{File, Frame, Knows, Map, Told};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 
@@ -18,13 +18,13 @@ pub struct News { pub knows: Knows, pub told: Option<Told>, pub note: Option<Str
 
 /// `knows` = marks of the versions a chat already has, and the files it was given at any time.
 /// `show` gets the files it was not given yet and the ones it has, and returns a line on each by id.
-pub fn news(knows: Option<&Knows>, every: &Every, frame: Option<&Frame>, show: impl FnOnce(&[File], &[File]) -> HashMap<String, String>) -> News {
+pub fn news(knows: Option<&Knows>, every: &Every, map: &Map, frame: Option<&Frame>, show: impl FnOnce(&[File], &[File]) -> HashMap<String, String>) -> News {
     let none = Knows::default();
     let knows = knows.unwrap_or(&none);
     let (text, files) = frame.map(|b| (b.context.as_str(), b.files.as_slice())).unwrap_or_default();
-    let mut now = Knows { every: mark(&every.text, &every.files), frame: mark(text, files), files: knows.files.clone() };
-    if now.every == knows.every && now.frame == knows.frame { return News { knows: now, told: None, note: None } }
-    let (had, fresh): (Vec<File>, Vec<File>) = every.files.iter().chain(files).cloned().partition(|f| knows.files.contains(&f.id));
+    let mut now = Knows { every: mark(&every.text, &every.files), map: mark(&map.context, &map.context_files), frame: mark(text, files), files: knows.files.clone() };
+    if now.every == knows.every && now.map == knows.map && now.frame == knows.frame { return News { knows: now, told: None, note: None } }
+    let (had, fresh): (Vec<File>, Vec<File>) = every.files.iter().chain(&map.context_files).chain(files).cloned().partition(|f| knows.files.contains(&f.id));
     let lines = show(&fresh, &had);
     now.files.extend(fresh.iter().map(|f| f.id.clone()));
     let part = |tag: &str, text: &str, files: &[File]| {
@@ -37,8 +37,9 @@ pub fn news(knows: Option<&Knows>, every: &Every, frame: Option<&Frame>, show: i
     let note = format!("<shared_context>
 The person keeps notes in Idea flow that several of their chats share. This is the current version, complete. It replaces every earlier <shared_context> in this chat, and where it differs from what was said before, go by this one. Files that are no longer listed do not count any more. Apply it from now on without remarking on it, and pass on what matters when you give an agent instructions.
 {}
+{}
 {group}{}
-</shared_context>", part("for_every_chat", &every.text, &every.files), part("for_this_group", text, files));
-    let told = Told { every: every.text.clone(), every_files: every.files.clone(), frame: text.into(), box_files: files.to_vec(), title: frame.map(|b| b.title.clone()).unwrap_or_default() };
+</shared_context>", part("for_every_chat", &every.text, &every.files), part("for_chats_on_this_map", &map.context, &map.context_files), part("for_this_group", text, files));
+    let told = Told { every: every.text.clone(), every_files: every.files.clone(), map: map.context.clone(), map_files: map.context_files.clone(), frame: text.into(), box_files: files.to_vec(), title: frame.map(|b| b.title.clone()).unwrap_or_default() };
     News { knows: now, told: Some(told), note: Some(note) }
 }

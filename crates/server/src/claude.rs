@@ -3,7 +3,7 @@
 //! A job stands for one run of it: what it waits for the person to answer (asks), the agents it started (subs), and what
 //! it has said so far. What is the same for every engine, such as which turns came before, shared context and where a chat
 //! works, is in run.rs.
-use crate::context::news;
+use crate::context::{News, news};
 use crate::files::SHELF;
 use crate::model::*;
 use crate::proc::{self, Env, Out, Proc};
@@ -257,7 +257,7 @@ impl ClaudeJob {
         let start = node.from.as_ref().and_then(|f| m.turn(f));
         let place = last.or(start).unwrap_or(&main).place.clone();
         let mut t = Turn { id: uuid(), prompt: prompt.into(), model: main.model.clone(), mode: main.mode.clone(), agent: Some(if sub.kind == "general-purpose" { String::new() } else { sub.kind.clone() }),
-            effort: main.effort.clone(), toolset: main.toolset.clone(), at: Some(now()), status: "running".into(), rewrite: true, knows: last.and_then(|t| t.knows.clone()),
+            effort: main.effort.clone(), toolset: main.toolset.clone(), no_context: main.no_context, at: Some(now()), status: "running".into(), rewrite: true, knows: last.and_then(|t| t.knows.clone()),
             by: Some("claude".into()), began: place.as_ref().map(|p| p.folder.clone()), before: place.clone(), place, color: last.and_then(|t| t.color.clone()), frame: last.or(start).and_then(|t| t.frame.clone()).filter(|id| m.frame(Some(id)).is_some_and(|b| !b.turns_only)), ..Default::default() };
         more(&mut t);
         sub.calls = Some(Calls::new());
@@ -355,10 +355,10 @@ impl ClaudeJob {
         let was = was.clone();
         st.running.remove(&at.turn);
         app.tell_turn(st, &at);
-        let frame = st.maps[&at.map].frame(was.frame.as_deref()).cloned();
-        let mut new = news(was.knows.as_ref(), &st.every, frame.as_ref(), |fresh, had| {
+        let m = &st.maps[&at.map];
+        let mut new = if was.no_context { News { knows: was.knows.clone().unwrap_or_default(), told: None, note: None } } else { news(was.knows.as_ref(), &st.every, m, m.frame(was.frame.as_deref()), |fresh, had| {
             fresh.iter().map(|f| f.id.clone()).zip(app.files.given(SHELF, fresh, true, 0, true).notes).chain(had.iter().map(|f| (f.id.clone(), format!("- {} (you have this from earlier in this chat)", app.files.path_of(SHELF, &f.id).unwrap_or_else(|| f.name.clone()))))).collect()
-        });
+        }) };
         new.knows.files = was.knows.map(|k| k.files).unwrap_or_default(); // it only gets the paths
         let attached: Vec<String> = files.iter().map(|f| format!("- {}", app.files.path_of(&at.map, &f.id).unwrap_or_default())).collect();
         self.new_turn(app, st, &task, prompt, |t| { (t.by, t.sent, t.model, t.files, t.knows, t.told) = (None, Some("waiting".into()), was.model, files, Some(new.knows), new.told); });

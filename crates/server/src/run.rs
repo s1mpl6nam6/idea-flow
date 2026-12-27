@@ -1,7 +1,7 @@
 //! Starting and stopping prompts: what a chat already knows, what it is given, and which engine runs it.
 use crate::combine::{self, Other, quoted};
 use crate::commands::{self, Command};
-use crate::context::news;
+use crate::context::{News, news};
 use crate::files::{From, SHELF, files_of};
 use crate::model::*;
 use crate::state::*;
@@ -145,13 +145,15 @@ pub fn run(app: &Shared, st: &mut State, at: &At) {
     let paths_only = turn.toolset() != "none" && re!(r"(?i)image|pdf|document|page|too (large|long)").is_match(turn.error.as_deref().unwrap_or(""));
     let mine = if files.is_empty() { crate::files::Given { out: vec![], notes: vec![], room: crate::files::TOTAL } } else { app.files.blocks(&at.map, &files, paths_only, claude) };
     let mut shared = vec![];
-    let new = news(base.as_ref().and_then(|b| b.knows.as_ref()), &st.every, m.frame(turn.frame.as_deref()), |fresh, had| {
+    let has = base.as_ref().and_then(|b| b.knows.clone());
+    // Turned off, the chat gets nothing new. What it got before stays in its history, and counts as had when this is turned on again.
+    let new = if turn.no_context { News { knows: has.clone().unwrap_or_default(), told: None, note: None } } else { news(has.as_ref(), &st.every, m, m.frame(turn.frame.as_deref()), |fresh, had| {
         let g = app.files.given(SHELF, fresh, paths_only, mine.room, claude);
         shared = g.out;
         fresh.iter().map(|f| f.id.clone()).zip(g.notes).chain(had.iter().map(|f| (f.id.clone(), format!("- {} (you have this from earlier in this chat)", app.files.path_of(SHELF, &f.id).unwrap_or_else(|| f.name.clone()))))).collect()
-    });
+    }) };
     let mut dirs: Vec<String> = if any { vec![show(&app.files.dir(&at.map))] } else { vec![] };
-    for f in past.iter().flat_map(|t| t.told_files()).chain(new.told.iter().flat_map(|t| t.every_files.iter().chain(&t.box_files))) {
+    for f in past.iter().flat_map(|t| t.told_files()).chain(new.told.iter().flat_map(|t| t.files())) {
         let d = app.files.dir(SHELF).join(&f.id);
         if d.exists() && !dirs.contains(&show(&d)) { dirs.push(show(&d)); }
     }
@@ -160,7 +162,7 @@ pub fn run(app: &Shared, st: &mut State, at: &At) {
     let missed = new.note.is_some() && if claude { prompt.starts_with('/') } else { command.is_some() };
     let blocks: Vec<Value> = shared.into_iter().chain(new.note.map(line)).chain(mine.out).chain(moved.map(line)).collect();
     let instructions = format!("{STYLE}{}", if trees::at(&began).repo.is_some() && turn.toolset() == "full" { if claude { SHARED } else { SHARED_CODEX } } else { "" });
-    let knows = if missed { base.as_ref().and_then(|b| b.knows.clone()) } else { Some(new.knows) };
+    let knows = if missed || turn.no_context { has } else { Some(new.knows) };
 
     let no_key = key_for(&turn.model).is_some_and(|k| app.keys.get(k).is_none());
     let old = files_of(&Turn { files: vec![], ..turn.clone() });
