@@ -134,10 +134,13 @@ The Guide uses its own model and sees every chat on every map and how they branc
 What to know about it:
 
 - **It can box chats or individual prompts.** Ask it to box specified prompts without splitting the card. Each selected prompt gets a named outline inside the conversation. On the map, a card gets the box as its frame when all its prompts are in that one box, so press "Split into turns" to see the boxes of a chat that has several. Multiple prompts can share a box name and color. Ask for whole chats to box the cards on the map.
-- **"Undo box changes"** under an answer puts the boxes back. Changes you made yourself since then stay.
+- **It can read your [shared context](#shared-context),** with the text files in it: "Which boxes have context?" It cannot change it. Before it removes a box that has context, or takes out its last chat, it asks you.
+- **It can color cards.** "Make every chat about the server blue" colors those cards and leaves their boxes alone. It can also take colors away.
+- **It knows which cards are archived and which chats were [combined](#combining-chats),** so you can ask for them. It cannot archive or combine. If it takes you to an archived chat, that chat comes back out of the archive.
+- **"Undo changes"** under an answer puts boxes and colors back. Changes you made yourself since then stay.
 - **It can read project files** when a question needs them: those in the folders your maps work in and in their worktrees. Finding and sorting chats does not use them. The panel shows each file it opens. Files that git ignores are left out, and so are common names for secrets, such as `.env` or `*.pem`.
 - **What counts as merged:** it tries the merge without touching your folders. If that would change nothing, the work is merged, also when it was squashed into one commit. The main branch on your computer counts, and the one on GitHub as of your last `git fetch`.
-- **It cannot change anything but boxes.** It cannot edit files, merge, write in chats or delete them, and it has no access to the web or your MCP servers.
+- **It cannot change anything but boxes and card colors.** It cannot edit files, merge, write in chats or delete them, and it has no access to the web or your MCP servers.
 - **It can compare chat usage.** Ask which chats cost the most on this map or across all maps, or ask for a chat and its branches. The Guide reports recorded token counts and estimates at API prices, and flags turns with missing prices.
 - **It searches the text of prompts and replies,** trying related words, and reads the chats that look right. It does not see the steps Claude took or what is inside attachments. Claude Code chats have to be imported first.
 - **Choose a model in the Guide panel.** Sonnet is the default and uses your Claude Code plan. The choice is saved in your browser and applies to the Guide.
@@ -161,7 +164,7 @@ It is sent only when it changed for that chat, not with every prompt. A chat is 
 
 Claude sees files as it does [attachments](#attachments): images, PDFs up to 10 MB and text files up to 60 kB directly, and the path for anything else. An agent that is at work gets the paths. Files are copied, so to update one, remove it and add the new version. They are kept in `data/files/shared/`, and once no chat refers to one any more, it is deleted when the server starts, at the earliest a day after it was added.
 
-Removing a box deletes its context, and so does taking out its last chat. Deleting a map deletes the context of the map and its boxes. The guide does not get shared context. The Node server does not have context for a map or the switch. The text for all maps is in `data/context.md`; change it in the app, because the file is read only when the server starts.
+Removing a box deletes its context, and so does taking out its last chat. Deleting a map deletes the context of the map and its boxes. [The guide](#the-guide) can read shared context but does not follow it. The Node server does not have context for a map or the switch. The text for all maps is in `data/context.md`; change it in the app, because the file is read only when the server starts.
 
 ## Status
 
@@ -237,7 +240,7 @@ On the map, Ctrl+Z (or Cmd+Z) undoes the last change, and Ctrl+Shift+Z or Ctrl+Y
 - **Boxes:** making, naming, coloring, minimizing and removing one, and changing which cards are in it. A removed box comes back with its name, colors, cards and [shared context](#shared-context). Edits to shared context itself are not covered.
 - **Notes and to-do lists:** making, writing, ticking off, coloring, moving, resizing and deleting one. All you write before leaving a field is one step.
 
-While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo box changes". Each map keeps the last 100 changes until you close or reload the window.
+While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo changes". Each map keeps the last 100 changes until you close or reload the window.
 
 Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal program where one shortcut makes the next key a command). This also works while you are typing. Esc cancels.
 

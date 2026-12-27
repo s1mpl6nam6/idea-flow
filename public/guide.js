@@ -2,7 +2,7 @@
 const Guide = (() => {
   const $ = id => document.getElementById(id), { esc } = Text, WIDTH = 380;
   const EXAMPLES = ["Take me to where I learned about ", "Put all chats about  in a box", "What have I been working on lately?", "What is left on my to-do lists?", "Which worktrees are not merged yet?"];
-  const DID = { box_turns: "Boxed prompts in", usage: "Checked chat usage", outline: "Looked at the tree", search: "Searched for", notes: "Looked at the notes", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box",
+  const DID = { box_turns: "Boxed prompts in", usage: "Checked chat usage", outline: "Looked at the tree", search: "Searched for", notes: "Looked at the notes", contexts: "Looked at the shared context", read: "Read", go: "Went to", box: "Put chats in the box", unbox: "Took chats out of a box", change_box: "Changed the box", color_cards: "Colored",
     worktrees: "Checked the worktrees", changes: "Looked at the changes", find_files: "Looked for files", read_file: "Read the file" };
   let turns = [], app = null;                          // app = { api, notice, page, at, store, models, resized }
   const panel = $("guide"), log = $("guide-log"), form = panel.querySelector("form"), input = form.querySelector("textarea"), model = form.querySelector("select"), send = form.querySelector(".send");
@@ -16,12 +16,12 @@ const Guide = (() => {
     app.resized();
   }
   function fill(el, t) {
-    el.innerHTML = `<div class="said"><div class="words"></div></div><p class="did"></p><div class="reply"></div><p class="wait"></p><p class="oops"></p><button class="link undo">Undo box changes</button>`;
+    el.innerHTML = `<div class="said"><div class="words"></div></div><p class="did"></p><div class="reply"></div><p class="wait"></p><p class="oops"></p><button class="link undo">Undo changes</button>`;
     const f = s => el.querySelector(s), run = t.status === "running";
     f(".words").textContent = t.prompt;
     f(".did").innerHTML = t.tools.map(x => `<span>${esc(DID[x.name] || x.name)}${x.about ? ` <b>${esc(x.about)}</b>` : ""}</span>`).join("");
     Text.render(f(".reply"), t.reply, { files: {}, url: () => "", busy: run });
-    const wait = run ? (t.reply ? "Working…" : "Thinking…") : t.status === "stopped" ? "Stopped" : t.undone ? "The box changes were undone." : "";
+    const wait = run ? (t.reply ? "Working…" : "Thinking…") : t.status === "stopped" ? "Stopped" : t.undone ? "The changes were undone." : "";
     f(".wait").innerHTML = `<span>${esc(wait)}</span>`; f(".wait").hidden = !wait; f(".wait").classList.toggle("on", run);
     f(".oops").textContent = t.error || ""; f(".oops").hidden = !t.error; f(".undo").hidden = !t.undo || run;
   }

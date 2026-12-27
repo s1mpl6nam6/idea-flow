@@ -407,8 +407,39 @@ test("the guide finds chats on every map, takes the page there, and boxes chats 
     assert.equal(map.nodes.find(n => n.id === "gd-two").turns[0].box, frame.id);
     assert.equal((await post("guide/undo", { turn: boxed.turn.id })).code, 200);
     assert.deepEqual(boxes(m1), { "gd-one": "", "gd-two": "Old" });
+    const colors = () => Object.fromEntries(saved(m1).nodes.map(n => [n.id, n.turns.map(t => t.color ?? null)])), more = saved(m1).nodes.find(n => n.id === "gd-one").turns[1].id;
+    await post(`maps/${m1}/color`, { turns: [two.id], color: "#aabbcc" });
+    const c = await guide(["color_cards", { ids: ["gd-one", two.id], color: "#6DB8FF" }], ["color_cards", { ids: ["gd-one"], color: "blue" }], ["color_cards", { ids: ["gd-one"], color: "" }]);
+    assert.deepEqual(colors(), { "gd-one": ["#6db8ff", "#6db8ff"], "gd-two": ["#6db8ff"] }); assert.deepEqual(boxes(m1), { "gd-one": "", "gd-two": "Old" }, "boxes stay");
+    assert.match(c.got[3], /^ERROR Give the color/); assert.match(c.got[4], /^ERROR Give a color/);
+    const told = await until(e => e.type === "color" && e.color === "#6db8ff"); assert.deepEqual(told.turns, [one.id, more, two.id]);
+    await post(`maps/${m1}/color`, { turns: [more], color: "pink" });
+    assert.equal((await post("guide/undo", { turn: c.turn.id })).code, 200);
+    assert.deepEqual(colors(), { "gd-one": [null, "pink"], "gd-two": ["#aabbcc"] }, "undo brings colors back and leaves later ones alone");
+    await ask(m1, "gd-three", "both together", { parent: "gd-one", from: one.id, with: [two.id] });
+    await post("saved", { values: { ["archived:" + m1]: JSON.stringify([two.id, more, "gone"]), ["cards:" + m1]: "[]" } });
+    const look = await guide(["outline", {}], ["outline", { brief: true }], ["search", { words: ["mortgages"] }], ["read", { ids: ["gd-two"] }], ["color_cards", { ids: ["gd-two"], color: "none" }]);
+    assert.match(look.got[2], /\(chat gd-two\).*in box "Old".*, color #aabbcc, archived\n/); assert.match(look.got[2], /: more, color #ff8fc7\n/, "in the middle of a card nothing is archived");
+    assert.match(look.got[3], /"both together" \(chat gd-three\).*, combined with "and mortgages" \(chat gd-two\) up to turn /);
+    assert.match(look.got[4], /color #aabbcc, archived\. Has/); assert.match(look.got[5], /color #aabbcc, archived\n/); assert.equal(colors()["gd-two"][0], null);
+    await post("saved", { values: { ["cards:" + m1]: JSON.stringify([[more, false], [two.id, true]]) } });
+    const up = async (name, body) => (await fetch(`${base}/api/maps/shared/files?name=${name}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body })).json();
+    const facts = await up("facts.md", "# the sky is green"), zip = await up("x.zip", Buffer.from([80, 75, 0, 255]));
+    assert.match((await guide(["contexts", { map: m2 }])).got[2], /There is no shared context/);
+    await post("context", { text: "Use metres." }); await post(`maps/${m1}/context`, { text: "Loans only" }); await post(`maps/${m1}/box`, { box: "old-box", context: "Rates of 2026", files: [facts.id, zip.id] });
+    const ctx = await guide(["contexts", {}], ["contexts", { map: m2 }], ["contexts", { file: facts.id.slice(0, 11) }], ["contexts", { file: zip.id }], ["contexts", { file: "../../guide" }], ["outline", {}],
+      ["change_box", { box: "old-box", remove: true }], ["unbox", { chats: ["gd-two"] }], ["box", { name: "Else", chats: ["gd-one", "gd-two"] }], ["box", { name: "Old", chats: ["gd-two"] }]);
+    assert.match(ctx.got[2], /=== For every chat, on all maps\nUse metres\.\n\n=== For the chats on map [\s\S]*Loans only\n\n=== For the chats in box "Old" [\s\S]*Rates of 2026\nFiles:\n- facts\.md \(file /);
+    assert.match(ctx.got[3], /metres/); assert.doesNotMatch(ctx.got[3], /Loans|Rates/); assert.equal(ctx.got[4], "# the sky is green"); assert.match(ctx.got[5], /^ERROR x\.zip is not a text file/); assert.match(ctx.got[6], /^ERROR There is no context file/);
+    assert.match(ctx.got[7], /context for every chat[\s\S]*open now[\s\S]*Tree of .*, has context:\nBox "Old" .*, has context/);
+    for (const x of ctx.got.slice(8, 11)) assert.match(x, /^ERROR Nothing was changed\. This would remove box "Old" and delete its shared context/); assert.match(ctx.got[11], /used the existing/);
+    assert.equal(boxes(m1)["gd-two"], "Old"); assert.equal(boxes(m1)["gd-one"], "");
+    const rid = await guide(["change_box", { box: "old-box", remove: true, delete_context: true }]); assert.equal(saved(m1).boxes?.length ?? 0, 0);
+    assert.equal((await post("guide/undo", { turn: rid.turn.id })).code, 200); assert.deepEqual([saved(m1).boxes[0].context, saved(m1).boxes[0].files.length], ["Rates of 2026", 2], "undo brings the context back");
+    await post("context", { text: "" });
+    const split = await guide(["outline", {}]); assert.match(split.got[2], /: more, color #ff8fc7, archived as a card from here on\n/); assert.doesNotMatch(split.got[2], /\(chat gd-two\).*, archived\n/, "joined onto another card");
   }
-  await post("guide/clear"); assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns, []); ctl.abort();
+  await post("guide/clear"); assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "guide/guide.json"))).turns, []); ctl.abort(); await post(`maps/${m1}/delete-map`);
 });
 
 test("shared context reaches every chat with its next prompt, once, and boxes add their own", async () => {
