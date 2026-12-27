@@ -3,7 +3,7 @@
 use crate::files::{MAX, SHELF};
 use crate::state::*;
 use crate::util::*;
-use crate::{actions, bring, claude, codex, commands, guide, keys, run, sessions, teleport};
+use crate::{actions, bring, claude, codex, commands, guide, keys, ollama, run, sessions, teleport};
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
@@ -289,8 +289,9 @@ async fn catalog(app: Shared, id: &str, ask: &str) -> Reply {
     };
     if query(ask, "engine").as_deref() != Some("codex") { return good(look(false).await.map_err(|e| Refused::new(502, e))?) }
     let keys = app.clone();
-    let (found, billed) = tokio::join!(look(true), aside(move || Ok(keys.keys.models_of("openai"))));
+    let (found, billed, local) = tokio::join!(look(true), aside(move || Ok(keys.keys.models_of("openai"))), aside(|| Ok(ollama::models())));
     let (mut v, billed) = (found.unwrap_or_else(|e| json!({ "error": e, "models": [], "servers": [] })), billed?);
+    v["ollama"] = local?;
     v["billed"] = list(&v, "models").iter().map(|m| m["id"].clone()).filter(|m| billed.as_ref().is_none_or(|b| b.contains(m.as_str().unwrap_or("")))).collect();
     let more = aside(move || Ok((commands::list(&folder), app.keys.state()))).await?;
     (v["commands"], v["keys"], v["canKeep"]) = (more.0.into(), more.1, keys::works().into());

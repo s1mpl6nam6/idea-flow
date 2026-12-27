@@ -193,7 +193,9 @@ select{font:inherit;color:inherit;background:var(--button);border:1px solid var(
 #options h3{margin:18px 0 4px;font-size:16px}
 #o-form{display:grid;grid-template-columns:92px minmax(0,1fr);gap:12px;align-items:center;margin-top:16px}
 #o-form div{display:flex;gap:8px}
-#options #o-note{grid-column:2;margin:0}
+#options #o-note,#options #o-context-why{grid-column:2;margin:0}
+#options #o-context-why{margin-top:-6px}
+#options .check{align-items:center}#options .check input{width:18px;height:18px;margin:0;accent-color:var(--lit)}
 #options #keys{display:grid;justify-content:stretch;gap:8px;margin-top:8px}
 #keys>*{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:12px;align-items:center}
 #keys b{font-weight:400}#keys span{font:14px var(--mono);color:var(--quiet)}

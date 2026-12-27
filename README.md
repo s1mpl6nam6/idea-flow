@@ -99,6 +99,18 @@ Codex is OpenAI's coding agent. If it is installed and signed in, its models are
 
 The guide and "Summarize them first" always use Claude.
 
+## Models on your computer, with Ollama
+
+[Ollama](https://ollama.com) runs language models on your own computer. Its models are in the model list under "Options", in the group "Ollama", when the Ollama app is running and Codex is installed. Codex reads files, runs commands and edits for them, but you need not be signed in to it. Requests go to Ollama and not to OpenAI, cost nothing and use none of your plans. This is in the Rust server only.
+
+- **Which models:** those that can use tools. The others are named under the options when you choose an Ollama model. After `ollama pull`, press Refresh. Models with "Ollama's cloud" after their name run on Ollama's servers.
+- **What works:** branches, stopping, switching in the middle of a chat, attachments, shared context, boxes, `/` commands and MCP servers, as with GPT models. Web search, ChatGPT apps and helper agents are off, because they are OpenAI's. A model that cannot see pictures is told that one was left out.
+- **Permissions:** "Ask first" asks before each command, except plain reads such as `ls`, `cat` and `grep`. After a yes, the command can write in the project folder. If it needs more, you are asked again. There is no "Auto", since that uses an OpenAI model.
+- **Effort:** for models that can think. "none" turns thinking off, which is faster.
+- **Context length:** a chat needs at least 16,384 tokens, because Codex's instructions take 4,000 to 9,000. If Ollama gives a model less, the chat says so. Change it in the settings of the Ollama app.
+- **Speed and quality:** the first prompt waits until the model is in memory. Small models make more mistakes, and very small ones (1B) cannot handle Codex's tools. If a model goes on without end, press Stop.
+- **Another address:** set `GUIDE_OLLAMA_URL` before starting the server. The Guide uses the same one.
+
 ## API keys
 
 Under "Options" you can add a key from Anthropic or OpenAI. Its models then appear in groups of their own in the model list. Only chats that use those are billed to the key, and they say "API key" next to the model. Nothing changes from a plan to a key by itself, also not when a plan runs out.
@@ -122,10 +134,13 @@ The Guide uses its own model and sees every chat on every map and how they branc
 What to know about it:
 
 - **It can box chats or individual prompts.** Ask it to box specified prompts without splitting the card. Each selected prompt gets a named outline inside the conversation. On the map, a card gets the box as its frame when all its prompts are in that one box, so press "Split into turns" to see the boxes of a chat that has several. Multiple prompts can share a box name and color. Ask for whole chats to box the cards on the map.
-- **"Undo box changes"** under an answer puts the boxes back. Changes you made yourself since then stay.
+- **It can read your [shared context](#shared-context),** with the text files in it: "Which boxes have context?" It cannot change it. Before it removes a box that has context, or takes out its last chat, it asks you.
+- **It can color cards.** "Make every chat about the server blue" colors those cards and leaves their boxes alone. It can also take colors away.
+- **It knows which cards are archived and which chats were [combined](#combining-chats),** so you can ask for them. It cannot archive or combine. If it takes you to an archived chat, that chat comes back out of the archive.
+- **"Undo changes"** under an answer puts boxes and colors back. Changes you made yourself since then stay.
 - **It can read project files** when a question needs them: those in the folders your maps work in and in their worktrees. Finding and sorting chats does not use them. The panel shows each file it opens. Files that git ignores are left out, and so are common names for secrets, such as `.env` or `*.pem`.
 - **What counts as merged:** it tries the merge without touching your folders. If that would change nothing, the work is merged, also when it was squashed into one commit. The main branch on your computer counts, and the one on GitHub as of your last `git fetch`.
-- **It cannot change anything but boxes.** It cannot edit files, merge, write in chats or delete them, and it has no access to the web or your MCP servers.
+- **It cannot change anything but boxes and card colors.** It cannot edit files, merge, write in chats or delete them, and it has no access to the web or your MCP servers.
 - **It can compare chat usage.** Ask which chats cost the most on this map or across all maps, or ask for a chat and its branches. The Guide reports recorded token counts and estimates at API prices, and flags turns with missing prices.
 - **It searches the text of prompts and replies,** trying related words, and reads the chats that look right. It does not see the steps Claude took or what is inside attachments. Claude Code chats have to be imported first.
 - **Choose a model in the Guide panel.** Sonnet is the default and uses your Claude Code plan. The choice is saved in your browser and applies to the Guide.
@@ -137,8 +152,11 @@ What to know about it:
 
 Write down once what your chats should know: facts, decisions, how you like answers. Press "Context" (the book in the top bar), or Ctrl+A and then `c`. It can hold text and up to 20 files: use the button, paste, or drop them on the window.
 
-- **Every chat, on every map** is what all chats get.
-- **A box** can have its own, for the chats in it, on top of the first. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
+- **Every chat, on all maps** is what all chats get, such as who you are and how you like answers.
+- **This map** is for the chats on the map you have open, on top of the first, such as what the project is. The window opens on this one.
+- **A box** can have its own, for the chats in it, on top of both. Choose the box under "For", or press "Context" on the box. A green dot shows where there is some.
+
+To keep a chat small, for example with a small model, turn off "Use shared context" under Options. The chat then gets nothing new from any of the three. What it got before stays in its history. The choice is remembered for each model: turned off with Haiku, it is off in new chats with Haiku and stays on for the others. Agents that Claude starts do as the chat that started them.
 
 After a change, each chat gets the new version with its next prompt, including old and imported chats and agents you write to. It replaces the version the chat had, and clearing it tells the chat that it is gone. The same happens when a chat is moved into, out of or between boxes with context. A chat that is working when you save gets it with your next prompt there.
 
@@ -146,7 +164,7 @@ It is sent only when it changed for that chat, not with every prompt. A chat is 
 
 Claude sees files as it does [attachments](#attachments): images, PDFs up to 10 MB and text files up to 60 kB directly, and the path for anything else. An agent that is at work gets the paths. Files are copied, so to update one, remove it and add the new version. They are kept in `data/files/shared/`, and once no chat refers to one any more, it is deleted when the server starts, at the earliest a day after it was added.
 
-Removing a box deletes its context, and so does taking out its last chat. The guide does not get shared context. The text for every chat is in `data/context.md`; change it in the app, because the file is read only when the server starts.
+Removing a box deletes its context, and so does taking out its last chat. Deleting a map deletes the context of the map and its boxes. [The guide](#the-guide) can read shared context but does not follow it. The Node server does not have context for a map or the switch. The text for all maps is in `data/context.md`; change it in the app, because the file is read only when the server starts.
 
 ## Status
 
@@ -172,7 +190,7 @@ Select one or more cards on the map and a score card in the bottom right corner 
 | Tokens in | Everything sent to Claude, split into new and from cache (sent before and remembered). Each call sends the whole context again, so this grows much faster than the context |
 | Tokens out | Everything Claude wrote, thinking included |
 | Calls | How often Claude was called. Every round of tool use is another call |
-| At API prices | What it costs with an API key. With a plan it is covered. For GPT models it is worked out from OpenAI's price list of December 2026, in `engines/codex.js`. Agents are counted with the chat that started them, so an agent's own card shows "–" |
+| At API prices | What it costs with an API key. With a plan it is covered. For GPT models it is worked out from OpenAI's price list of December 2026, in `engines/codex.js`. Models that Ollama runs on your computer cost $0. Agents are counted with the chat that started them, so an agent's own card shows "–" |
 
 Tries that failed or were stopped count too, as far as Claude Code reported them. For turns from before this was added, the tokens are looked up in Claude Code's saved chats, without a price ("over $1.20" means some turns have none). Turns it has already deleted are listed as "without a record".
 
@@ -252,7 +270,7 @@ On the map, Ctrl+Z (or Cmd+Z) undoes the last change, and Ctrl+Shift+Z or Ctrl+Y
 - **Boxes:** making, naming, coloring, minimizing and removing one, and changing which cards are in it. A removed box comes back with its name, colors, cards and [shared context](#shared-context). Edits to shared context itself are not covered.
 - **Notes and to-do lists:** making, writing, ticking off, coloring, moving, resizing and deleting one. All you write before leaving a field is one step.
 
-While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo box changes". Each map keeps the last 100 changes until you close or reload the window, and each [pane](#panes) has its own list.
+While you type in a note or a box name, Ctrl+Z undoes typing as usual. Undo leaves alone what was changed since in another window or by [the guide](#the-guide), which has its own "Undo changes". Each map keeps the last 100 changes until you close or reload the window, and each [pane](#panes) has its own list.
 
 Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal program where one shortcut makes the next key a command). This also works while you are typing. Esc cancels.
 

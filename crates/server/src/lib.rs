@@ -18,6 +18,7 @@ mod http;
 mod keys;
 mod model;
 mod notes;
+mod ollama;
 mod phone;
 mod proc;
 mod project;

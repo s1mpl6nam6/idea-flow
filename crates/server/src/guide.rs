@@ -1,9 +1,9 @@
 //! The guide: a Claude that sees every chat on every map. It can look through them, take the person to one, put chats in
-//! boxes, read their post-its, and read (never change) the projects the chats work in. Its tools live here and reach
+//! boxes, color their cards, read their post-its, and read (never change) the projects the chats work in. Its tools live here and reach
 //! Claude Code as an MCP server (the way to give Claude tools) on this server's own port, behind a secret address.
 //! What it is told is in guide.md, and its tools are described in guide-tools.json.
 use crate::claude;
-use crate::model::{Frame, Map, Node, Note, Turn};
+use crate::model::{File, Frame, Map, Node, Note, Turn};
 use crate::notes;
 use crate::proc::{self, Out, Proc};
 use crate::project;
@@ -24,9 +24,9 @@ const LINES: usize = 40000;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Was<T> { was: T, now: Option<T> }
-/// How the boxes of a map were before the guide changed them, and how it left them.
+/// How the boxes and card colors of a map were before the guide changed them, and how it left them.
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Undo { turns: IndexMap<String, Was<Option<String>>>, boxes: IndexMap<String, Was<Frame>> }
+struct Undo { turns: IndexMap<String, Was<Option<String>>>, boxes: IndexMap<String, Was<Frame>>, #[serde(default)] colors: IndexMap<String, Was<Option<String>>> }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Said { name: String, #[serde(default)] about: String }
@@ -115,6 +115,38 @@ fn must_node<'a>(st: &'a State, id: &str) -> Result<(&'a Map, &'a Node, Option<&
 fn title_of(n: &Node) -> String { flat(n.title(), 90) }
 fn box_of<'a>(m: &'a Map, n: &Node) -> Option<&'a Frame> { m.frame(n.turns.first()?.frame.as_deref()).filter(|b| !b.turns_only) }
 fn box_name(b: &Frame) -> String { format!("\"{}\"", if b.title.is_empty() { "Unnamed" } else { &b.title }) }
+/// Maps used to save names for these.
+fn hex(c: &str) -> &str { match c { "yellow" => "#f2cf5b", "orange" => "#ff9f5a", "green" => "#6fd39a", "blue" => "#6db8ff", "pink" => "#ff8fc7", c => c } }
+/// The turns whose cards are archived. The page keeps its archive, and which cards were split or joined, in its settings
+/// on this server. A turn in the middle of a chat only counts while it starts a card of its own.
+fn archived<'a>(st: &State, m: &'a Map) -> HashSet<&'a str> {
+    let kept = |k: &str| st.kept.get(&format!("{k}:{}", m.id)).and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_default();
+    let away: HashSet<String> = strings(&kept("archived")).into_iter().collect();
+    if away.is_empty() { return HashSet::new() }
+    let links: HashMap<String, bool> = serde_json::from_value(kept("cards")).map(|l: Vec<(String, bool)>| l.into_iter().collect()).unwrap_or_default();
+    let tree = |t: &Turn| t.place.as_ref().and_then(|p| p.tree.clone()).unwrap_or_default();
+    let mut out = HashSet::new();
+    for n in &m.nodes {
+        for (i, t) in n.turns.iter().enumerate() {
+            let starts = if i == 0 { links.get(&t.id) != Some(&true) } else { links.get(&t.id) == Some(&false) || tree(t) != tree(&n.turns[i - 1]) };
+            if starts && away.contains(&t.id) { out.insert(t.id.as_str()); }
+        }
+    }
+    out
+}
+/// What the map shows about a chat besides its box: the color of its card, if it is archived, and what was combined into it.
+fn looks(m: &Map, n: &Node, away: &HashSet<&str>) -> String {
+    let mut out = String::new();
+    let Some(first) = n.turns.first() else { return out };
+    if let Some(c) = &first.color { out += &format!(", color {}", hex(c)); }
+    if away.contains(first.id.as_str()) { out += ", archived"; }
+    let with: Vec<String> = n.turns.iter().flat_map(|t| &t.with).map(|w| match m.node_of(&w.from) {
+        Some(x) => format!("\"{}\" (chat {}) up to turn {}", title_of(x), short(&x.id), short(&w.from)),
+        None => format!("\"{}\" (deleted since)", flat(&w.title, 90)),
+    }).collect();
+    if !with.is_empty() { out += &format!(", combined with {}", with.join(" and ")); }
+    out
+}
 fn days(at: Option<i64>) -> String { day(at.unwrap_or(0)) }
 fn part(text: &str, start: i64) -> String {
     let (from, size) = (start.max(0) as usize, text.chars().count());
@@ -149,6 +181,52 @@ fn show_notes(st: &State, a: &Value) -> Result<String, String> {
     Ok(if found.is_empty() { "There are none.".into() } else { part(&format!("{} found.\n\n{}", found.len(), found.join("\n\n")), a["start"].as_i64().unwrap_or(0)) })
 }
 
+/* shared context: what the person wants chats to know. The guide can read it, and never changes it. */
+
+const NO_CONTEXT: (&str, &[File]) = ("", &[]);
+fn has_context(b: &Frame) -> bool { !b.context.trim().is_empty() || !b.files.is_empty() }
+fn map_has_context(m: &Map) -> bool { !m.context.trim().is_empty() || !m.context_files.is_empty() }
+/// Every context there is, or what applies on one map: who gets it, the text and the files.
+fn contexts_in<'a>(st: &'a State, a: &Value) -> Result<Vec<(String, &'a str, &'a [File])>, String> {
+    let mut out = vec![("every chat, on all maps".to_string(), st.every.text.as_str(), st.every.files.as_slice())];
+    for m in maps_in(st, a)? {
+        let map = format!("map \"{}\" (map {})", flat(&m.title, 60), short(&m.id));
+        out.push((format!("the chats on {map}"), &m.context, &m.context_files));
+        out.extend(m.boxes.iter().filter(|b| !b.turns_only).map(|b| (format!("the chats in box {} (box {}) on {map}", box_name(b), short(&b.id)), b.context.as_str(), b.files.as_slice())));
+    }
+    out.retain(|(_, text, files)| (text.trim(), *files) != NO_CONTEXT);
+    Ok(out)
+}
+fn context_file<'a>(st: &'a State, id: &str) -> Option<&'a File> {
+    let all = contexts_in(st, &json!({})).ok()?;
+    all.into_iter().flat_map(|(_, _, files)| files).find(|f| f.id == id || (id.len() >= 8 && f.id.starts_with(id)))
+}
+fn contexts(app: &App, a: &Value) -> Result<String, String> {
+    let start = a["start"].as_i64().unwrap_or(0);
+    let id = s(a, "file");
+    if !id.is_empty() {
+        let f = context_file(&app.state.lock(), id).cloned().ok_or_else(|| gone("context file", id))?;
+        let found = app.files.find("shared", &f.id).ok_or_else(|| format!("{} is not on this computer any more.", f.name))?;
+        let text = if found.info.size > 5_000_000 { None } else { std::fs::read(&found.path).ok().and_then(|b| String::from_utf8(b).ok()).filter(|t| !t.contains('\0')) };
+        return text.map(|t| part(&t, start)).ok_or_else(|| format!("{} is not a text file, or is too large.", f.name));
+    }
+    let st = app.state.lock();
+    let all: Vec<String> = contexts_in(&st, a)?.into_iter().map(|(who, text, files)| {
+        let files: Vec<String> = files.iter().map(|f| format!("- {} (file {}), {} bytes", f.name, short(&f.id), f.size)).collect();
+        format!("=== For {who}\n{}{}", if text.trim().is_empty() { "(no text)" } else { text.trim() }, if files.is_empty() { String::new() } else { format!("\nFiles:\n{}", files.join("\n")) })
+    }).collect();
+    Ok(if all.is_empty() { "There is no shared context.".into() } else { part(&all.join("\n\n"), start) })
+}
+/// A box goes away with its last chat, and its context with it. Says no to that until the person has agreed.
+fn keep_context(a: &Value, lost: &[String]) -> Result<(), String> {
+    if lost.is_empty() || yes(a, "delete_context") { return Ok(()) }
+    Err(format!("Nothing was changed. This would remove box {} and delete its shared context. Tell the person and ask. Only if they agree, call again with delete_context.", lost.join(" and box ")))
+}
+/// The boxes with context that would be empty without these turns.
+fn emptied(m: &Map, turns: &[String], to: Option<&str>) -> Vec<String> {
+    m.boxes.iter().filter(|b| has_context(b) && Some(b.id.as_str()) != to && m.turns().filter(|t| t.frame.as_ref() == Some(&b.id)).all(|t| turns.contains(&t.id))).map(box_name).collect()
+}
+
 fn open_map(st: &State) -> Option<&Map> { st.maps.get(&st.guide.job.as_ref()?.map) }
 fn outline(st: &State, a: &Value) -> Result<String, String> {
     let (maps, open, brief) = (all(st), open_map(st), yes(a, "brief"));
@@ -156,21 +234,24 @@ fn outline(st: &State, a: &Value) -> Result<String, String> {
     let Some(m) = (if one { Some(must(st, s(a, "map"))?.m) } else { open.or(maps.first().copied()) }) else { return Ok("There are no chats yet.".into()) };
     let mut out = vec![];
     if !one {
+        if !st.every.text.trim().is_empty() || !st.every.files.is_empty() { out.push("There is shared context for every chat.".into()); }
         out.push("All maps, latest first:".to_string());
-        out.extend(maps.iter().map(|x| format!("- \"{}\" (map {}), {} chats, {}{}", flat(&x.title, 80), short(&x.id), x.nodes.len(), day(x.updated), if open.is_some_and(|o| o.id == x.id) { ", open now" } else { "" })));
+        out.extend(maps.iter().map(|x| format!("- \"{}\" (map {}), {} chats, {}{}{}", flat(&x.title, 80), short(&x.id), x.nodes.len(), day(x.updated), if map_has_context(x) { ", has context" } else { "" }, if open.is_some_and(|o| o.id == x.id) { ", open now" } else { "" })));
         out.push(String::new());
     }
-    out.push(format!("Tree of \"{}\" (map {}):", flat(&m.title, 80), short(&m.id)));
-    for b in &m.boxes { out.push(format!("Box {} (box {}), {} chats", box_name(b), short(&b.id), m.nodes.iter().filter(|n| box_of(m, n).is_some_and(|x| x.id == b.id)).count())); }
+    out.push(format!("Tree of \"{}\" (map {}){}:", flat(&m.title, 80), short(&m.id), if map_has_context(m) { ", has context" } else { "" }));
+    for b in &m.boxes { out.push(format!("Box {} (box {}), {} chats{}", box_name(b), short(&b.id), m.nodes.iter().filter(|n| box_of(m, n).is_some_and(|x| x.id == b.id)).count(), if has_context(b) { ", has context" } else { "" })); }
     for x in &m.notes { out.push(note_head(m, x)); }
-    fn add(m: &Map, n: &Node, depth: usize, brief: bool, out: &mut Vec<String>) {
+    let away = archived(st, m);
+    fn add(m: &Map, n: &Node, depth: usize, brief: bool, away: &HashSet<&str>, out: &mut Vec<String>) {
         let pad = "  ".repeat(depth);
-        out.push(format!("{pad}- \"{}\" (chat {}), {} turns, {}{}{}{}", title_of(n), short(&n.id), n.turns.len(), days(n.turns.last().and_then(|t| t.at)), if n.sub.is_some() { ", an agent Claude started" } else { "" },
-            box_of(m, n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(), n.from.as_ref().map(|f| format!(", follows turn {}", short(f))).unwrap_or_default()));
-        if !brief { for t in &n.turns { out.push(format!("{pad}    turn {}: {}", short(&t.id), flat(&t.prompt, 110)) + &m.frame(t.frame.as_deref()).filter(|b| b.turns_only).map(|b| format!(" in prompt box {}", box_name(b))).unwrap_or_default()); } }
-        for k in m.nodes.iter().filter(|k| k.parent.as_ref() == Some(&n.id)) { add(m, k, depth + 1, brief, out); }
+        out.push(format!("{pad}- \"{}\" (chat {}), {} turns, {}{}{}{}{}", title_of(n), short(&n.id), n.turns.len(), days(n.turns.last().and_then(|t| t.at)), if n.sub.is_some() { ", an agent Claude started" } else { "" },
+            box_of(m, n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(), n.from.as_ref().map(|f| format!(", follows turn {}", short(f))).unwrap_or_default(), looks(m, n, away)));
+        if !brief { for (i, t) in n.turns.iter().enumerate() { out.push(format!("{pad}    turn {}: {}", short(&t.id), flat(&t.prompt, 110)) + &m.frame(t.frame.as_deref()).filter(|b| b.turns_only).map(|b| format!(" in prompt box {}", box_name(b))).unwrap_or_default()
+            + &t.color.as_ref().filter(|_| t.color != n.turns[0].color).map(|c| format!(", color {}", hex(c))).unwrap_or_default() + if i > 0 && away.contains(t.id.as_str()) { ", archived as a card from here on" } else { "" }); } }
+        for k in m.nodes.iter().filter(|k| k.parent.as_ref() == Some(&n.id)) { add(m, k, depth + 1, brief, away, out); }
     }
-    for n in m.nodes.iter().filter(|n| n.parent.is_none()) { add(m, n, 0, brief, &mut out); }
+    for n in m.nodes.iter().filter(|n| n.parent.is_none()) { add(m, n, 0, brief, &away, &mut out); }
     let text = out.join("\n");
     if text.chars().count() <= LINES { return Ok(text) }
     Ok(format!("{}\n\nCut off here: the map is too large to show whole.{}", clip(&text, LINES), if brief { " Use search for the rest." } else { " Ask again with brief." }))
@@ -256,8 +337,9 @@ fn search(st: &State, a: &Value) -> Result<String, String> {
     jotted.sort_by_key(|j| std::cmp::Reverse(j.0));
     let posted = if jotted.is_empty() { String::new() } else { format!("\n\n{} notes and to-do lists match.\n\n{}", jotted.len(), jotted.iter().take(30).map(|j| j.1.as_str()).collect::<Vec<_>>().join("\n")) };
     if found.is_empty() { return Ok(if posted.is_empty() { "Nothing matches. Try other words, or look at the outline.".into() } else { format!("No chat matches.{posted}") }) }
+    let away: HashMap<&str, HashSet<&str>> = maps.iter().map(|m| (m.id.as_str(), archived(st, m))).collect();
     let lines: Vec<String> = found.iter().take(50).enumerate().map(|(rank, f)| {
-        let mut out = format!("\"{}\" (chat {}) on map \"{}\" ({}){}. Has: {}. {} of {} turns match.", title_of(f.n), short(&f.n.id), flat(&f.m.title, 50), short(&f.m.id), box_of(f.m, f.n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(),
+        let mut out = format!("\"{}\" (chat {}) on map \"{}\" ({}){}{}. Has: {}. {} of {} turns match.", title_of(f.n), short(&f.n.id), flat(&f.m.title, 50), short(&f.m.id), box_of(f.m, f.n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(), looks(f.m, f.n, &away[f.m.id.as_str()]),
             f.has.iter().map(|i| words[*i].as_str()).collect::<Vec<_>>().join(", "), f.hits.len(), f.n.turns.len());
         for h in f.hits.iter().take(if rank < 15 { 3 } else { 1 }) {
             out += &format!("\n  turn {}, {}, \"{}\"", short(&h.t.id), days(h.t.at), flat(&h.t.prompt, 70));
@@ -279,7 +361,7 @@ fn read(st: &State, a: &Value) -> Result<String, String> {
         let said: Vec<String> = turns.iter().map(|t| format!("--- turn {}, {}\n[{}] {}{}{}\n[Claude] {}", short(&t.id), days(t.at), if t.by.as_deref() == Some("claude") { "Claude, to this agent" } else { "The person" },
             t.quote.as_ref().filter(|q| !q.is_empty()).map(|q| format!("(about: \"{q}\") ")).unwrap_or_default(), t.prompt, if t.files.is_empty() { String::new() } else { format!("\n(attached: {})", t.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")) },
             if t.reply.is_empty() { format!("(no reply, {})", t.status) } else { t.reply.clone() })).collect();
-        out.push(format!("=== Chat \"{}\" (chat {}) on map \"{}\"\n{}", title_of(n), short(&n.id), flat(&m.title, 60), said.join("\n")));
+        out.push(format!("=== Chat \"{}\" (chat {}) on map \"{}\"{}\n{}", title_of(n), short(&n.id), flat(&m.title, 60), looks(m, n, &archived(st, m)), said.join("\n")));
     }
     Ok(part(&out.join("\n\n"), a["start"].as_i64().unwrap_or(0)))
 }
@@ -376,19 +458,28 @@ pub fn go(app: &App, st: &State, page: &str, id: &str, quote: &str) -> Result<St
     if !app.tell_page(st, page, &to) { return Err("The page is not open any more.".into()) }
     Ok(format!("Done, the person is there now.{}", if missed { " The quote is not in that turn word for word, so nothing is marked." } else { "" }))
 }
-/// Runs a change to the boxes of a map and notes how things were, for Undo.
+/// Tells the pages which turns have another color now.
+fn tell_colors(app: &Shared, st: &mut State, map: &str, turns: Vec<(String, Option<String>)>) {
+    let mut by: IndexMap<Option<String>, Vec<String>> = IndexMap::new();
+    for (t, c) in turns { by.entry(c).or_default().push(t); }
+    for (color, turns) in by { app.tell(st, map, json!({ "type": "color", "turns": turns, "color": color })); }
+}
+/// Runs a change to the boxes or card colors of a map and notes how things were, for Undo.
 fn change(app: &Shared, st: &mut State, map: &str, act: impl FnOnce(&mut Map)) {
-    let look = |m: &Map| (m.boxes.iter().map(|b| (b.id.clone(), b.clone())).collect::<IndexMap<_, _>>(), m.turns().map(|t| (t.id.clone(), t.frame.clone())).collect::<Vec<_>>());
+    let look = |m: &Map| (m.boxes.iter().map(|b| (b.id.clone(), b.clone())).collect::<IndexMap<_, _>>(), m.turns().map(|t| (t.id.clone(), t.frame.clone(), t.color.clone())).collect::<Vec<_>>());
     let Some(m) = st.maps.get_mut(map) else { return };
     let (boxes, inside) = look(m);
     act(m);
-    app.tell_boxes(st, map);
+    let (then, left) = look(m);
+    if then != boxes || left.iter().zip(&inside).any(|(a, b)| a.1 != b.1) { app.tell_boxes(st, map); }
+    tell_colors(app, st, map, left.into_iter().zip(&inside).filter(|(a, b)| a.2 != b.2).map(|(a, _)| (a.0, a.2)).collect());
     app.save(st, map, false);
     let (now, after) = look(&st.maps[map]);
     let Some(id) = st.guide.job.as_ref().map(|j| j.turn.clone()) else { return };
     let Some(t) = st.guide.turn(&id) else { return };
     let u = t.undo.get_or_insert_default().entry(map.into()).or_default();
-    for ((t, was), (_, now)) in inside.into_iter().zip(after) {
+    for ((t, was, tint), (_, now, new)) in inside.into_iter().zip(after) {
+        if new != tint { let was = u.colors.get(&t).map(|x| x.was.clone()).unwrap_or(tint); u.colors.insert(t.clone(), Was { was, now: Some(new) }); }
         if now != was { let was = u.turns.get(&t).map(|x| x.was.clone()).unwrap_or(was); u.turns.insert(t, Was { was, now: Some(now) }); }
     }
     for (id, was) in boxes {
@@ -403,10 +494,13 @@ pub fn undo(app: &Shared, st: &mut State, id: &str) -> bool {
         let Some(m) = st.maps.get_mut(&map) else { continue };
         // Only what is still as the guide left it. Later changes by the person stay.
         for x in turns_mut(Some(m)) { if let Some(w) = u.turns.get(&x.id) && w.now.clone().flatten() == x.frame { x.frame = w.was.clone(); } }
+        let mut tinted = vec![];
+        for x in turns_mut(Some(m)) { if let Some(w) = u.colors.get(&x.id) && w.now.clone().flatten() == x.color { x.color = w.was.clone(); tinted.push((x.id.clone(), x.color.clone())); } }
         for (id, w) in u.boxes {
             match m.boxes.iter().position(|b| b.id == id) { None => m.boxes.push(w.was), Some(i) => if w.now.as_ref() == Some(&m.boxes[i]) { m.boxes[i] = w.was; } }
         }
         app.tell_boxes(st, &map);
+        tell_colors(app, st, &map, tinted);
         app.save(st, &map, false);
     }
     st.guide.save();
@@ -443,9 +537,12 @@ fn make_box(app: &Shared, st: &mut State, a: &Value, turns_only: bool) -> Result
         if groups.is_empty() { return Err("Name at least one turn.".into()) }
         groups
     } else { by_map(st, a)? };
+    let same = |b: &&Frame| b.turns_only == turns_only && plain(&b.title) == plain(&name);
+    let lost: Vec<String> = groups.iter().flat_map(|(map, list)| { let m = &st.maps[map]; emptied(m, list, m.boxes.iter().find(same).map(|b| b.id.as_str())) }).collect();
+    keep_context(a, &lost)?;
     for (map, list) in groups {
         let m = &st.maps[&map];
-        let old = m.boxes.iter().find(|b| b.turns_only == turns_only && plain(&b.title) == plain(&name)).cloned();
+        let old = m.boxes.iter().find(same).cloned();
         let from: Vec<String> = m.turns().filter(|t| list.contains(&t.id))
             .filter_map(|t| Some((t, m.frame(t.frame.as_deref())?)))
             .filter(|(_, b)| old.as_ref().is_none_or(|old| old.id != b.id))
@@ -463,18 +560,34 @@ fn make_box(app: &Shared, st: &mut State, a: &Value, turns_only: bool) -> Result
     Ok(said.join("\n"))
 }
 fn unbox(app: &Shared, st: &mut State, a: &Value) -> Result<String, String> {
-    for (map, list) in by_map(st, a)? { change(app, st, &map, |m| put_in(m, &list, None)); }
+    let groups = by_map(st, a)?;
+    keep_context(a, &groups.iter().flat_map(|(map, list)| emptied(&st.maps[map], list, None)).collect::<Vec<_>>())?;
+    for (map, list) in groups { change(app, st, &map, |m| put_in(m, &list, None)); }
     Ok("Done. A box left empty is gone.".into())
 }
 fn change_box(app: &Shared, st: &mut State, a: &Value) -> Result<String, String> {
     let (map, id) = find(st, s(a, "box")).and_then(|h| Some((h.m.id.clone(), h.frame?.id.clone()))).ok_or_else(|| gone("box", s(a, "box")))?;
     let (color, name, remove) = (color(a)?, flat(s(a, "name"), 200), yes(a, "remove"));
+    if remove { keep_context(a, &st.maps[&map].boxes.iter().filter(|b| b.id == id && has_context(b)).map(box_name).collect::<Vec<_>>())?; }
     change(app, st, &map, |m| {
         if remove { for t in turns_mut(Some(m)) { if t.frame.as_ref() == Some(&id) { t.frame = None; } } }
         let Some(b) = m.boxes.iter_mut().find(|b| b.id == id) else { return };
         if !name.is_empty() { b.title = name; }
         if color.is_some() { b.color = color; }
     });
+    Ok("Done.".into())
+}
+/// Colors cards. Colors belong to turns, so a chat gets it on all of them, and a turn that is named only on itself.
+fn color_cards(app: &Shared, st: &mut State, a: &Value) -> Result<String, String> {
+    let clear = s(a, "color").eq_ignore_ascii_case("none");
+    let color = if clear { None } else { Some(color(a)?.ok_or("Give a color as # and six digits, or none to take it away.")?) };
+    let mut by: IndexMap<String, Vec<String>> = IndexMap::new();
+    for id in strings(&a["ids"]) {
+        let (m, n, t) = must_node(st, &id)?;
+        by.entry(m.id.clone()).or_default().extend(match t { Some(t) => vec![t.id.clone()], None => n.turns.iter().map(|t| t.id.clone()).collect() });
+    }
+    if by.is_empty() { return Err("Name at least one chat or turn.".into()) }
+    for (map, list) in by { change(app, st, &map, |m| for t in turns_mut(Some(m)).filter(|t| list.contains(&t.id)) { t.color = color.clone(); }); }
     Ok("Done.".into())
 }
 
@@ -486,12 +599,14 @@ fn does(app: &Shared, name: &str, a: &Value) -> Option<Result<String, String>> {
         "outline" => outline(&app.state.lock(), a),
         "search" => search(&app.state.lock(), a),
         "notes" => show_notes(&app.state.lock(), a),
+        "contexts" => contexts(app, a),
         "read" => read(&app.state.lock(), a),
         "go" => { let st = app.state.lock(); let page = st.guide.job.as_ref().map(|j| j.page.clone()).unwrap_or_default(); go(app, &st, &page, s(a, "id"), s(a, "quote")) }
         "box" => make_box(app, &mut app.state.lock(), a, false),
         "box_turns" => make_box(app, &mut app.state.lock(), a, true),
         "unbox" => unbox(app, &mut app.state.lock(), a),
         "change_box" => change_box(app, &mut app.state.lock(), a),
+        "color_cards" => color_cards(app, &mut app.state.lock(), a),
         "worktrees" => worktrees(app, a),
         "changes" => place().and_then(|p| project::changes(&p, a["file"].as_str())).map(|t| part(&t, start)),
         "find_files" => find_files(app, a),
@@ -509,7 +624,9 @@ fn saying(st: &State, name: &str, a: &Value) -> String {
         "go" => find(st, s(a, "id")).map(|h| h.frame.map(|b| b.title.clone()).filter(|t| !t.is_empty()).or(h.note.map(named)).or(h.turn.map(|t| flat(&t.prompt, 90))).or(h.node.map(title_of)).unwrap_or_else(|| h.m.title.clone())).unwrap_or_default(),
         "box" | "box_turns" => s(a, "name").into(),
         "change_box" => some(a, "name").filter(|n| !n.is_empty()).or_else(|| Some(find(st, s(a, "box"))?.frame?.title.clone())).unwrap_or_default(),
-        "outline" | "notes" => map(),
+        "color_cards" => strings(&a["ids"]).iter().filter_map(|id| find(st, id)).filter_map(|h| h.turn.map(|t| flat(&t.prompt, 90)).or(h.node.map(title_of))).collect::<Vec<_>>().join(", "),
+        "contexts" if yes(a, "file") => context_file(st, s(a, "file")).map(|f| f.name.clone()).unwrap_or_default(),
+        "outline" | "notes" | "contexts" => map(),
         "changes" => [s(a, "file"), s(a, "worktree")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" in "),
         "find_files" => std::iter::once(s(a, "name").to_string()).chain(strings(&a["words"])).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "),
         "read_file" => s(a, "file").into(),
@@ -732,7 +849,7 @@ fn usage(st: &State, args: &Value) -> Result<String, String> {
 }
 
 fn var(name: &str, fallback: &str) -> String { std::env::var(name).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.into()) }
-fn ollama_url() -> String { var("GUIDE_OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').into() }
+pub(crate) fn ollama_url() -> String { var("GUIDE_OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').into() }
 fn openai_key(app: &App) -> Option<String> {
     std::env::var("GUIDE_OPENAI_API_KEY").ok().filter(|k| !k.is_empty()).or_else(|| app.keys.get("openai"))
 }
@@ -740,7 +857,7 @@ fn gpt_models() -> Vec<String> {
     let mut seen = HashSet::new();
     var("GUIDE_OPENAI_MODELS", "gpt-5").split(',').map(str::trim).filter(|m| !m.is_empty() && seen.insert(m.to_string())).map(str::to_string).collect()
 }
-fn provider_http(seconds: u64) -> ureq::Agent {
+pub(crate) fn provider_http(seconds: u64) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(seconds)))
         .max_redirects(0).http_status_as_error(false).tls_config(tls).build().into()

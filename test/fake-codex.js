@@ -49,6 +49,8 @@ function work(p) {
     return setTimeout(() => { note("turn/completed", { threadId: "other", turn: { id: "x", status: "completed" } }); thread = now; begin("WAKE", {}); note("item/agentMessage/delta", { threadId: thread.id, turnId: turn.id, itemId: "m9", delta: "It is done." }); end("completed"); }, 150);
   }
   if (prompt.includes("COMMAND")) return ask("item/commandExecution/requestApproval", { command: "/bin/zsh -lc 'npm test'", reason: "why", proposedExecpolicyAmendment: ["npm", "test"] });
+  if (prompt.includes("PEEK")) return ask("item/commandExecution/requestApproval", { command: "/bin/zsh -lc 'cat note.txt | head -5'" });
+  if (prompt.includes("BLIND")) return end("failed", "Multimodal data provided, but model does not support multimodal requests.");
   if (prompt.includes("EDIT")) { item("started", { type: "fileChange", id: "i1", status: "inProgress", changes: [{ path: path.join(process.cwd(), "a.js"), kind: { type: "update" }, diff: "-1\n+2" }] }); return ask("item/fileChange/requestApproval", {}); }
   if (prompt.includes("QUESTION")) return ask("item/tool/requestUserInput", { questions: [{ id: "q1", header: "h", question: "Red?", options: [{ label: "Yes" }] }] });
   if (prompt.includes("MCPASK")) return ask("mcpServer/elicitation/request", { serverName: "demo", mode: "form", message: "Run it?", requestedSchema: { type: "object", properties: {} } });

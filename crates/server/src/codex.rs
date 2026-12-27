@@ -1,4 +1,5 @@
-//! Runs prompts through OpenAI's Codex, with the ChatGPT plan it is signed in to or with an OpenAI API key.
+//! Runs prompts through OpenAI's Codex, with the ChatGPT plan it is signed in to, with an OpenAI API key, or with a model in
+//! Ollama (see ollama.rs).
 //!
 //! It talks to `codex app-server`: one line of JSON per message, over stdin and stdout. A chat is a "thread" that Codex saves.
 //! turn.session = the thread a reply is in, turn.upto = Codex's id of that turn. The next prompt in the same chat goes on in
@@ -7,6 +8,7 @@ use crate::claude::{add_text, follow, tell_spent, tell_tool};
 use crate::commands;
 use crate::keys;
 use crate::model::*;
+use crate::ollama;
 use crate::proc::{self, Env, Out, Proc};
 use crate::run::{self, Run};
 use crate::sessions::{self, Calls};
@@ -47,7 +49,7 @@ fn price(model: &str, u: &Value) -> Option<f64> {
 }
 
 /// The nearest thing Codex has to each permission mode: when it asks, what it may write, and who answers.
-fn rights(mode: &str) -> (&'static str, Value, &'static str) {
+pub fn rights(mode: &str) -> (&'static str, Value, &'static str) {
     let write = json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false });
     let look = json!({ "type": "readOnly", "networkAccess": false });
     match mode {
@@ -205,6 +207,10 @@ pub struct CodexJob {
     id: u64,
     at: At,
     plan: bool,
+    /// It runs through Ollama.
+    local: bool,
+    /// It runs on this computer, so it costs nothing.
+    free: bool,
     model: String,
     codex: Option<Codex>,
     thread: Option<String>,
@@ -251,7 +257,7 @@ pub fn run(app: &Shared, st: &mut State, at: &At, r: Run) {
     t.upto = None;
     let already = t.spent.clone().flatten();
     let cost = already.as_ref().map(|a| a.cost).unwrap_or(Some(0.0));
-    let job = CodexJob { id, at: at.clone(), plan: via == "codex", model: model.clone(), codex: None, thread: None, now: None, stopped: false, over: false, idle: false, edits: false, closing: 0, asks: Default::default(), kinds: Default::default(),
+    let job = CodexJob { id, at: at.clone(), plan: via == "codex", local: via == "ollama", free: false, model: model.clone(), codex: None, thread: None, now: None, stopped: false, over: false, idle: false, edits: false, closing: 0, asks: Default::default(), kinds: Default::default(),
         talking: None, result: None, steps: Default::default(), streamed: Default::default(), others: Default::default(), calls: Calls::new(), already, cost: cost.or(Some(0.0)) };
     let turn = t.clone();
     st.jobs.insert(id, Job::Codex(Box::new(job)));
@@ -288,10 +294,24 @@ async fn start(app: &Shared, at: &At, id: u64, turn: Turn, model: String, via: S
     if !go_on() { codex.kill(); return Ok(()) }
     let roots = commands::skill_roots(Path::new(&cwd));
     if !roots.is_empty() { let _ = codex.call("skills/extraRoots/set", json!({ "extraRoots": roots })).await; }
-    let (when, reach, reviewer) = rights(if turn.toolset() == "full" { turn.mode() } else { "none" });
+    let mode = if turn.toolset() == "full" { turn.mode() } else { "none" };
+    let mut now = rights(mode);
+    let mut config = settings_for(&codex, &cwd, turn.toolset(), has_key).await?;
+    let (mut hint, mut sees) = ("", true);
+    let local = via == "ollama";
+    if local {
+        let name = model.clone();
+        let found = tokio::task::spawn_blocking(move || ollama::load(&name)).await.map_err(|e| e.to_string())??;
+        with(app, &mut app.state.lock(), id, |_, j| j.free = !found.cloud);
+        if !go_on() { codex.kill(); return Ok(()) }
+        for (k, v) in ollama::settings(found.window).as_object().unwrap() { config[k] = v.clone(); }
+        (now, hint, sees) = (ollama::rights(mode, now), ollama::hint(mode), found.sees);
+    }
+    let (when, reach, reviewer) = now;
     // Started with a read-only sandbox, because Codex puts a folder on its list of trusted ones when a thread may write there. The turn below sets the one that counts.
-    let mut setup = json!({ "cwd": cwd, "model": model, "approvalPolicy": when, "approvalsReviewer": reviewer, "sandbox": "read-only", "developerInstructions": format!("{}{}", r.instructions, standing()), "config": settings_for(&codex, &cwd, turn.toolset(), has_key).await? });
+    let mut setup = json!({ "cwd": cwd, "model": model, "approvalPolicy": when, "approvalsReviewer": reviewer, "sandbox": "read-only", "developerInstructions": format!("{}{hint}{}", r.instructions, standing()), "config": config });
     if has_key { setup["modelProvider"] = "bluetree".into(); }
+    if local { setup["modelProvider"] = ollama::PROVIDER.into(); }
     let with_setup = |more: Value| { let mut p = more; for (k, v) in setup.as_object().unwrap() { p[k] = v.clone(); } p };
     // Only the first prompt that follows a reply, in the same chat, can go on in its thread. Any other gets a copy that ends there.
     let mut same = false;
@@ -331,7 +351,7 @@ async fn start(app: &Shared, at: &At, id: u64, turn: Turn, model: String, via: S
         return codex.call("review/start", json!({ "threadId": thread, "target": target, "delivery": "inline" })).await.map(|_| ());
     }
     let effort = Some(turn.effort()).filter(|e| !e.is_empty());
-    let input: Vec<Value> = r.blocks.iter().map(|b| if s(b, "type") == "image" { json!({ "type": "image", "url": format!("data:{};base64,{}", s(&b["source"], "media_type"), s(&b["source"], "data")) }) } else { text(s(b, "text")) }).chain([text(&r.prompt)]).collect();
+    let input: Vec<Value> = r.blocks.iter().map(|b| if s(b, "type") == "image" && !sees { text("(A picture is left out here, because this model cannot see pictures.)") } else if s(b, "type") == "image" { json!({ "type": "image", "url": format!("data:{};base64,{}", s(&b["source"], "media_type"), s(&b["source"], "data")) }) } else { text(s(b, "text")) }).chain([text(&r.prompt)]).collect();
     codex.call("turn/start", json!({ "threadId": thread, "cwd": cwd, "model": model, "effort": effort, "approvalPolicy": when, "approvalsReviewer": reviewer, "sandboxPolicy": reach, "input": input,
         "collaborationMode": { "mode": if turn.mode() == "plan" { "plan" } else { "default" }, "settings": { "model": model, "reasoning_effort": effort, "developer_instructions": null } } })).await.map(|_| ())
 }
@@ -442,6 +462,8 @@ impl CodexJob {
         let p = &e["params"];
         match s(e, "method") {
             "item/commandExecution/requestApproval" => {
+                // With these models Codex asks before every command it does not know.
+                if self.local && !p["networkApprovalContext"].is_object() && ollama::only_reads(&bare(s(p, "command"))) { return self.send(json!({ "id": e["id"], "result": { "decision": "accept" } })) }
                 let (net, line, rule) = (&p["networkApprovalContext"], bare(s(p, "command")), strings(&p["proposedExecpolicyAmendment"]));
                 let mut shown = if net.is_object() { json!({ "name": "the network", "about": brief(&format!("{} {}", s(net, "protocol"), s(net, "host"))) }) } else { json!({ "name": "Bash", "about": brief(&line), "text": cut(&line, 4000) }) };
                 if !rule.is_empty() { shown["offers"] = json!([{ "rules": [label(&rule)], "where": "codex" }]); }
@@ -487,7 +509,7 @@ impl CodexJob {
         if mine && p["turnId"].as_str() != self.now.as_deref() { return } // about an earlier turn
         let [fresh, read, write, out] = split(u);
         sessions::call(&mut self.calls, &id, &json!({ "input_tokens": fresh, "cache_read_input_tokens": read, "cache_creation_input_tokens": write, "output_tokens": out, "output_tokens_details": { "thinking_tokens": u["reasoningOutputTokens"] } }));
-        self.cost = price(&self.model, u).and_then(|d| Some(self.cost? + d));
+        if !self.free { self.cost = price(&self.model, u).and_then(|d| Some(self.cost? + d)); }
         let Some(t) = st.turn_mut(&self.at) else { return };
         if mine {
             t.tokens = Some(n(u, "totalTokens"));
@@ -581,7 +603,8 @@ impl CodexJob {
             if t.reply.is_empty() && t.compacted { t.reply = "The chat so far was summarised to free up context.".into(); }
         } else if self.stopped { t.status = "stopped".into(); } else {
             t.status = "failed".into();
-            t.error = Some(failure.or_else(|| some(&self.result.as_ref()?["error"], "message")).filter(|e| !e.is_empty()).unwrap_or("Codex stopped without an answer.".into()));
+            let why = failure.or_else(|| some(&self.result.as_ref()?["error"], "message")).filter(|e| !e.is_empty()).unwrap_or("Codex stopped without an answer.".into());
+            t.error = Some(if self.local && why.contains("does not support multimodal") { "There are pictures earlier in this chat, and this model cannot see pictures. Choose one that can.".into() } else { why });
         }
         t.settle_spent();
         t.unseen = t.status != "stopped";
