@@ -2,13 +2,14 @@
 const $ = id => document.getElementById(id);
 const stage = $("stage"), world = $("world"), edges = $("edges"), { esc } = Text;
 
-// Card geometry, taken from the Figma card (843 x 297) at half size.
-const CLOSED_W = 420, CLOSED_H = 150, NOTCH_W = 107, NOTCH_H = 50, NOTCH_R = 28, OVERHANG = 43;
+// Card geometry. CELL_H is the open button in the bottom right corner, HANG the room under a card for its status and
+// fold button, SHEET the distance between the lines that show a longer chat as a stack.
+const CLOSED_W = 420, CLOSED_H = 150, CELL_H = 36, HANG = 43, SHEET = 5, GRID = 24;
 const MINI_W = 168, MINI_H = 30;                            // an archived card
 const GAP_X = 90, GAP_Y = 150, BEND = 76;
 const TOP = 84, FOOT = 96, SIDE = 28;
-const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2 - OVERHANG));
-const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - OVERHANG));
+const openW = () => Math.max(300, Math.min(640, innerWidth - SIDE * 2));
+const openH = () => Math.max(320, Math.min(760, innerHeight - TOP - FOOT - HANG));
 
 const NAMES = { default: "Default model", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -25,7 +26,17 @@ let extra = [], extraFor = null;                           // cards selected alo
 // Archived cards shrink to a small button that also stands for everything under them. Only this page knows about it:
 // the first turns of those cards are kept in the browser, and nothing changes for the chats themselves.
 let archive = new Set();
-const archived = n => archive.has(n.turns[0]?.id);
+const archived = n => archive.has(n.turns?.[0]?.id);
+// Named boxes around cards: { id, title, color, ink, small }, drawn like cards. Turns know which box they are in, so a
+// card is in the box of its first turn, and a draft in the box of the turn it follows from.
+let boxes = [];
+const PAD = 32, HEAD = 64, LID_W = 300, LID_H = 60, TAG = 56;         // room around the cards in a box, its title bar, a minimized box, room for the name of a worktree area
+const boxFor = n => { const id = n.turns.length ? n.turns[0].box : n.up?.turns.find(t => t.id === n.from)?.box; return id && boxes.find(b => b.id === id) || null; };
+// Where a prompt works: { folder, branch, tree }. tree = the top folder of its git worktree, unless that is where the map
+// itself is. A card shows one place only, so a chat that moves goes on in a new card.
+let homePlace = { folder: "", branch: null, git: false };
+const treeOf = t => t?.place?.tree || "";
+const apart = (id, at = where) => { const x = at.get(id), prev = at.get(x?.prev); return !!prev && treeOf(x.t) !== treeOf(prev.t); };
 const cam = { x: 0, y: 0, k: 1 };
 const byId = id => nodes.find(n => n.id === id);
 const last = n => n.turns.at(-1);
@@ -38,6 +49,10 @@ const byTurn = id => nodes.find(n => n.turns.some(t => t.id === id));
 const chatOf = (n, t) => (grouped && t && where.get(t.id)?.c.id) || n.id;
 const realId = n => chatOf(n, last(n));                     // the chat on the server that a card ends in
 
+const before = n => last(n) || (n.up && !starts(n) ? n.up.turns.find(t => t.id === n.from) : null);      // the turn a new prompt here follows
+const placeOf = n => n.place || before(n)?.place || homePlace;
+const cardTree = n => n.turns.length ? treeOf(n.turns[0]) : placeOf(n).tree || "";
+const placeName = p => p.branch || p.folder.split(/[\\/]/).filter(Boolean).at(-1) || p.folder;
 const MODES = { default: "Ask first", acceptEdits: "Accept edits", plan: "Plan first", auto: "Auto", bypassPermissions: "Skip all checks" };
 const OLD_COLORS = { yellow: "#f2cf5b", orange: "#ff9f5a", green: "#6fd39a", blue: "#6db8ff", pink: "#ff8fc7" };   // maps used to save names
 const toHex = c => OLD_COLORS[c] || c;
@@ -57,15 +72,12 @@ function change(n, key, value) {
 
 /* ---------- cards ---------- */
 
-const outline = (w, h) => {
-  const x = w - NOTCH_W, y = h - NOTCH_H;
-  return `M0 0H${w}V${y}H${x + NOTCH_R}A${NOTCH_R} ${NOTCH_R} 0 0 0 ${x} ${y + NOTCH_R}V${h}H0Z`;
-};
+const outline = (w, h) => `M0 0H${w}V${h}H0Z`;
 const quoteLine = q => `<button class="quote" title="Show where this came from">&gt; “${Text.line(q)}”</button>`;
 
 function addNode(data, extra = {}) {
   const n = { ...data, up: byId(data.parent) || null, kids: [], opened: false, folded: false,
-    x: 0, y: 0, w: CLOSED_W, h: CLOSED_H, o: 0, to: null, ...extra };
+    x: 0, y: 0, w: CLOSED_W, h: CLOSED_H, o: 0, e: 0, to: null, ...extra };      // o and e = how visible the card and the line to it are
   n.up?.kids.push(n);
   nodes.push(n);
   const el = n.el = document.createElement("div");
@@ -100,7 +112,7 @@ function fillBrief(n) {
   if (!t) return;
   const wants = asking(n)?.[0];
   const parts = wants ? [esc(wants.questions ? "Claude has a question for you" : wants.plan != null ? "Claude has a plan for you to check" : `Claude needs your OK: ${wants.name} ${wants.about}`)] : t.status === "failed" ? [esc(t.error)] : t.reply ? Text.chunks(t.reply) : [t.status !== "running" ? "Stopped" : n.sub ? esc(doing(n)) : "Thinking"];
-  const top = box.offsetTop, clear = Math.max(0, CLOSED_H - NOTCH_H - 10 - top);
+  const top = box.offsetTop, clear = Math.max(0, CLOSED_H - CELL_H - 8 - top);
   const notch = `<i class="notch" style="height:${CLOSED_H - top}px;shape-outside:inset(${clear}px 0 0 0)"></i>`;
   const more = t.status === "running" && !wants;
   const show = c => {
@@ -127,7 +139,7 @@ function cards(list) {
   if (!grouped) return list;
   const next = new Map(), heads = [], owner = new Map(), key = new Map(), out = [];
   // Only one turn can follow in the same card: a branch joined by hand goes before the chat's own next turn.
-  for (const [id, { i, prev }] of where) if (i ? links.get(id) !== false && !next.has(prev) : links.get(id) && where.has(prev)) next.set(prev, id);
+  for (const [id, { i, prev }] of where) if (!apart(id) && (i ? links.get(id) !== false && !next.has(prev) : links.get(id) && where.has(prev))) next.set(prev, id);
   for (const c of list) {
     if (!c.turns.length) heads.push({ c });
     for (const t of c.turns) if (next.get(where.get(t.id).prev) !== t.id) heads.push({ c, t });
@@ -158,7 +170,7 @@ function lineOf(cards, at) {
     for (let id = last(end).id; id && at.has(id);) {
       const { c, i, prev } = at.get(id); path.unshift(id); left.delete(id);
       if (!left.size) return path;
-      if (!i && (c.sub || at.get(prev)?.c.sub)) break;
+      if ((!i && (c.sub || at.get(prev)?.c.sub)) || apart(id, at)) break;
       id = prev;
     }
   }
@@ -197,7 +209,7 @@ function splitAt(turnId) { reshape(at => at.get(turnId).i ? links.set(turnId, fa
 function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
-  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = !live;
+  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
   $("shape-info").textContent = list.length > 1 ? (line ? `${list.length} cards selected` : "These cards are not in one line") : nodes.length > 1 ? "Shift-click to select more cards" : "";
   $("split").hidden = !canSplit; $("join").hidden = !line; $("reset").hidden = !canReset;
 }
@@ -218,6 +230,8 @@ function regroup(apply) {
   if (f) { f.focus({ preventScroll: true }); f.setSelectionRange(box.s, box.e); }
   showWaiting();
 }
+// A chat moved to another worktree, so it needs another card from there on.
+function regroupNow(apply = () => {}) { if (!grouped) raw = chats(); regroup(apply); }
 /* prompt box, used in open cards and under the full-page chat */
 
 const forms = n => document.querySelectorAll(`.compose[data-node="${n.id}"]`);
@@ -228,7 +242,7 @@ function composer(n) {
   const f = document.createElement("form");
   f.className = "compose"; f.dataset.node = n.id;
   f.innerHTML = `<ul class="chips" aria-label="Attached files" hidden></ul><textarea rows="2" aria-label="Your prompt"></textarea>
-    <div><button type="button" class="more attach" aria-label="Attach files or images" title="Attach files or images"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.2 7.9 12.8a3.4 3.4 0 0 1-4.8-4.8l5.9-5.9a2.3 2.3 0 0 1 3.2 3.2l-5.8 5.8a1.1 1.1 0 0 1-1.6-1.6l5.2-5.2"/></svg></button><input type="file" multiple hidden><button type="button" class="more opts">Options</button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
+    <div><button type="button" class="more attach" aria-label="Attach files or images" title="Attach files or images"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.2 7.9 12.8a3.4 3.4 0 0 1-4.8-4.8l5.9-5.9a2.3 2.3 0 0 1 3.2 3.2l-5.8 5.8a1.1 1.1 0 0 1-1.6-1.6l5.2-5.2"/></svg></button><input type="file" multiple hidden><button type="button" class="more opts">Options</button><button type="button" class="more place" hidden><span>Works in</span> <b></b><i hidden></i></button><button class="send"></button><button type="button" class="plain halt" hidden>Stop agent</button></div>`;
   f.querySelector(".halt").onclick = () => post("stop", { node: realId(n) });
   const box = f.querySelector("textarea");
   box.value = n.text || "";
@@ -238,6 +252,7 @@ function composer(n) {
     if (e.isComposing || pickSuggestion(e, box)) return;
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy(n) || n.sub) submit(n); }
   };
+  f.querySelector(".place").onclick = () => showPlaces(n);
   f.querySelector(".opts").onclick = () => showOptions(n);
   const pickFiles = f.querySelector("[type=file]");
   f.querySelector(".attach").onclick = () => pickFiles.click();
@@ -269,10 +284,68 @@ function fillForms(n) {
     for (const c of f.elements) c.disabled = !live;
     q(".send").textContent = busy(n) && !n.sub ? "Stop" : "Send";
     f.classList.toggle("relay", !!n.sub && busy(n)); q(".halt").hidden = !n.sub || !busy(n);
+    showPlace(f, n);
   }
   if (n.panel) n.panel.querySelector(".bar span").textContent = about(n);
-  if (n === focus && $("info")) $("info").textContent = [about(n), folder, usageText].filter(Boolean).join(" · ");
+  if (n === focus && $("info")) $("info").textContent = [about(n), placeOf(n).folder || folder, usageText].filter(Boolean).join(" · ");
 }
+
+/* where a prompt works */
+
+// Other chats at work in the same place, which could be changing the same files.
+const alsoIn = (p, n) => nodes.filter(k => k !== n && !k.sub && busy(k) && realId(k) !== realId(n) && treeOf(last(k)) === (p.tree || "")).length;
+function showPlace(f, n) {
+  const b = f.querySelector(".place"), p = placeOf(n), others = alsoIn(p, n), i = b.querySelector("i");
+  b.hidden = !live || !homePlace.git || (n.sub && busy(n)); b.disabled = !live || busy(n);
+  b.classList.toggle("tree", !!p.tree); b.querySelector("b").textContent = placeName(p);
+  i.hidden = !others; i.textContent = `+${others}`;
+  b.title = `${p.folder}${others ? `\n${plural(others, "other chat")} working here now, which may change the same files` : ""}\nClick to work somewhere else`;
+}
+const showAllPlaces = () => { for (const f of document.querySelectorAll(".compose")) { const n = byId(f.dataset.node); if (n) showPlace(f, n); } };
+
+let placing = null;                                        // { n, resend, at }: the card the dialog is about
+const placeCard = () => nodes.includes(placing.n) ? placing.n : byTurn(placing.turn) || byId(placing.n.id);
+function setPlace(p) {
+  const n = placeCard(), again = placing.resend; $("places").close(); if (!n) return;
+  n.place = p; fillForms(n); draw(); if (again) submit(n);
+}
+async function showPlaces(n, why = null) {
+  placing = { n, turn: last(n)?.id, resend: !!why }; const mine = placing, now = placeOf(n);
+  let info; try { info = await api(`maps/${mapId}/places?from=${encodeURIComponent(now.folder)}`); } catch (e) { return notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); }
+  if (placing !== mine) return;
+  homePlace = info.home; showAllPlaces();
+  const list = info.places, here = p => (p.tree || "") === (now.tree || ""), known = list.some(here);
+  placing.from = known ? now.folder : homePlace.folder;
+  $("places-why").textContent = why?.error || "The next prompt in this chat works here:"; $("places-why").classList.toggle("bad", !!why);
+  const row = (p, label, note, on) => { const li = document.createElement("li"), b = document.createElement("button");
+    b.innerHTML = `<b>${esc(label)}</b><span>${esc(note)}</span>`; b.title = p?.folder || ""; if (on) b.setAttribute("aria-current", "true"); li.append(b); return [li, b]; };
+  const rows = list.map(p => {
+    const others = alsoIn(p, n), on = here(p) && !why;
+    const [li, b] = row(p, why?.now && here(p) ? `Continue on ${placeName(p)}` : placeName(p), [p.tree ? p.folder.replace(homePlace.folder + "/", "") : "Main folder", others && `${plural(others, "other chat")} working here now`].filter(Boolean).join(", "), on);
+    b.onclick = () => setPlace(p); return li;
+  });
+  if (why?.was && !list.some(p => p.branch === why.was)) {
+    const [li, b] = row(null, `Open a worktree for ${why.was}`, "The chat goes on with the branch it was on");
+    b.onclick = () => makeTree({ branch: why.was, existing: true }); rows.unshift(li);
+  }
+  $("place-list").replaceChildren(...rows);
+  $("tree-name").value = ""; $("tree-copy").checked = false; $("tree-dirty").hidden = !info.changes;
+  $("tree-dirty").querySelector("span").textContent = `Copy ${plural(info.changes, "file")} with changes that are not committed. Otherwise the worktree starts without them.`;
+  if (!$("places").open) $("places").showModal();
+}
+async function makeTree(data) {
+  const buttons = $("places").querySelectorAll("button"); for (const b of buttons) b.disabled = true;
+  const mine = placing;
+  try { const p = await api(`maps/${mapId}/worktree`, { from: placing.from, ...data }); if (placing === mine) setPlace(p); }
+  catch (e) { $("places-why").textContent = e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message; $("places-why").classList.add("bad"); }
+  for (const b of buttons) b.disabled = false;
+}
+$("places").querySelector("form").onsubmit = e => {
+  e.preventDefault(); const branch = $("tree-name").value.trim().replace(/\s+/g, "-"); if (!branch) return $("tree-name").focus();
+  makeTree({ branch, copy: !$("tree-dirty").hidden && $("tree-copy").checked });
+};
+$("places-close").onclick = () => $("places").close();
+$("places").onclose = () => { placing = null; };
 
 /* attachments */
 
@@ -395,7 +468,7 @@ const toolName = s => s.replace(/^mcp__(.+?)__(.+)$/, "$1: $2");
 function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
-  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div><div class="files"></div><details class="steps" hidden><summary></summary><div></div></details>
+  el.innerHTML = `${t.quote ? quoteLine(t.quote) : ""}<div class="moved" hidden></div><div class="you"></div><div class="files"></div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
 }
@@ -406,6 +479,8 @@ function fillTurn(el, n, t) {
 
   const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
   part("you", JSON.stringify(lit("prompt")), box => { box.textContent = "> " + t.prompt; highlight(box, lit("prompt")); });
+  const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
+  part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
   part("files", (t.files || []).map(x => x.id).join() || "-", box => {
     box.innerHTML = (t.files || []).map(x => `<a href="${esc(fileUrl(x))}" target="_blank" rel="noreferrer" title="${esc(x.name)}"${isImage(x) ? ">" + picture(x) : `><b>${esc(x.name)}</b> <span>${bytes(x.size)}</span>`}</a>`).join("");
   });
@@ -487,6 +562,7 @@ function showWaiting() {
   const list = nodes.filter(n => asking(n) && !(view === "read" && n === focus));
   $("waiting").hidden = !list.length; $("waiting").textContent = `${plural(list.length, "chat")} waiting for you`;
   $("waiting").onclick = () => goTo(list[0]);
+  showAllPlaces();
 }
 
 /* ---------- the full page: one conversation from its first prompt to the chat in focus ---------- */
@@ -535,15 +611,15 @@ new ResizeObserver(frameDock).observe($("dock"));
 function setView(v) {
   view = v; document.body.dataset.view = v; hideSelection(); $("slash").hidden = true;
   if (v === "read") { setFocus(picked || focus || nodes[0]); return; }
-  unhide(focus); const at = standIn(focus); picked = archived(at) ? null : at; layout(); paint(); showWaiting(); untouched = true;
+  unhide(focus); const at = standIn(focus); picked = !at.turns || archived(at) ? null : at; layout(); paint(); showWaiting(); untouched = true;
   animate({ camera: home(at), pin: null, instant: true });
 }
 $("read").onclick = () => setView("read");
 
 function refresh(n) {
   n.el.classList.toggle("archived", archived(n));
-  fillBrief(n); fillForms(n);
-  n.el.classList.toggle("opened", n.opened); n.el.classList.toggle("sub", !!n.sub);
+  n.el.classList.toggle("opened", n.opened);                  // first, since the preview is measured and is hidden while open
+  fillBrief(n); fillForms(n); n.el.classList.toggle("sub", !!n.sub);
   n.el.classList.toggle("busy", busy(n) && !asking(n));
   n.el.classList.toggle("needs", !!asking(n)); showColor(n); showState(n);
   n.openBtn.querySelector("span").textContent = asking(n) ? "Answer" : n.turns.length > 1 ? plural(n.turns.length, "turn") : "";
@@ -561,6 +637,7 @@ const stateOf = n => asking(n) ? ["needs", "Waiting for you"] : busy(n) ? ["work
 function showState(n) {
   const [kind, label] = stateOf(n), el = n.el.querySelector(".state"); el.hidden = !kind; el.dataset.state = kind; el.textContent = label;
   for (let a = n; a; a = a.up) if (archived(a)) showMini(a);
+  const b = boxFor(n); if (b?.small) showLid(b);
 }
 // The small button of an archived card. Its dot shows the most pressing state among the cards it stands for.
 function showMini(n) {
@@ -597,41 +674,75 @@ const atEnd = c => c.scrollHeight - c.scrollTop - c.clientHeight < 40;
 
 const order = n => nodes.indexOf(n) + 1;
 const inStep = n => !n.turns.length || order(n) <= step;
-const shown = n => inStep(n) && (!n.up || (!n.up.folded && !archived(n.up) && shown(n.up)));
-const standIn = n => { while (n.up && !shown(n)) n = n.up; return n; };   // the card itself, or the one it is tucked into
+const reached = n => inStep(n) && (!n.up || (!n.up.folded && !archived(n.up) && reached(n.up)));   // not folded or archived away
+const shown = n => reached(n) && !boxFor(n)?.small;
+// The card itself, or what it is tucked into: another card or a minimized box.
+const standIn = n => { while (n.up && !reached(n)) n = n.up; const b = boxFor(n); return b?.small && reached(n) ? b : n; };
 const kidsNow = n => n.folded || archived(n) ? [] : n.kids.filter(inStep);
 const under = n => n.kids.filter(inStep).reduce((s, k) => s + 1 + under(k), 0);
 
-function layout() {
+// Places trees side by side, each parent centered over what follows from it. Sets `at` on each item, and returns the
+// size of the whole. Items are cards or boxes.
+function arrange(roots, kids) {
+  let left = 0, bottom = 0;
   const width = n => {
-    const ks = kidsNow(n);
+    const ks = kids(n);
     return n.span = Math.max(n.fw, ks.reduce((s, k) => s + width(k), 0) + GAP_X * Math.max(0, ks.length - 1));
   };
   const place = (n, left, y) => {
-    const ks = kidsNow(n), sum = ks.reduce((s, k) => s + k.span, 0) + GAP_X * Math.max(0, ks.length - 1);
+    const ks = kids(n), sum = ks.reduce((s, k) => s + k.span, 0) + GAP_X * Math.max(0, ks.length - 1);
     let at = left + (n.span - sum) / 2;
     for (const k of ks) { place(k, at, y + n.fh + GAP_Y); at += k.span + GAP_X; }
-    const mid = k => k.to.x + k.to.w / 2;
-    let x = ks.length ? (mid(ks[0]) + mid(ks.at(-1))) / 2 - n.fw / 2 : left + (n.span - n.fw) / 2;
-    x = Math.min(Math.max(x, left), left + n.span - n.fw);
-    n.to = { x, y, w: n.fw, h: n.fh, o: 1 };
+    const mid = k => k.at.x + k.fw / 2;
+    const x = ks.length ? (mid(ks[0]) + mid(ks.at(-1))) / 2 - n.fw / 2 : left + (n.span - n.fw) / 2;
+    n.at = { x: Math.min(Math.max(x, left), left + n.span - n.fw), y }; bottom = Math.max(bottom, y + n.fh);
   };
-  let left = 0;
-  for (const root of nodes.filter(n => !n.up && inStep(n))) { width(root); place(root, left, 0); left += root.span + GAP_X; }
-  for (const n of nodes) if (!shown(n)) {
-    let a = n.up; while (a && !shown(a)) a = a.up;         // tuck away into the nearest visible ancestor
-    n.to = a ? { x: a.to.x, y: a.to.y + a.to.h, w: n.fw, h: n.fh, o: 0 } : { x: n.x, y: n.y, w: n.fw, h: n.fh, o: 0 };
+  for (const root of roots) { width(root); place(root, left, 0); left += root.span + GAP_X; }
+  return { w: left - GAP_X, h: bottom };
+}
+// Each box is arranged by itself first and then takes part in the whole as if it were one big card. So nothing that is
+// not in a box ever lies inside it: what follows from its cards but is not in it hangs below the box.
+function layout() {
+  const list = nodes.filter(reached), home = new Map(list.map(n => [n, boxFor(n)])), inside = new Map(boxes.map(b => [b, list.filter(n => home.get(n) === b)]));
+  for (const [b, cards] of inside) {
+    if (b.small || !cards.length) { b.fw = LID_W; b.fh = LID_H; continue; }
+    const size = arrange(cards.filter(n => home.get(n.up) !== b), n => kidsNow(n).filter(k => home.get(k) === b));
+    b.fw = Math.max(LID_W, size.w + PAD * 2); b.top = HEAD + (cards.some(n => !n.at.y && cardTree(n)) ? TAG : 0); b.fh = b.top + size.h + HANG + PAD; b.pad = (b.fw - size.w) / 2;
+  }
+  // Cards come after the ones they follow from, so going by the first card of each box never leads in a circle.
+  const roots = [], follow = new Map(), from = new Map();
+  for (const n of list) {
+    const u = home.get(n) || n; if (follow.has(u)) continue;
+    follow.set(u, []); from.set(u, n.up);
+    n.up ? follow.get(home.get(n.up) || n.up).push(u) : roots.push(u);
+  }
+  for (const b of boxes) if (!b.small) follow.get(b)?.sort((p, q) => from.get(p).at.x - from.get(q).at.x);
+  arrange(roots, u => follow.get(u));
+  for (const u of follow.keys()) u.to = { ...u.at, w: u.fw, h: u.fh, o: 1, e: from.get(u) ? 1 : 0 };
+  for (const [b, cards] of inside) {
+    if (!cards.length) b.to = { x: b.x, y: b.y, w: b.w, h: b.h, o: 0, e: 0 };
+    for (const n of cards) n.to = b.small ? { ...b.to, o: 0, e: n.up && home.get(n.up) !== b ? 1 : 0 }     // its lines now lead to the box
+      : { x: b.to.x + b.pad + n.at.x, y: b.to.y + b.top + n.at.y, w: n.fw, h: n.fh, o: 1, e: n.up ? 1 : 0 };
+  }
+  for (const n of nodes) {
+    n.boxed = !!home.get(n)?.small;
+    if (home.has(n)) continue;
+    const a = standIn(n);                                  // tuck away into what it is folded into
+    n.to = a !== n ? { x: a.to.x, y: a.to.y + (a.turns ? a.to.h : 0), w: n.fw, h: n.fh, o: 0, e: 0 } : { x: n.x, y: n.y, w: n.fw, h: n.fh, o: 0, e: 0 };
   }
 }
 
 /* ---------- drawing ---------- */
 
 function draw() {
+  let cell = GRID * cam.k; while (cell < 14) cell *= 5;       // zoomed out, only every fifth line is left
+  stage.style.setProperty("--cell", cell + "px"); stage.style.setProperty("--at", `${cam.x}px ${cam.y}px`);
   world.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
+  world.style.setProperty("--inv", Math.min(3, Math.max(1, 0.6 / cam.k))); world.classList.toggle("far", cam.k < 0.6);
   for (const n of nodes) {
     const s = n.el.style;
     s.visibility = n.o < 0.01 ? "hidden" : "";
-    n.edge.style.display = n.o < 0.01 ? "none" : "";
+    drawEdge(n);
     if (n.o < 0.01) continue;
     s.transform = `translate(${n.x}px,${n.y}px)`;
     s.width = n.w + "px"; s.height = n.h + "px"; s.opacity = n.o;
@@ -639,31 +750,120 @@ function draw() {
     n.clip.style.width = n.w + "px"; n.clip.style.height = n.h + "px";
     n.path.setAttribute("d", outline(n.w, n.h));
     // Longer chats look like a stack of sheets.
-    n.sheets.setAttribute("d", n.turns.slice(1, 4).map((_, i) => { const d = (i + 1) * 7; return `M${d} ${-d}H${n.w - d}`; }).join(""));
-    n.openBtn.style.left = n.w - NOTCH_W + 11 + "px"; n.openBtn.style.top = n.h - NOTCH_H + 11 + "px";
+    n.sheets.setAttribute("d", n.turns.slice(1, 4).map((_, i) => { const d = (i + 1) * SHEET; return `M${d} ${-d}H${n.w - d}`; }).join(""));
     n.foldBtn.style.left = n.w / 2 + "px"; n.foldBtn.style.top = n.h + 20 + "px";
-    if (n.up) {
-      const p = n.up, x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) ? 0 : 7 * Math.min(3, Math.max(0, n.turns.length - 1)));
-      const bend = Math.min(y1 + BEND, y2);
-      n.edge.setAttribute("d", `M${x1} ${y1}V${bend}H${x2}V${y2}m-6 -6 6 6 6 -6`);
-      n.edge.style.opacity = n.o;
-    }
   }
+  for (const b of boxes) {
+    const s = b.el.style; s.visibility = b.o < 0.01 ? "hidden" : ""; if (b.o < 0.01) continue;
+    s.transform = `translate(${b.x}px,${b.y}px)`; s.width = b.w + "px"; s.height = b.h + "px"; s.opacity = b.o;
+  }
+  drawAreas();
+}
+// The line from a card to the one that follows from it. Cards in a minimized box lie where the box is, so theirs lead
+// from and to the box.
+function drawEdge(n) {
+  const s = n.edge.style, p = n.up; s.display = !p || n.e < 0.01 ? "none" : ""; if (!p || n.e < 0.01) return;
+  n.route = [];
+  const x1 = p.x + p.w / 2, y1 = p.y + p.h, x2 = n.x + n.w / 2, y2 = n.y - 9 - (archived(n) || n.boxed ? 0 : SHEET * Math.min(3, Math.max(0, n.turns.length - 1)));
+  const b = boxFor(p), bend = Math.min(y1 + BEND, y2); let mid = [[x1, bend], [x2, bend]];
+  if (y2 < y1) { const side = Math.max(p.x + p.w, n.x + n.w) + GAP_X / 2; mid = [[x1, y1 + 24], [side, y1 + 24], [side, y2 - 24], [x2, y2 - 24]]; }   // back up, into a box higher on the map
+  else if (b && !b.small && boxFor(n) !== b && nodes.some(m => m !== p && m.o > 0.5 && boxFor(m) === b && m.x < x2 && m.x + m.w > x2 && m.y + m.h > bend)) {
+    // Another card in the box is in the way: go down along the side of the box.
+    const side = x2 - b.x < b.x + b.w - x2 ? b.x + PAD / 2 : b.x + b.w - PAD / 2, low = b.y + b.h + 40; mid = [[x1, bend], [side, bend], [side, low], [x2, low]];
+  }
+  n.route = [[x1, y1], ...mid, [x2, y2]];
+  n.edge.setAttribute("d", `M${n.route.map(p => p.join(" ")).join("L")}m-6 -6 6 6 6 -6`); s.opacity = n.e;
+}
+
+/* worktree areas: the ground under cards that work in the same git worktree. They follow the cards and the lines
+   between them, and nobody edits them. */
+
+const AREA = 28, ROUND = 30;                               // room around the cards, and how round the corners are
+const grounds = [];                                        // { path, tag }, reused from one frame to the next
+function drawAreas() {
+  const runs = new Map(), on = n => n.o > 0.01 && cardTree(n);
+  for (const n of nodes) {
+    if (!on(n)) continue;
+    let top = n; while (top.up && top.e > 0.01 && on(top.up) === on(n)) top = top.up;
+    runs.has(top) ? runs.get(top).push(n) : runs.set(top, [n]);
+  }
+  let i = 0;
+  for (const [top, list] of runs) {
+    const g = grounds[i++] ||= newGround(), rects = [];
+    for (const n of list) {
+      const k = n.o, w = (n.w + AREA * 2) * k, x = n.x + n.w / 2 - w / 2, y = n.y - AREA;      // shrinks away as the card does
+      rects.push([x, y, x + w, y + (n.h + AREA + HANG + 6) * k]);
+      // Along the line, reaching up to the card above so that no gap is left under it.
+      if (n !== top) for (let j = 1; j < n.route.length; j++) {
+        const [a, b] = [n.route[j - 1], n.route[j]], r = AREA * Math.min(k, n.e);
+        rects.push([Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + (a[1] === b[1] ? r / 2 : 0)]);
+      }
+    }
+    // Where a line runs across the top of a card, the ground reaches from the card up to it.
+    for (const n of list) if (n !== top && n.route.length === 4) {
+      const mid = list.filter(k => k !== top && k.up === n.up && k.route.length === 4).map(k => k.x + k.w / 2).concat(n.up.x + n.up.w / 2), r = AREA * Math.min(n.o, n.e);
+      rects.push([Math.max(n.x - r, Math.min(...mid) - r), n.route[1][1], Math.min(n.x + n.w + r, Math.max(...mid) + r), n.y]);
+    }
+    const p = placeOf(top), name = placeName(top.turns[0]?.place || p), s = g.tag.style;
+    g.path.setAttribute("d", rounded(rects)); g.path.style.display = s.display = ""; g.path.style.opacity = s.opacity = Math.max(...list.map(n => n.o));
+    if (g.name !== name) g.tag.textContent = g.name = name;
+    g.tag.title = `Worktree: ${cardTree(top)}`;
+    s.left = top.x - AREA + "px"; s.top = top.y - AREA + "px"; s.setProperty("--room", top.w + AREA * 2 + "px");
+    const b = boxFor(top); s.setProperty("--grow", b && !b.small && top.y - b.y < b.top + 1 ? 1.6 : 3);       // stays clear of the title of the box
+  }
+  for (; i < grounds.length; i++) grounds[i].path.style.display = grounds[i].tag.style.display = "none";
+}
+function newGround() {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path"), tag = document.createElement("div");
+  $("areas").append(path); $("tags").append(tag); return { path, tag, name: null };
+}
+// The outline around all the rectangles together, with round corners. They are laid on a grid made of their own edges;
+// where a covered cell meets an empty one is outline, always with the covered side on its right.
+function rounded(rects) {
+  rects = rects.map(r => r.map(Math.round)).filter(r => r[2] > r[0] && r[3] > r[1]);
+  const lines = i => [...new Set(rects.flatMap(r => [r[i], r[i + 2]]))].sort((a, b) => a - b), xs = lines(0), ys = lines(1);
+  const W = xs.length, X = new Map(xs.map((x, i) => [x, i])), Y = new Map(ys.map((y, i) => [y, i])), full = new Uint8Array(W * ys.length);
+  for (const [x0, y0, x1, y1] of rects) for (let y = Y.get(y0); y < Y.get(y1); y++) full.fill(1, y * W + X.get(x0), y * W + X.get(x1));
+  const at = (x, y) => x >= 0 && y >= 0 && x < W && y < ys.length && full[y * W + x], next = new Map();
+  const side = (x0, y0, x1, y1) => { const k = y0 * W + x0; next.has(k) ? next.get(k).push([x1, y1]) : next.set(k, [[x1, y1]]); };
+  for (let y = 0; y < ys.length - 1; y++) for (let x = 0; x < W - 1; x++) if (at(x, y)) {
+    if (!at(x, y - 1)) side(x, y, x + 1, y);
+    if (!at(x + 1, y)) side(x + 1, y, x + 1, y + 1);
+    if (!at(x, y + 1)) side(x + 1, y + 1, x, y + 1);
+    if (!at(x - 1, y)) side(x, y + 1, x, y);
+  }
+  let d = "";
+  for (const [k, out] of next) while (out.length) {
+    const loop = [];
+    for (let p = [k % W, Math.floor(k / W)], to; (to = next.get(p[1] * W + p[0])?.pop()); p = to) loop.push([xs[p[0]], ys[p[1]]]);
+    const turns = loop.filter((p, i) => { const a = loop.at(i - 1), b = loop[(i + 1) % loop.length]; return (a[0] === p[0]) !== (p[0] === b[0]); });
+    // A narrow gap that is closed in on all sides is not worth an outline of its own.
+    const hole = turns.reduce((sum, p, i) => { const q = turns[(i + 1) % turns.length]; return sum + p[0] * q[1] - q[0] * p[1]; }, 0) < 0, span = i => Math.max(...turns.map(p => p[i])) - Math.min(...turns.map(p => p[i]));
+    if (hole && Math.min(span(0), span(1)) < ROUND * 2) continue;
+    d += turns.map((p, i) => {
+      const step = q => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]), r = Math.min(ROUND, l / 2) / l; return [p[0] + (q[0] - p[0]) * r, p[1] + (q[1] - p[1]) * r]; };
+      return `${i ? "L" : "M"}${step(turns.at(i - 1))}Q${p} ${step(turns[(i + 1) % turns.length])}`;
+    }).join("") + "Z";
+  }
+  return d;
 }
 
 // One tween moves cards and camera together. A new call picks up from wherever things are,
 // and keeps heading for the last camera target unless it is given another.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const PARTS = ["x", "y", "w", "h", "o"];
+const PARTS = ["x", "y", "w", "h", "o", "e"];
 let frame = 0, camTo = null, holding = null, untouched = true;
 function animate({ camera = camTo, pin = holding, instant = false } = {}) {
+  const list = [...nodes, ...boxes.filter(b => !b.held)];
   cancelAnimationFrame(frame); if (!choice?.below && $("mixer").hidden) hideSelection();
   const start = performance.now(), ms = instant || calm.matches ? 0 : 480;
-  const from = nodes.map(n => {
-    if (n.o < 0.01 && n.to.o) { n.x = n.to.x; n.y = n.to.y - 40; n.w = n.to.w; n.h = n.to.h; }
+  const from = list.map(n => {
+    // Cards drop in from above. Those coming out of a minimized box start from the box, and boxes appear in place.
+    if (n.o < 0.01 && n.to.o && !n.wasIn) { n.x = n.to.x; n.y = n.to.y - (n.turns ? 40 : 0); n.w = n.to.w; n.h = n.to.h; }
+    n.wasIn = n.boxed;
     return Object.fromEntries(PARTS.map(p => [p, n[p]]));
   });
-  const list = nodes, camFrom = { ...cam }; camTo = camera; holding = pin;
+  const camFrom = { ...cam }; camTo = camera; holding = pin;
   const tick = now => {
     const t = ms ? Math.min(1, Math.max(0, (now - start) / ms)) : 1, e = 1 - (1 - t) ** 3;
     const px = pin && pin.x + pin.w / 2, py = pin?.y;
@@ -681,13 +881,13 @@ function animate({ camera = camTo, pin = holding, instant = false } = {}) {
 const clampK = k => Math.min(2, Math.max(0.12, k));
 function frameOn(list, max = 1) {
   if (!list.length) return { ...cam };
-  const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w + OVERHANG));
-  const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + OVERHANG));
+  const x0 = Math.min(...list.map(n => n.to.x)), x1 = Math.max(...list.map(n => n.to.x + n.to.w));
+  const y0 = Math.min(...list.map(n => n.to.y)), y1 = Math.max(...list.map(n => n.to.y + n.to.h + HANG));
   const w = innerWidth - SIDE * 2, h = innerHeight - TOP - FOOT;
   const k = clampK(Math.min(max, w / (x1 - x0), h / (y1 - y0)));
   return { k, x: SIDE + (w - (x1 - x0) * k) / 2 - x0 * k, y: TOP + (h - (y1 - y0) * k) / 2 - y0 * k };
 }
-const visible = () => nodes.filter(shown);
+const visible = () => [...nodes.filter(shown), ...boxes.filter(b => b.to?.o)];
 // Whole tree if it stays readable, otherwise the given card at a comfortable size.
 function home(n) {
   const all = frameOn(visible());
@@ -699,7 +899,7 @@ function home(n) {
 // Leaves the view alone if the card will be fully readable where it is, so chats can sit side by side.
 function reveal(n) {
   const x = n.x + (n.w - n.to.w) / 2, y = n.y, X = cam.x + x * cam.k, Y = cam.y + y * cam.k;
-  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + (n.to.w + OVERHANG) * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
+  const fits = cam.k > 0.74 && n.o > 0.5 && X > 0 && Y > 60 && X + n.to.w * cam.k < innerWidth && Y + n.to.h * cam.k < innerHeight - FOOT + 10;
   untouched = false;
   animate(fits ? { camera: null, pin: n } : { camera: frameOn([n]), pin: null });
 }
@@ -782,6 +982,7 @@ function goTo(n) {
   if (view === "read") return setFocus(n);
   const away = []; for (let a = n; a; a = a.up) if (archived(a)) away.push(a);
   if (away.length) putAway(away, false);                    // going to a chat brings it back
+  if (boxFor(n)?.small) minimize(boxFor(n), false);
   unhide(n); setOpen(n, true); picked = n; layout(); paint(); reveal(n); toLatest(n); look();
 }
 // Open the chat a quote came from, scrolled to the passage, with both cards in view.
@@ -792,6 +993,7 @@ function showSource(n, turnId) {
     const m = inside ? $("column").querySelector(`[data-turn="${n.turns[n.turns.findIndex(t => t.id === turnId) - 1].id}"] mark[data-q=""]`) : $("column").querySelector(`mark[data-q="${n.id}"]`);
     (m || $("column").querySelector(`[data-turn="${n.from}"]`))?.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" }); return;
   }
+  if (boxFor(src)?.small) minimize(boxFor(src), false);
   setOpen(src, true); picked = n; layout(); paint(); untouched = false;
   if (!inside) { const both = frameOn([src, n]); animate({ camera: both.k > 0.6 ? both : frameOn([src]), pin: null }); }
   src.fresh = false;
@@ -811,7 +1013,7 @@ function notice(text) {
 async function api(url, data) {
   const res = await fetch("/api/" + url, data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {});
   const out = await res.json();
-  if (!res.ok) throw new Error(out.error);
+  if (!res.ok) throw Object.assign(new Error(out.error), out);
   return out;
 }
 const post = (action, data) => api(`maps/${mapId}/${action}`, data).then(() => true, e => {
@@ -821,15 +1023,22 @@ const post = (action, data) => api(`maps/${mapId}/${action}`, data).then(() => t
 async function submit(n) {
   const prompt = (n.text || "").trim(), files = n.files || []; if ((!prompt && !files.length) || n.sending) return;
   n.sending = true;
+  let stray = null;                                        // the folder is gone or on another branch, so the person has to choose
   const added = await Promise.all(files.map(f => f.done));
   if (!nodes.includes(n)) { n.sending = false; n = byTurn(last(n)?.id) || byId(n.id); if (!n) return; n.sending = true; }
   if (added.includes(false)) { n.sending = false; return; }      // the person was told, and may want to try again first
   // A card for an earlier turn of a split chat cannot carry the chat on, so replying there starts a branch.
   const where = n.more ? { node: newId(), parent: realId(n), from: last(n).id, quote: null }
     : { node: realId(n), parent: n.up ? realId(n.up) : null, from: n.from, quote: n.turns.length ? null : n.quote };
-  const ok = await post("prompt", { ...where, prompt, files: files.map(f => f.id), ...settings(n) });
+  const place = placeOf(n), said = homePlace.git && !busy(n) ? { branch: place.branch || "" } : {};
+  const ok = await api(`maps/${mapId}/prompt`, { ...where, prompt, files: files.map(f => f.id), ...settings(n), ...said, ...(n.place ? { folder: n.place.folder } : {}) }).then(() => true, e => {
+    if (e.gone || e.now) stray = e; else notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message);
+    return false;
+  });
   n.sending = false;
   if (!nodes.includes(n)) n = byTurn(last(n)?.id) || byId(n.id) || n;   // split cards are rebuilt while the prompt is sent
+  if (stray && nodes.includes(n)) { n.place = null; return showPlaces(n, stray); }
+  if (ok && n.place) { n.place = null; fillForms(n); }
   if (ok && files.length) { n.files = (n.files || []).filter(f => !files.includes(f)); showChips(n); }
   if (ok && (n.text || "").trim() === prompt) { n.text = ""; for (const f of forms(n)) f.querySelector("textarea").value = ""; }
 }
@@ -876,7 +1085,13 @@ function touch(n, t) {
 
 const cardOf = (node, turn) => grouped ? byTurn(turn) : byId(node);
 const onEvent = {
-  map(e) { load(e.map); showUsage(e.usage); },
+  map(e) { homePlace = e.home || homePlace; load({ ...e.map, boxes: e.map.boxes || [] }); showUsage(e.usage); },
+  boxes({ boxes: list, inside }) {
+    for (const n of nodes) for (const t of n.turns) t.box = inside[t.id] || null;
+    fillBoxes(list); if (picked && !shown(picked)) picked = null;
+    layout(); paint(); animate();
+    const b = boxes.find(b => b.id === naming); if (b) { naming = null; b.name.focus({ preventScroll: true }); }
+  },
   usage(e) { showUsage(e.usage); },
   title(e) { const o = $("maps").querySelector(`[value="${mapId}"]`); if (o) o.textContent = e.title; },
   node({ node }) {
@@ -892,6 +1107,7 @@ const onEvent = {
     const n = byId(node); if (!n) return;
     const i = n.turns.findIndex(t => t.id === turn.id), added = i < 0;
     if (added) n.turns.push(turn); else n.turns[i] = turn;
+    if (n.turns.length > 1 && treeOf(turn) !== treeOf(n.turns.at(-2))) return regroupNow();
     if (n.isNew) { n.isNew = false; step = steps(); if (n.up?.chat) { const y = n.up.chat.scrollTop; drawTurn(n.up, n.up.turns.find(t => t.id === n.from)); n.up.chat.scrollTop = y; } }
     const low = flowEnd();
     const stick = n.chat && (added || atEnd(n.chat)), y = n.chat?.scrollTop;
@@ -902,6 +1118,12 @@ const onEvent = {
     if (inTrail(n)) drawReader();
     if (n === focus && (added || low)) $("flow").scrollTop = 1e9;
     showWaiting(); look();
+  },
+  place({ node, turn, place }) {
+    const t = byTurn(turn)?.turns.find(t => t.id === turn); if (!t) return;
+    const moved = treeOf(t) !== treeOf({ place }); t.place = place;
+    if (moved) return regroupNow();
+    const n = byTurn(turn); drawTurn(n, t); for (const k of nodes) fillForms(k); draw();
   },
   delta({ node, turn, text }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.reply += text; touch(n, t); } },
   tool({ node, turn, tool }) {
@@ -936,15 +1158,16 @@ function showUsage(u) {
 // `smooth` starts cards where they were and moves them to their new places.
 function load(map, smooth = false) {
   const same = mapId === map.id && nodes.length, drafts = [];
-  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o } })) : [];
+  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, place: n.place, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o, e: n.e, wasIn: n.wasIn } })) : [];
   if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [] });
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
   if (mapId !== map.id) { try { links = new Map(JSON.parse(store.get("cards:" + map.id)) || []); } catch { links = new Map(); }
     try { archive = new Set(JSON.parse(store.get("archived:" + map.id)) || []); } catch { archive = new Set(); } }
+  if (map.boxes || !same) fillBoxes(map.boxes || []);
   mapId = map.id; picked = null; folder = map.folder || "";
-  raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id));
+  raw = map.nodes; where = indexOf(raw); grouped = [...links.keys()].some(id => where.has(id)) || raw.some(c => c.turns.some((t, i) => i && apart(t.id)));
   for (const n of cards(map.nodes)) addNode(n, { known: true });
   for (const d of drafts) { if (d.from) d.parent = byTurn(d.from)?.id ?? d.parent; if (!byId(d.id) && (!d.parent || byId(d.parent))) addNode(d); }
   if (!nodes.length) { addNode({ id: newId(), parent: null, from: null, turns: [] }); }
@@ -953,7 +1176,7 @@ function load(map, smooth = false) {
   for (const n of nodes) n.text = "";
   for (const k of kept) {
     const n = find(k), spot = byId(k.id) || n;
-    if (n) { n.text ||= k.text || ""; if (k.files?.length) n.files = [...n.files || [], ...k.files]; n.set ||= k.set; n.folded ||= k.folded; n.reopen ||= k.opened; }
+    if (n) { n.text ||= k.text || ""; if (k.files?.length) n.files = [...n.files || [], ...k.files]; n.set ||= k.set; n.place ||= k.place; n.folded ||= k.folded; n.reopen ||= k.opened; }
     if (smooth && spot && !spot.placed) { spot.placed = true; Object.assign(spot, k.at); }
   }
   for (const n of nodes) { const o = n.reopen; delete n.reopen; delete n.placed; if (o) setOpen(n, true); else refresh(n); }
@@ -1001,7 +1224,7 @@ function fillOptions() {
 function showOptions(n) { optionsFor = n; fillOptions(); $("options").showModal(); }
 $("options").querySelector("form").onsubmit = async e => {
   e.preventDefault(); if ($("o-set").disabled || $("o-folder").value === folder) return;
-  try { folder = (await api(`maps/${mapId}/folder`, { folder: $("o-folder").value })).folder; catalog = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
+  try { const r = await api(`maps/${mapId}/folder`, { folder: $("o-folder").value }); folder = r.folder; homePlace = r.home; for (const n of nodes) n.place = null; catalog = null; fillOptions(); fillForms(optionsFor); loadCatalog(); } catch (err) { notice(err.message); }
 };
 for (const k of SETTINGS) $("o-" + k).onchange = e => { change(optionsFor, k, e.target.value); fillOptions(); };
 $("options-close").onclick = () => $("options").close();
@@ -1144,6 +1367,107 @@ $("tray").onclick = e => {
 };
 document.addEventListener("scroll", () => { if ($("mixer").hidden) hideSelection(); }, true);
 
+/* ---------- boxes ---------- */
+
+let naming = null;                                         // a box just made, whose name comes next
+const inBox = b => nodes.filter(n => boxFor(n) === b);
+const idsOf = list => list.flatMap(n => n.turns.map(t => t.id));
+const below = n => n.kids.flatMap(k => [k, ...below(k)]);
+// What is folded or archived under a card goes where the card goes.
+const withTucked = list => [...new Set(list.flatMap(n => n.folded || archived(n) ? [n, ...below(n)] : [n]))];
+
+function fillBoxes(list) {
+  for (const b of boxes) if (!list.some(x => x.id === b.id)) b.el.remove();
+  boxes = list.map(({ id, title, color, ink, small }) => Object.assign(boxes.find(b => b.id === id) || newBox(id), { title, color, ink, small }));
+  boxes.forEach(showBox);
+}
+function newBox(id) {
+  const b = { id, x: 0, y: 0, w: LID_W, h: LID_H, o: 0, e: 0 }, el = b.el = document.createElement("div");
+  el.className = "box";
+  el.innerHTML = `<div class="head"><button data-do="small" aria-label="Minimize this box" title="Minimize">−</button><input maxlength="200" placeholder="Name this box" aria-label="Box name" spellcheck="false" autocomplete="off"></div>
+    <div class="boxtools"><button data-do="color"><i></i>Outline</button><button data-do="ink"><i></i>Text</button><button data-do="gone" title="Removes only the box. The chats stay.">Remove box</button></div>
+    <button class="lid" data-do="open"><i></i><b></b><span></span></button>${["nw", "ne", "sw", "se"].map(c => `<div class="grip" data-c="${c}" title="Drag to choose which cards are in the box"></div>`).join("")}`;
+  b.name = el.querySelector("input"); b.lid = el.querySelector(".lid");
+  const send = data => post("box", { box: id, ...data });
+  b.name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) b.name.blur(); };
+  b.name.onblur = () => { const title = b.name.value.trim(); if (title !== b.title) { b.title = title; showBox(b); send({ title }); } };
+  el.onclick = e => {
+    const button = e.target.closest("[data-do]"), what = button?.dataset.do; if (!button) return;
+    e.stopPropagation(); if (dragged && e.detail) return;  // the end of a drag
+    if (what === "small" || what === "open") { minimize(b, what === "small"); if (!e.detail) (b.small ? b.lid : el.querySelector("[data-do=small]")).focus({ preventScroll: true }); }
+    else if (what === "gone") send({ gone: true });
+    else {
+      showTray(button.getBoundingClientRect(), { below: true, now: b[what], color: c => send({ [what]: c }), clear: b[what] && (() => send({ [what]: null })), back: e.detail ? null : button });
+      if (!e.detail) $("swatches").firstChild.focus({ preventScroll: true });
+    }
+  };
+  for (const g of el.querySelectorAll(".grip")) g.onpointerdown = e => { if (e.button || touches.size) return; e.stopPropagation(); e.preventDefault(); dragged = false; startDrag(e, b, g.dataset.c); };
+  $("boxes").append(el); return b;
+}
+function showBox(b) {
+  const set = (key, name, c) => { if (c) { b.el.dataset[key] = c; b.el.style.setProperty(name, toHex(c)); } else delete b.el.dataset[key]; };
+  set("color", "--tone", b.color); set("ink", "--ink-tone", b.ink);
+  b.el.classList.toggle("small", !!b.small); if (document.activeElement !== b.name) b.name.value = b.title;
+  showLid(b);
+}
+function showLid(b) {
+  const list = inBox(b), states = list.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
+  const title = b.title || "Unnamed box", count = plural(list.length, "card");
+  b.lid.dataset.state = kind; b.lid.querySelector("b").textContent = title; b.lid.querySelector("span").textContent = count;
+  b.lid.title = label ? `${title} (${label})` : title; b.lid.setAttribute("aria-label", `Open box ${title}, ${count}${label ? `, ${label}` : ""}`);
+}
+function minimize(b, on) {
+  b.small = on; showBox(b); if (picked && !shown(picked)) picked = null;
+  layout(); paint(); untouched = false; animate({ camera: null, pin: b }); post("box", { box: b.id, small: on });
+}
+function boxUp(list) {
+  if (!list.length) return notice("There were no cards in there. Drag over the middle of each card you want in the box.");
+  naming = newId(); post("box", { box: naming, add: idsOf(withTucked(list)) }).then(ok => { if (!ok) naming = null; });
+}
+$("box").onclick = () => boxUp(selected());
+$("unbox").onclick = () => { for (const b of new Set(selected().map(boxFor).filter(Boolean))) post("box", { box: b.id, out: idsOf(withTucked(selected().filter(n => boxFor(n) === b))) }); };
+$("draw-box").onclick = () => setDrawing($("draw-box").getAttribute("aria-pressed") !== "true");
+let drawing = false;
+function setDrawing(on) { drawing = on; $("draw-box").setAttribute("aria-pressed", on); stage.classList.toggle("drawing", on); }
+
+// Dragging out an area, either over the canvas (to select cards or make a box) or by a corner of a box. A card
+// counts as inside when its middle is, and is marked while dragging if letting go would change something for it.
+let area = null;
+const spot = e => ({ x: (e.clientX - cam.x) / cam.k, y: (e.clientY - cam.y) / cam.k });
+function startDrag(e, b = null, corner = "") {
+  const p = spot(e), fixed = b ? { x: corner.includes("w") ? b.x + b.w : b.x, y: corner.includes("n") ? b.y + b.h : b.y } : p;
+  area = { id: e.pointerId, b, fixed, was: b && { x: b.x, y: b.y, w: b.w, h: b.h }, off: b ? { x: (corner.includes("w") ? b.x : b.x + b.w) - p.x, y: (corner.includes("n") ? b.y : b.y + b.h) - p.y } : { x: 0, y: 0 }, at: [e.clientX, e.clientY], make: drawing, moved: false };
+}
+const covered = () => { const r = area.rect; return nodes.filter(n => n.turns.length && shown(n) && n.x + n.w / 2 > r.x && n.x + n.w / 2 < r.x + r.w && n.y + n.h / 2 > r.y && n.y + n.h / 2 < r.y + r.h); };
+function endDrag(done) {
+  const { b, moved, make, id } = area, list = moved && done ? covered() : [];
+  for (const n of nodes) n.el.classList.remove("joins", "leaves");
+  $("sweep").hidden = true; area = null; if (!moved) return;
+  if (b) {
+    const had = nodes.filter(n => n.turns.length && shown(n) && boxFor(n) === b), add = list.filter(n => !had.includes(n)), out = had.filter(n => !list.includes(n));
+    b.held = false; const back = () => { layout(); animate({ camera: null, pin: null }); };
+    if (done && !list.length) notice("A box needs at least one card. Use Remove box to take it away.");
+    if (!list.length || (!add.length && !out.length)) return back();
+    return post("box", { box: b.id, add: idsOf(withTucked(add)), out: idsOf(withTucked(out)) }).then(ok => { if (!ok) back(); });
+  }
+  if (!done) return;
+  if (make) { setDrawing(false); return boxUp(list); }
+  picked = extraFor = list[0] || null; extra = list.slice(1); paint();
+}
+addEventListener("pointermove", e => {
+  if (e.pointerId !== area?.id) return;
+  if (!area.moved && Math.hypot(e.clientX - area.at[0], e.clientY - area.at[1]) < 5) return;
+  if (!area.moved) { area.moved = dragged = true; untouched = false; if (area.b) { area.b.held = true; camTo = holding = null; } }
+  const p = spot(e), x = p.x + area.off.x, y = p.y + area.off.y, { fixed, b } = area;
+  const r = area.rect = { x: Math.min(x, fixed.x), y: Math.min(y, fixed.y), w: Math.abs(x - fixed.x), h: Math.abs(y - fixed.y) };
+  if (b) { Object.assign(b, r); draw(); }
+  else { const s = $("sweep"); s.hidden = false; Object.assign(s.style, { left: r.x * cam.k + cam.x + "px", top: r.y * cam.k + cam.y + "px", width: r.w * cam.k + "px", height: r.h * cam.k + "px" }); }
+  const list = new Set(covered());
+  for (const n of nodes) { const had = b && boxFor(n) === b; n.el.classList.toggle("joins", list.has(n) && !had); n.el.classList.toggle("leaves", !!had && !list.has(n) && n.turns.length > 0); }
+});
+addEventListener("pointerup", e => { if (e.pointerId === area?.id) endDrag(true); });
+addEventListener("pointercancel", e => { if (e.pointerId === area?.id) endDrag(false); });
+
 /* ---------- replay ---------- */
 
 let timer = 0;
@@ -1164,7 +1488,8 @@ $("step").oninput = e => { setPlaying(false); setStep(+e.target.value); };
 const touches = new Map(); let dragged = false, down = null;
 stage.addEventListener("pointerdown", e => {
   if (!touches.size) dragged = false;
-  if (e.button > 1 || e.target.closest(".chat,.compose")) return;
+  if (e.button > 1 || e.target.closest(".chat,.compose,.box input")) return;
+  if (!e.button && !touches.size && !area && (drawing || e.shiftKey)) return startDrag(e);
   if (!touches.size) down = { x: e.clientX, y: e.clientY };
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 });
@@ -1261,6 +1586,7 @@ stage.addEventListener("focusin", e => {
 });
 addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
+  if (area || drawing) { if (area) endDrag(false); return setDrawing(false); }
   if (document.querySelector("dialog[open]")) return;
   if (!$("tray").hidden) { const back = choice?.back; hideSelection(); back?.focus({ preventScroll: true }); return; }
   if (e.target.matches("textarea,input")) e.target.blur(); else if (view === "map" && picked) pick(null);
@@ -1284,7 +1610,7 @@ async function start() {
     if (!res.ok || !(res.headers.get("content-type") || "").includes("json") || !Array.isArray((await res.json()).maps)) throw 0;
     live = true;
   } catch { live = false; }
-  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = !live;
+  document.body.dataset.view = view; $("title").hidden = live; $("maps").hidden = $("new").hidden = $("import").hidden = $("draw-box").hidden = !live;
   if (live) return listMaps();
   $("title").textContent = window.SAMPLE.title;
   load(window.SAMPLE);
