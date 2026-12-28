@@ -127,12 +127,15 @@ function dropNode(n) {
   if (picked === n) picked = null;
 }
 
+// What a prompt goes by: the name the person gave it, or its text. A card goes by its first prompt.
+const promptTitle = t => t.name || t.prompt.replace(/\s+/g, " ");
+const cardTitle = n => n.turns[0]?.name || (starts(n) && n.sub.title) || (n.turns[0] ? promptTitle(n.turns[0]) : "");
 const agentName = n => !n.sub.type || n.sub.type === "general-purpose" ? "Agent" : `${n.sub.type} agent`;
 const doing = n => { const t = last(n), s = t?.tools?.at(-1); return !busy(n) ? { done: "Done", failed: "Failed", stopped: "Stopped" }[t?.status] || "" : asking(n) ? "Waiting for you" : s && s.out == null ? `${toolName(s.name)} ${s.about}` : "Working"; };
 // Closed: the first prompt, then as much of the latest reply as fits.
 function fillBrief(n) {
   const first = n.turns[0], t = last(n);
-  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">&gt; ${esc(((starts(n) && n.sub.title) || (n.with && !first && "Combined chat") || first?.prompt.replace(/\s+/g, " ")) ?? "New branch")}</button>${t && t !== first ? `<div class="latest">&gt; ${esc(t.prompt.replace(/\s+/g, " "))}</div>` : ""}<div class="answer"></div>`;
+  n.brief.innerHTML = `${n.sub ? `<div class="tag">${esc(agentName(n))}</div>` : ""}${n.quote ?? first?.quote ? quoteLine(n.quote ?? first.quote) : ""}<button class="ask">${first?.name ? "" : "&gt; "}${esc(cardTitle(n) || (n.with && !first && "Combined chat") || (first ? "" : "New branch"))}</button>${t && t !== first ? `<div class="latest">${t.name ? "" : "&gt; "}${esc(promptTitle(t))}</div>` : ""}<div class="answer"></div>`;
   const box = n.brief.querySelector(".answer");
   n.el.classList.toggle("failed", t?.status === "failed");
   if (!t) return;
@@ -242,7 +245,7 @@ function showSwatch(list) {
 function showShape() {
   const list = view === "map" ? selected() : [], at = list.length ? indexOf(chats()) : null;
   const canSplit = list.some(n => n.turns.length > 1), line = list.length > 1 && lineOf(list, at), canReset = !!list.length && choices(list, at).length > 0;
-  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("unbox").hidden = !live || !list.some(boxFor);
+  $("shape").hidden = $("archive").hidden = !list.length; $("color").hidden = $("box").hidden = !live; $("name").hidden = !live || list.length !== 1 || !list[0].turns.length; $("unbox").hidden = !live || !list.some(boxFor);
   const ends = live ? endsOf(list, at) : [], working = ends.filter(busy).length;
   const why = !live || list.length < 2 ? "" : ends.length < 2 ? "Nothing to combine: the last one already knows the others" : working ? `Combine when ${working > 1 ? `${working} of them have` : "the one still working has"} finished` : "";
   $("shape-info").classList.toggle("hint-only", list.length === 1);
@@ -272,7 +275,7 @@ function combine(ends, base, sums = false, text = "") {
   api(`maps/${mapId}/combine?from=${base}&with=${others}`).then(r => { d.adds = r; showCombine(d); }, e => { d.adds = { error: e.message }; showCombine(d); });
 }
 // A chat goes by what its card says, so it can be found on the map.
-const cardName = (id, or = "A deleted chat") => { const c = byTurn(id); return c ? (starts(c) && c.sub.title) || c.turns[0].prompt.replace(/\s+/g, " ").slice(0, 70) : or; };
+const cardName = (id, or = "A deleted chat") => { const c = byTurn(id); return c ? cardTitle(c).slice(0, 70) : or; };
 function combineBox(n) {
   const a = n.adds;
   const sum = a?.chats?.reduce((s, c) => s + c.tokens, 0) || 0, size = n.sums ? Math.min(sum, a?.chats?.length * 800) : sum, full = a?.window && a.tokens + size > a.window * 0.8;
@@ -600,7 +603,7 @@ function makeTurn(n, t) {
   const el = document.createElement("div");
   el.className = "turn"; el.dataset.turn = t.id; el.dataset.node = n.id; el.keys = {};
   const own = !byClaude(n, t);
-  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><div class="prompt-box-name" hidden></div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
+  el.innerHTML = `<div class="${own ? "said" : "said given"}"><div class="who">${own ? "You" : "Claude to this agent"}</div><button class="prompt-name" hidden></button><div class="prompt-box-name" hidden></div><div class="moved" hidden></div><details class="told" hidden><summary></summary><div></div></details><details class="joined" hidden><summary></summary><div></div></details><div class="words">${t.quote ? quoteLine(t.quote) : ""}<div class="you"></div></div><div class="files sent-files"></div></div>
     <div class="who">${n.sub ? esc(agentName(n)) : esc(whoIs(t))}</div><details class="steps" hidden><summary></summary><div></div></details>
     <div class="made"></div><div class="reply"></div><div class="agents"></div><div class="asks"></div><div class="wait"></div><div class="oops"></div><div class="after"></div>`;
   return el;
@@ -618,6 +621,10 @@ function fillTurn(el, n, t) {
   const crew = agentsOf(n, t), kids = n.kids.filter(k => !starts(k) && k.from === t.id && k.turns.length), next = n.turns[n.turns.indexOf(t) + 1], tools = t.tools || [];
 
   const lit = where => (t.marks || []).filter(h => h.part === where), highlight = (box, list) => { for (const h of list) Text.mark(box, h.text, { h: h.id, color: h.color }, h.at); for (const m of box.querySelectorAll("mark[data-h]")) m.style.setProperty("--tone", toHex(m.dataset.color)); };
+  part("prompt-name", JSON.stringify(t.name || ""), b => {
+    b.hidden = !live && !t.name; b.disabled = !live; b.classList.toggle("none", !t.name); b.textContent = t.name || "Name";
+    if (live) b.title = b.ariaLabel = t.name ? `Rename “${t.name}”` : "Name this prompt";
+  });
   part("you", JSON.stringify(lit("prompt")), box => { box.textContent = t.prompt; highlight(box, lit("prompt").map(inPrompt)); });
   const from = t.before, to = t.place, went = from && to && (from.folder !== to.folder || from.branch !== to.branch);
   part("moved", went ? placeName(from) + "\u0000" + placeName(to) : "-", box => { box.hidden = !went; box.textContent = went ? `${placeName(from)} → ${placeName(to)}` : ""; box.title = went ? `From ${from.folder}\nto ${to.folder}` : ""; });
@@ -654,8 +661,8 @@ function fillTurn(el, n, t) {
     highlight(box, lit("reply"));
   });
   part("asks", (t.asks || []).map(a => a.id).join(), box => box.replaceChildren(...(t.asks || []).map(a => askCard(n, a))));
-  part("agents", crew.map(k => k.id + doing(k) + last(k)?.status).join() || "-", box => {
-    box.innerHTML = crew.map(k => `<button class="goto ${busy(k) ? "on" : ""}" data-to="${esc(k.id)}"><i></i><b>${esc(k.sub.title || agentName(k))}</b> <span>${esc(doing(k))}</span></button>`).join("");
+  part("agents", crew.map(k => k.id + doing(k) + last(k)?.status + (k.turns[0]?.name || "")).join() || "-", box => {
+    box.innerHTML = crew.map(k => `<button class="goto ${busy(k) ? "on" : ""}" data-to="${esc(k.id)}"><i></i><b>${esc(k.turns[0]?.name || k.sub.title || agentName(k))}</b> <span>${esc(doing(k))}</span></button>`).join("");
   });
   const team = crew.filter(busy).length;
   const waiting = t.sent === "failed" ? "This did not reach the agent before it finished. Send it again to carry on with it." : t.sent === "waiting" && t.status === "running" ? "Passing your message on…"
@@ -665,8 +672,8 @@ function fillTurn(el, n, t) {
 
   // Where else the conversation went from here. On the full page, the way you are following is left out.
   const reading = !!el.closest("#reader"), line = reading ? trail(focus) : [], here = line.findIndex(x => x.t === t), then = line[here + 1]?.n || focus;
-  const ways = kids.filter(k => !reading || k !== then).map(k => [k, k.turns[0].prompt]);
-  if (reading && next && then !== n) ways.push([n, next.prompt]);
+  const ways = kids.filter(k => !reading || k !== then).map(k => [k, promptTitle(k.turns[0])]);
+  if (reading && next && then !== n) ways.push([n, promptTitle(next)]);
   const again = live && (t.status === "failed" || t.status === "stopped") && t === last(n) && !n.more && !kids.length;
   const cut = !reading && n.turns.indexOf(t) > 0;
   part("after", [again, cut, t.status, reading, ...ways.map(([k, p]) => k.id + p)].join(), box => box.innerHTML = (again ? `<button class="link again">Try again</button>` : "")
@@ -740,7 +747,7 @@ function drawReader() {
   list.forEach(({ n, t }, i) => { const el = col.children[i]; el.dataset.node = n.id; el.classList.toggle("fork", i > 0 && chatOf(list[i - 1].n, list[i - 1].t) !== chatOf(n, t)); fillTurn(el, n, t); });
   const top = list[0]?.n;
   if (top?.sub) {
-    col.insertAdjacentHTML("beforeend", `<div class="origin"><b>${esc(agentName(top))}</b> started by <button class="link up" data-to="${esc(top.parent)}">${esc(top.up?.sub?.title || last(top.up)?.prompt.replace(/\s+/g, " ").slice(0, 80) || "the main chat")}</button><p>It has its own context and cannot see the chat that started it.</p></div>`);
+    col.insertAdjacentHTML("beforeend", `<div class="origin"><b>${esc(agentName(top))}</b> started by <button class="link up" data-to="${esc(top.parent)}">${esc(top.up?.sub?.title || (last(top.up) && promptTitle(last(top.up)).slice(0, 80)) || "the main chat")}</button><p>It has its own context and cannot see the chat that started it.</p></div>`);
   }
   if (focus && !focus.turns.length) col.insertAdjacentHTML("beforeend", focus.up
     ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}${focus.with ? combineBox(focus) : ""}<p>${focus.with ? "The chats you combine stay as they are." : "New branch from here. The other chat stays as it is."} <button class="link cancel">Cancel</button></p></div>`
@@ -803,7 +810,7 @@ function showState(n) {
 function showMini(n) {
   const all = [n]; for (const x of all) all.push(...x.kids);
   const states = all.map(stateOf), [kind, label] = ["needs", "working", "failed", "done"].map(k => states.find(s => s[0] === k)).find(Boolean) || ["", ""];
-  const title = (starts(n) && n.sub.title) || n.turns[0].prompt.replace(/\s+/g, " "), more = under(n);
+  const title = cardTitle(n), more = under(n);
   n.mini.dataset.state = kind; n.mini.querySelector("b").textContent = title; n.mini.querySelector("span").textContent = more ? `+${more}` : "";
   n.mini.title = `Archived: ${title.slice(0, 200)}${label ? ` (${label})` : ""}\nClick to bring it back`;
   n.mini.setAttribute("aria-label", `Restore ${title.slice(0, 80)}${more ? ` and ${more} below it` : ""}${label ? `, ${label}` : ""}`);
@@ -1523,6 +1530,7 @@ const onEvent = {
   shown({ node, turn, shown }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.shown = shown; touch(n, t); } },
   asks({ node, turn, asks }) { const n = cardOf(node, turn), t = n?.turns.find(t => t.id === turn); if (t) { t.asks = asks; touch(n, t); showWaiting(); } },
   color({ turns, color }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.color = color; showColor(n); } showSwatch(selected()); },
+  name({ turn, name }) { nameIs(turn, name); },
   seen({ turns }) { for (const n of nodes) { for (const t of n.turns) if (turns.includes(t.id)) t.unseen = false; showState(n); } },
   marks({ turn, marks }) { const n = byTurn(turn), t = n?.turns.find(t => t.id === turn); if (t) { t.marks = marks; drawTurn(n, t); paint(); } },
   mode({ node, mode }) { for (const n of nodes) if (realId(n) === node) { settings(n).mode = mode; fillForms(n); } },
@@ -1887,6 +1895,48 @@ function placeTray() {
 }
 function applyColor(color) { const c = choice; closeTray(); if (c) { used(color); c.color(color); } }
 function closeTray() { const back = choice?.back; getSelection().removeAllRanges(); hideSelection(); back?.focus({ preventScroll: true }); }
+
+/* names of prompts */
+
+const turnOf = id => byTurn(id)?.turns.find(t => t.id === id);
+function nameIs(id, name) {
+  const t = turnOf(id); if (!t || (t.name || "") === (name || "")) return; t.name = name || undefined;
+  nodes.forEach(n => { if (n.turns.includes(t)) refresh(n); });
+  // The turns it is linked from show it too.
+  for (const el of document.querySelectorAll(".turn")) { const n = byTurn(el.dataset.turn); if (n) fillTurn(el, n, turnOf(el.dataset.turn)); }
+  if (view === "read" && picked?.turns.includes(t)) drawReader();
+}
+async function sendName(map, turn, name) { const r = await api(`maps/${map}/name`, { turn, name }); if (map === mapId) nameIs(turn, r.name); return r.name || ""; }
+let nameFor = null;                                        // the prompt that gets a name, and what had the keyboard
+function openNaming(id, r, back) {
+  const t = turnOf(id), box = $("naming"), field = $("prompt-name"); if (!t) return;
+  nameFor = { id, back }; field.value = t.name || ""; field.placeholder = t.prompt.replace(/\s+/g, " ").slice(0, 80);
+  $("unname").hidden = !t.name; box.showPopover();
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - box.offsetWidth - 8)) + "px";
+  box.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - box.offsetHeight - 8)) + "px";
+  field.focus({ preventScroll: true }); field.select();
+}
+async function giveName(name) {
+  const { id, back } = nameFor, map = mapId, was = turnOf(id)?.name || ""; $("naming").hidePopover(); if (back?.isConnected) back.focus({ preventScroll: true });
+  if (name.trim() === was) return;
+  try {
+    const now = await sendName(map, id, name);
+    rememberMapEdit(async redo => {
+      const t = turnOf(id), [from, to] = redo ? [was, now] : [now, was]; if (!t || (t.name || "") !== from) return false;
+      await sendName(map, id, to); return true;
+    }, map);
+  } catch (e) { notice(e instanceof TypeError ? "Cannot reach the server. Is it still running?" : e.message); }
+}
+$("naming").onsubmit = e => { e.preventDefault(); giveName($("prompt-name").value); };
+$("unname").onclick = () => giveName("");
+$("name").onclick = e => { const n = selected()[0]; if (n?.turns.length) openNaming(n.turns[0].id, $("name").getBoundingClientRect(), e.detail ? null : $("name")); };
+document.addEventListener("click", e => { const b = e.target.closest?.("button.prompt-name"); if (b && live) openNaming(b.closest(".turn").dataset.turn, b.getBoundingClientRect(), e.detail ? null : b); });
+// From the keyboard: the card on the map, or the newest prompt on the full page.
+function nameHere() {
+  const n = view === "map" ? picked : focus, t = view === "map" ? n?.turns[0] : last(n || { turns: [] }); if (!t) return notice(view === "map" ? "Select a card to name it." : "Send a prompt first, then name it.");
+  const el = view === "map" ? n.el : document.querySelector(`#reader .turn[data-turn="${t.id}"] .prompt-name`); el?.scrollIntoView?.({ block: "nearest" });
+  openNaming(t.id, (el || document.body).getBoundingClientRect(), null);
+}
 $("color").onclick = e => {
   const list = selected(), used = colorsOf(list), byKey = !e.detail;
   const set = color => post("color", { turns: list.flatMap(n => n.turns.map(t => t.id)), color });
@@ -2122,7 +2172,7 @@ const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft:
 // In a window with panes, some keys are for the window: see key() and run() in panes.js.
 const forWindow = e => pane ? pane.key(e) : null;
 const moveHint = () => pane?.many() ? "⇧↑↓←→ move" : "↑↓←→ move";
-const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal", ...(pane.browses() ? ["w browser"] : []), "S sessions"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
+const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "r name", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal", ...(pane.browses() ? ["w browser"] : []), "S sessions"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
 const AGAIN = 700;
 let prefixed = false, moving = 0, inWindow = false;        // moving = the timer that ends a series of moves, which are between panes if inWindow
 let typedIn = null;                                        // the field with the cursor, once something was typed in it
@@ -2151,7 +2201,7 @@ addEventListener("keydown", e => {
   setPrefix(false);
   if (start) return;
   if (win) { e.preventDefault(); e.stopPropagation(); return pane.run(win, true); }
-  const command = move ? () => go(move) : key === "b" && !e.altKey && !e.ctrlKey && !e.metaKey && live ? toggleBare : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext()) || (key === "n" || key === "t") && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => { if (view === "read") setView("map"); Notes.add(key === "n" ? "note" : "todo"); });
+  const command = move ? () => go(move) : key === "b" && !e.altKey && !e.ctrlKey && !e.metaKey && live ? toggleBare : key === "s" && !e.altKey ? openSwitcher : key === "g" && !e.altKey && live && (() => Guide.open(!Guide.isOpen())) || key === "c" && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => openContext()) || key === "r" && !e.altKey && !e.ctrlKey && !e.metaKey && live && nameHere || (key === "n" || key === "t") && !e.altKey && !e.ctrlKey && !e.metaKey && live && (() => { if (view === "read") setView("map"); Notes.add(key === "n" ? "note" : "todo"); });
   if (e.metaKey && !command) return;                         // such as Cmd+R
   e.preventDefault(); e.stopPropagation(); if (command) command();
   if (move) keepMoving(moveHint());

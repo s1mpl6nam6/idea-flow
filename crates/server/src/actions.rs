@@ -103,6 +103,7 @@ pub fn act(app: &Shared, id: &str, action: &str, b: &Value) -> Done {
         "answer" => answer(app, st, id, b),
         "folder" => folder(app, st, id, b),
         "color" => color(app, st, id, b),
+        "name" => name(app, st, id, b),
         "box" => change_box(app, st, id, b),
         "context" => map_context(app, st, id, b),
         "undo-box" => undo_box(app, st, id, b),
@@ -263,6 +264,18 @@ fn worktree(app: &Shared, id: &str, b: &Value) -> Done {
     let made = trees::add(&from, &branch, yes(b, "existing"), yes(b, "copy")).map_err(|e| Refused::new(409, format!("Could not make the worktree: {}", e.text)))?;
     let st = app.state.lock();
     Ok(json!(app.place_of(map(&st, id)?, made)))
+}
+
+/// Names a prompt. Without a name it goes by its text again.
+fn name(app: &Shared, st: &mut State, id: &str, b: &Value) -> Done {
+    need(b["name"].is_string(), "Enter a name.")?;
+    let name = Some(squash(&text(&b["name"], 120))).filter(|n| !n.is_empty());
+    let turn = turns_mut(st.maps.get_mut(id)).find(|t| t.id == s(b, "turn")).ok_or_else(|| gone("That prompt no longer exists."))?;
+    turn.name = name.clone();
+    app.save(st, id, false);
+    app.tell(st, id, json!({ "type": "name", "turn": b["turn"], "name": name }));
+    app.tell_status(st);
+    Ok(json!({ "name": name }))
 }
 
 /// Colors turns, and so the cards they are on. No color puts them back to normal.

@@ -119,7 +119,7 @@ A key is checked with the company, then kept in your Mac's keychain, where macOS
 
 ## Search chats
 
-Select **Search** (the magnifying glass) in the top bar and enter a word or phrase. Search finds literal matches, ignoring case, in saved prompts and replies across all maps, including archived chats. Each result shows an excerpt. Select one to open the matching turn. Search runs locally without a model.
+Select **Search** (the magnifying glass) in the top bar and enter a word or phrase. Search finds literal matches, ignoring case, in saved prompts, their [names](#names) and replies across all maps, including archived chats. Each result shows an excerpt. Select one to open the matching turn. Search runs locally without a model.
 
 ## The guide
 
@@ -326,6 +326,7 @@ The settings and extensions are in `browser/` in the data folder. Cookies are no
 On the map, Ctrl+Z (or Cmd+Z) undoes the last change, and Ctrl+Shift+Z or Ctrl+Y redoes it. This covers:
 
 - **Cards:** archiving, restoring, folding and unfolding.
+- **Names:** naming, renaming and unnaming a prompt.
 - **Boxes:** making, naming, coloring, minimizing and removing one, and changing which cards are in it. A removed box comes back with its name, colors, cards and [shared context](#shared-context). Edits to shared context itself are not covered.
 - **Notes and to-do lists:** making, writing, ticking off, coloring, moving, resizing and deleting one. All you write before leaving a field is one step.
 
@@ -343,7 +344,7 @@ Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal pr
 
 With several [panes](#panes), hold Shift with the arrow keys, since the arrows alone go to another pane. With one pane, both work.
 
-`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context). The keys for splitting the window are under [Panes](#panes).
+`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context). `r` [names](#names) the selected card, or the newest prompt on the full page. The keys for splitting the window are under [Panes](#panes).
 
 `b` hides the buttons of the top bar and the map and the title bars of [panes](#panes), and shows them again. So does the button with the double arrow beside the name of the map. What stays is the list of maps, Back to chat, the status of all chats, how much of your plan is used, anything that waits for you, and the tools for cards you select. The keys of hidden buttons still work. The choice counts for every pane and is remembered.
 
@@ -400,6 +401,17 @@ Claude can show things inside a reply. Ask for a chart, a diagram or a small int
 - **Pages are walled off** from Idea flow, your files and the network. They can load scripts, styles and fonts from cdnjs, jsdelivr and unpkg, and Google Fonts. They cannot save anything, and a page that needs other files next to it, such as its own `style.css`, shows without them.
 
 Chats begun before this was added show these too, but Claude has not been told about it there. Ask it to put an `svg` or `html` code block in its reply.
+
+## Names
+
+A card goes by the text of its first prompt until you name it. Any prompt can have a name.
+
+- **On the map,** select a card and press "Name", the pencil in the bar on the right side, or Ctrl+A, then `r`. This names the first prompt on the card.
+- **In a chat,** point at a prompt and press "Name" above it. Click a name to change it. Ctrl+A, then `r` names the newest prompt on the full page.
+
+The name is the title of the card, also when it is archived, and stands above the prompt in the chat. The links to branches, [search](#search-chats), the [status](#status) of all chats and [the guide](#the-guide) use it too. The prompt itself does not change. If you split a card, each piece goes by its own first prompt. To go back to the text of the prompt, press "Remove name", or save an empty one.
+
+Names are saved with the map. Claude does not see them, except as the title of a chat you [combine](#combining-chats) with another.
 
 ## Colors and highlights
 

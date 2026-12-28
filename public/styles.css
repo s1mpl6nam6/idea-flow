@@ -80,6 +80,18 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .said{display:flex;flex-direction:column;align-items:flex-end;margin:0 0 18px 15%}
 .said.in-prompt-box{outline:1px solid var(--prompt-box-color,var(--edge));outline-offset:4px;border-radius:var(--r)}
 .prompt-box-name{color:var(--prompt-box-color,var(--quiet));font:11px/1.4 ui-monospace,monospace;margin-bottom:4px}
+.prompt-name{max-width:100%;margin-bottom:4px;font-weight:600;text-align:start;overflow-wrap:anywhere}
+.prompt-name:not(:disabled):hover{text-decoration:underline;text-underline-offset:3px}
+.prompt-name:disabled{cursor:default}
+.prompt-name.none{order:-1;height:18px;margin:0 0 -18px;padding-right:32px;font:12px/18px var(--mono);color:var(--quiet);opacity:0}
+.given .prompt-name.none{align-self:flex-end;padding-right:0}
+.said:hover .prompt-name.none,.prompt-name.none:focus-visible{opacity:1}
+@media(hover:none){.prompt-name.none{opacity:1}}
+#naming{position:fixed;inset:auto;margin:0;width:min(400px,calc(100% - 16px));padding:8px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);box-shadow:0 6px 30px #0009}
+#naming:popover-open{display:flex;flex-wrap:wrap;gap:8px}
+#naming input{flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid var(--edge);border-radius:var(--r);background:var(--canvas);color:var(--text);font:inherit}
+#naming .link{margin:0 4px 2px}
+#naming [hidden]{display:none}
 .words{max-width:100%;padding:10px 14px;border-radius:var(--r);background:color-mix(in srgb,var(--text) 15%,transparent)}
 .who{color:var(--quiet);font:12px/18px var(--mono)}
 .said .who{margin-bottom:4px}

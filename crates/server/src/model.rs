@@ -92,6 +92,8 @@ pub struct Agent {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Turn {
     pub id: String,
+    /// What the person calls this prompt. A card goes by the name of its first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub name: Option<String>,
     #[serde(default, deserialize_with = "nul")] pub prompt: String,
     #[serde(default)] pub quote: Option<String>,
     #[serde(default, deserialize_with = "nul")] pub reply: String,

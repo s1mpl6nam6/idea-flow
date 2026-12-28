@@ -197,6 +197,16 @@ test("one agent can be stopped by itself", async () => {
   await post(`maps/${id}/stop`, { node: "a" });
   assert.notEqual((await settle(id, "a")).status, "failed");
 });
+test("a prompt can be named, renamed and unnamed", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const { id } = await post("maps"), one = await ask(id, "nm", "a long first prompt"), two = await ask(id, "nm", "and the second");
+  const name = (turn, name) => post(`maps/${id}/name`, { turn, name }), names = () => saved(id).nodes[0].turns.map(t => t.name);
+  assert.equal((await name(one.id, "  Zebra\n plan ")).name, "Zebra plan"); await name(two.id, "Follow-up"); assert.deepEqual(names(), ["Zebra plan", "Follow-up"]);
+  const found = (await post("search", { query: "zebra" })).results; assert.deepEqual(found.map(r => [r.turn, r.field, r.chatTitle]), [[one.id, "Name", "Zebra plan"]]);
+  assert.equal((await post("search", { query: "second" })).results.find(r => r.turn === two.id).chatTitle, "Zebra plan");
+  assert.equal(saved(id).nodes[0].turns[0].prompt, "a long first prompt");
+  assert.equal((await name(one.id, "")).name, null); assert.deepEqual(names(), [undefined, "Follow-up"]);
+  assert.equal((await name("nope", "x")).code, 404); assert.equal((await name(one.id)).code, 400);
+});
 test("cards can be colored and text highlighted, recolored and cleared", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "one two one");
   const node = () => saved(id).nodes[0], marks = () => node().turns[0].marks.map(h => [h.part, h.text, h.at, h.color]);

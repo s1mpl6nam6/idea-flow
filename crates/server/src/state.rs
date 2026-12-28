@@ -106,7 +106,7 @@ impl Map {
     pub fn frame(&self, id: Option<&str>) -> Option<&Frame> { self.boxes.iter().find(|b| Some(b.id.as_str()) == id) }
 }
 impl Node {
-    pub fn title(&self) -> &str { self.sub.as_ref().map(|s| s.title.as_str()).filter(|t| !t.is_empty()).or(self.turns.first().map(|t| t.prompt.as_str())).unwrap_or("") }
+    pub fn title(&self) -> &str { self.turns.first().and_then(|t| t.name.as_deref()).or(self.sub.as_ref().map(|s| s.title.as_str()).filter(|t| !t.is_empty())).or(self.turns.first().map(|t| t.prompt.as_str())).unwrap_or("") }
 }
 
 pub type Shared = Arc<App>;
@@ -320,7 +320,7 @@ pub fn status_list(st: &State) -> Vec<Value> {
             let asks = works && !t.asks.is_empty();
             if !works && !t.unseen { continue }
             if n.sub.is_some() && !asks && (t.by.as_deref() == Some("claude") || n.turns.len() == 1) { continue }
-            out.push((t.at.unwrap_or(0), json!({ "map": m.id, "on": m.title, "turn": t.id, "title": line(n.title()), "latest": if n.turns.len() > 1 { line(&t.prompt) } else { String::new() }, "at": t.at.unwrap_or(0),
+            out.push((t.at.unwrap_or(0), json!({ "map": m.id, "on": m.title, "turn": t.id, "title": line(n.title()), "latest": if n.turns.len() > 1 { line(t.name.as_ref().unwrap_or(&t.prompt)) } else { String::new() }, "at": t.at.unwrap_or(0),
                 "state": if asks { "needs" } else if works { "working" } else if t.status == "failed" { "failed" } else { "done" } })));
         }
     }

@@ -112,6 +112,8 @@ fn find<'a>(st: &'a State, id: &str) -> Option<Hit<'a>> {
 fn gone(what: &str, id: &str) -> String { format!("There is no {what} with ID {id}. It may be gone. Look at the outline again.") }
 fn must<'a>(st: &'a State, id: &str) -> Result<Hit<'a>, String> { find(st, id).ok_or_else(|| gone("such thing", id)) }
 fn must_node<'a>(st: &'a State, id: &str) -> Result<(&'a Map, &'a Node, Option<&'a Turn>), String> { find(st, id).and_then(|h| Some((h.m, h.node?, h.turn))).ok_or_else(|| gone("chat", id)) }
+/// What the person called a prompt, in front of its text.
+fn name_of(t: &Turn) -> String { t.name.as_ref().map(|n| format!("(named \"{n}\") ")).unwrap_or_default() }
 fn title_of(n: &Node) -> String { flat(n.title(), 90) }
 fn box_of<'a>(m: &'a Map, n: &Node) -> Option<&'a Frame> { m.frame(n.turns.first()?.frame.as_deref()).filter(|b| !b.turns_only) }
 fn box_name(b: &Frame) -> String { format!("\"{}\"", if b.title.is_empty() { "Unnamed" } else { &b.title }) }
@@ -247,7 +249,7 @@ fn outline(st: &State, a: &Value) -> Result<String, String> {
         let pad = "  ".repeat(depth);
         out.push(format!("{pad}- \"{}\" (chat {}), {} turns, {}{}{}{}{}", title_of(n), short(&n.id), n.turns.len(), days(n.turns.last().and_then(|t| t.at)), if n.sub.is_some() { ", an agent Claude started" } else { "" },
             box_of(m, n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(), n.from.as_ref().map(|f| format!(", follows turn {}", short(f))).unwrap_or_default(), looks(m, n, away)));
-        if !brief { for (i, t) in n.turns.iter().enumerate() { out.push(format!("{pad}    turn {}: {}", short(&t.id), flat(&t.prompt, 110)) + &m.frame(t.frame.as_deref()).filter(|b| b.turns_only).map(|b| format!(" in prompt box {}", box_name(b))).unwrap_or_default()
+        if !brief { for (i, t) in n.turns.iter().enumerate() { out.push(format!("{pad}    turn {}: {}{}", short(&t.id), name_of(t), flat(&t.prompt, 110)) + &m.frame(t.frame.as_deref()).filter(|b| b.turns_only).map(|b| format!(" in prompt box {}", box_name(b))).unwrap_or_default()
             + &t.color.as_ref().filter(|_| t.color != n.turns[0].color).map(|c| format!(", color {}", hex(c))).unwrap_or_default() + if i > 0 && away.contains(t.id.as_str()) { ", archived as a card from here on" } else { "" }); } }
         for k in m.nodes.iter().filter(|k| k.parent.as_ref() == Some(&n.id)) { add(m, k, depth + 1, brief, away, out); }
     }
@@ -307,7 +309,7 @@ fn search(st: &State, a: &Value) -> Result<String, String> {
             let (mut has, mut hits) = (vec![], vec![]);
             for t in &n.turns {
                 let (mut mine, mut count) = (vec![], 0);
-                for (part, raw) in [("prompt", &t.prompt), ("reply", &t.reply)] {
+                for (part, raw) in [("name", t.name.as_deref().unwrap_or("")), ("prompt", &t.prompt), ("reply", &t.reply)] {
                     let (text, low) = (raw.nfc().collect::<String>(), plain(raw));
                     for (i, w) in res.iter().enumerate() {
                         let Some((at, times)) = w.at(&low) else { continue };
@@ -342,7 +344,7 @@ fn search(st: &State, a: &Value) -> Result<String, String> {
         let mut out = format!("\"{}\" (chat {}) on map \"{}\" ({}){}{}. Has: {}. {} of {} turns match.", title_of(f.n), short(&f.n.id), flat(&f.m.title, 50), short(&f.m.id), box_of(f.m, f.n).map(|b| format!(", in box {}", box_name(b))).unwrap_or_default(), looks(f.m, f.n, &away[f.m.id.as_str()]),
             f.has.iter().map(|i| words[*i].as_str()).collect::<Vec<_>>().join(", "), f.hits.len(), f.n.turns.len());
         for h in f.hits.iter().take(if rank < 15 { 3 } else { 1 }) {
-            out += &format!("\n  turn {}, {}, \"{}\"", short(&h.t.id), days(h.t.at), flat(&h.t.prompt, 70));
+            out += &format!("\n  turn {}, {}, {}\"{}\"", short(&h.t.id), days(h.t.at), name_of(h.t), flat(&h.t.prompt, 70));
             let apart = h.mine.iter().enumerate().filter(|(i, x)| !h.mine[..*i].iter().any(|y| y.part == x.part && y.at.abs_diff(x.at) < 100));
             for (_, x) in apart.take(2) { out += &format!("\n    in the {}: ...{}...", x.part, x.text); }
         }
@@ -358,7 +360,7 @@ fn read(st: &State, a: &Value) -> Result<String, String> {
         if let Some(Hit { m, note: Some(x), .. }) = find(st, &id) { out.push(note_full(m, x)); continue }
         let (m, n, turn) = must_node(st, &id)?;
         let turns: Vec<&Turn> = turn.map(|t| vec![t]).unwrap_or_else(|| n.turns.iter().collect());
-        let said: Vec<String> = turns.iter().map(|t| format!("--- turn {}, {}\n[{}] {}{}{}\n[Claude] {}", short(&t.id), days(t.at), if t.by.as_deref() == Some("claude") { "Claude, to this agent" } else { "The person" },
+        let said: Vec<String> = turns.iter().map(|t| format!("--- turn {}, {}{}\n[{}] {}{}{}\n[Claude] {}", short(&t.id), days(t.at), t.name.as_ref().map(|n| format!(", named \"{n}\"")).unwrap_or_default(), if t.by.as_deref() == Some("claude") { "Claude, to this agent" } else { "The person" },
             t.quote.as_ref().filter(|q| !q.is_empty()).map(|q| format!("(about: \"{q}\") ")).unwrap_or_default(), t.prompt, if t.files.is_empty() { String::new() } else { format!("\n(attached: {})", t.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")) },
             if t.reply.is_empty() { format!("(no reply, {})", t.status) } else { t.reply.clone() })).collect();
         out.push(format!("=== Chat \"{}\" (chat {}) on map \"{}\"{}\n{}", title_of(n), short(&n.id), flat(&m.title, 60), looks(m, n, &archived(st, m)), said.join("\n")));

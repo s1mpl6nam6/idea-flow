@@ -375,7 +375,7 @@ fn keyword_search(st: &State, pattern: &regex::Regex) -> Value {
     for m in maps {
         for n in m.nodes.iter().rev() {
             for t in n.turns.iter().rev() {
-                let hit = [("Prompt", t.prompt.as_str()), ("Reply", t.reply.as_str())]
+                let hit = [("Name", t.name.as_deref().unwrap_or("")), ("Prompt", t.prompt.as_str()), ("Reply", t.reply.as_str())]
                     .into_iter().find_map(|(field, text)| pattern.find(text).map(|hit| (field, text, hit)));
                 let Some((field, text, hit)) = hit else { continue };
                 if results.len() == LIMIT { return json!({ "results": results, "more": true }); }
