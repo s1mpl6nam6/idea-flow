@@ -299,16 +299,25 @@ $("combine").onclick = () => {
   const ends = endsOf(selected(), indexOf(chats())), base = ends.reduce((a, n) => (last(n).tokens || 0) > (last(a).tokens || 0) ? n : a);   // the largest loses most as text
   combine(ends.map(n => last(n).id), last(base).id);
 };
-// The bar stands in the middle of the right side. If the usage card reaches that far up it moves above it, and in a low
-// window the card gets shorter and scrolls.
+// The bar stands in the middle of the right side, always upright. If the usage card reaches that far up it moves above it.
+// In a low pane the card first gets shorter and scrolls, then the buttons get lower, then the card moves beside the bar and
+// the buttons get lower still. What does not fit even so goes into another column.
+const TOOL = 40, LOW_TOOL = 28, LEAST_TOOL = 22;
 function placeShape() {
-  const bar = $("shape"), body = $("score-body");
+  const bar = $("shape"), body = $("score-body"), corner = $("corner"), set = (k, v) => bar.style.setProperty(k, v);
   if (bar.hidden) return;
-  const min = $("zoom").getBoundingClientRect().bottom + 10;
-  body.style.maxHeight = "";
-  const h = bar.offsetHeight, over = () => $("corner").getBoundingClientRect().top - 12 - h;
-  if (over() < min && !body.hidden) body.style.maxHeight = Math.max(32, body.offsetHeight - (min - over())) + "px";
-  bar.style.top = Math.max(min, Math.min((innerHeight - h) / 2, over())) + "px";
+  const min = $("zoom").getBoundingClientRect().bottom + 10, many = [...bar.children].filter(b => !b.hidden).length, edge = 2;
+  body.style.maxHeight = ""; corner.classList.remove("aside"); corner.style.removeProperty("--aside");
+  const limit = high => { const over = min + high - corner.getBoundingClientRect().top; if (over > 0 && !body.hidden) body.style.maxHeight = Math.max(32, body.offsetHeight - over) + "px"; };
+  limit(many * TOOL + edge + 12);
+  let end = corner.getBoundingClientRect().top - 12, each = (end - min - edge) / many, rows = many;
+  if (each < LOW_TOOL) {
+    const replay = $("timeline").getBoundingClientRect(); end = replay.height && replay.right > innerWidth - 100 ? replay.top - 8 : innerHeight - 9;
+    rows = Math.max(1, Math.min(many, Math.floor((end - min - edge) / LEAST_TOOL))); each = (end - min - edge) / rows;
+  }
+  set("--rows", rows); set("--tool", Math.max(LEAST_TOOL, Math.min(TOOL, Math.floor(each))) + "px");
+  if (end > corner.getBoundingClientRect().top) { corner.classList.add("aside"); corner.style.setProperty("--aside", bar.offsetWidth + 8 + "px"); body.style.maxHeight = ""; limit(0); }
+  const h = bar.offsetHeight; bar.style.top = Math.max(min, Math.min((innerHeight - h) / 2, end - h)) + "px";
 }
 const shapeSizes = new ResizeObserver(placeShape); shapeSizes.observe($("shape")); shapeSizes.observe($("corner"));
 addEventListener("resize", placeShape);
