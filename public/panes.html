@@ -6,10 +6,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="panes.css">
+<link rel="stylesheet" href="shelf.css">
 <meta name="theme-color" content="#1d2426">
 </head>
 <body>
+<nav id="shelf" aria-label="Maps" hidden>
+  <header><h2>Maps</h2><button id="shelf-new" type="button" class="act" aria-label="New map" title="New map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button><button id="shelf-close" type="button" class="act" aria-label="Hide the list" title="Hide the list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 3.5h15v13h-15zM7.5 3.5v13M13.5 7.5 11 10l2.5 2.5"/></svg></button></header>
+  <div><input id="shelf-find" type="search" placeholder="Find a map" aria-label="Find a map" autocomplete="off" spellcheck="false"></div>
+  <div id="shelf-list"></div>
+  <p id="shelf-say" role="alert"></p>
+</nav>
+<div id="shelf-back" hidden></div>
 <main id="panes"></main>
+<div id="shelf-menu" popover role="menu" aria-label="Map"></div>
+<div id="shelf-ghost" hidden></div>
 <div id="drop" hidden></div>
 <dialog id="unsent" aria-labelledby="unsent-title">
   <h2 id="unsent-title">Close this pane?</h2>
@@ -26,6 +36,7 @@
 </dialog>
 <script src="saved.js"></script>
 <script src="store.js"></script>
+<script src="shelf.js"></script>
 <script src="panes.js"></script>
 </body>
 </html>

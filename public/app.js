@@ -762,6 +762,7 @@ function drawReader() {
     ? `<div class="fresh">${focus.quote ? quoteLine(focus.quote) : ""}${focus.with ? combineBox(focus) : ""}<p>${focus.with ? "The chats you combine stay as they are." : "New branch from here. The other chat stays as it is."} <button class="link cancel">Cancel</button></p></div>`
     : `<div class="fresh hello"><h1>What are you working on?</h1></div>`);
 }
+let lookingOn = false;                                     // the person looks through maps from the list beside the panes, which keeps the keyboard
 function setFocus(n, to = "last") {
   focus = n; picked = n; store.set("focus", n.id); store.set("focus-turn", last(n)?.id || "");
   const dock = $("dock");
@@ -772,7 +773,7 @@ function setFocus(n, to = "last") {
   const f = $("flow"), end = $("column").lastElementChild;
   if (to === "last" && end) f.scrollTop = n.turns.length > 0 ? end.offsetTop - 90 : 1e9;
   look();
-  if (live && view === "read" && matchMedia("(hover:hover)").matches) dock.querySelector("textarea").focus({ preventScroll: true });
+  if (live && !lookingOn && view === "read" && matchMedia("(hover:hover)").matches) dock.querySelector("textarea").focus({ preventScroll: true });
 }
 function frameDock() {
   const d = $("dock"), p = d.querySelector(".frame path"); if (!p || !d.offsetWidth) return;
@@ -1564,10 +1565,16 @@ function showUsage(u) {
 // Draw a map from scratch. After a reconnect or a regroup, keep what the person had open and typed. Cards are
 // matched by the latest turn they show, so this also carries over when cards are split or joined.
 // `smooth` starts cards where they were and moves them to their new places.
+// What was typed on other maps and not sent waits in `away` until the person comes back to them.
+const away = new Map(), gone = new Set();                  // map id -> { kept, drafts }, and the maps that were deleted
 function load(map, smooth = false) {
-  const same = mapId === map.id && nodes.length, drafts = [];
-  const kept = same ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, place: n.place, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o, e: n.e, wasIn: n.wasIn } })) : [];
-  if (same) for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [], with: n.with, sums: n.sums, adds: n.adds });
+  const same = mapId === map.id && nodes.length; let drafts = [];
+  let kept = nodes.length ? nodes.map(n => ({ id: n.id, turn: last(n)?.id, opened: n.opened, folded: n.folded, text: n.text, files: n.files, set: n.set, place: n.place, at: { x: n.x, y: n.y, w: n.w, h: n.h, o: n.o, e: n.e, wasIn: n.wasIn } })) : [];
+  for (const n of nodes) if (!n.turns.length && !n.known) drafts.push({ id: n.id, parent: n.parent, from: n.from, quote: n.quote, turns: [], with: n.with, sums: n.sums, adds: n.adds });
+  if (!same) {
+    if (live && mapId && !gone.has(mapId) && kept.some(k => k.text?.trim() || k.files?.length)) away.set(mapId, { kept, drafts });
+    ({ kept, drafts } = away.get(map.id) || { kept: [], drafts: [] }); away.delete(map.id);
+  }
   const mark = n => n && { id: n.id, turn: last(n)?.id };
   const pickedWas = same ? mark(picked) : null, extraWas = same ? selected().map(mark) : [], focusWas = same ? mark(focus) : { id: store.get("focus"), turn: store.get("focus-turn") }, flowAt = $("flow").scrollTop;
   for (const n of [...nodes]) dropNode(n);
@@ -1681,14 +1688,15 @@ $("o-fresh").onclick = () => { catalog = codex = null; fillOptions(); loadCatalo
 async function newMap(onlyIfEmpty = false) {
   try { const m = await api("maps", { onlyIfEmpty }); await listMaps(m.id); } catch { notice("Cannot reach the server. Is it still running?"); }
 }
-function fillMaps(list) {
-  const now = $("maps").value;
-  $("maps").innerHTML = list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join(""); $("maps").value = now;
+function fillMaps({ maps, folders = [] }) {
+  const now = $("maps").value, options = list => list.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
+  const parts = [["Starred", maps.filter(m => m.star)], ...folders.map(f => [f.name, maps.filter(m => !m.star && m.group === f.id)]), ["Maps", maps.filter(m => !m.star && !m.group)]].filter(([, list]) => list.length);
+  $("maps").innerHTML = parts.length < 2 ? options(maps) : parts.map(([name, list]) => `<optgroup label="${esc(name)}">${options(list)}</optgroup>`).join(""); $("maps").value = now;
 }
 async function listMaps(want) {
   const info = await api("maps");
   if (!info.maps.length) return newMap(true);
-  fillMaps(info.maps); pane?.tell("maps", info.maps);          // another pane may not have heard of a new map yet
+  fillMaps(info); pane?.tell("maps", info);          // another pane may not have heard of a new map yet
   const id = [want, store.get("map")].find(i => info.maps.some(m => m.id === i)) || info.maps[0].id;
   modes = info.modes; showUsage(info.usage); for (const b of document.querySelectorAll(".choose")) b.hidden = !info.picks; $("bring").hidden = !info.picks; openMap(id);
 }
@@ -1704,10 +1712,11 @@ function mapRenamed(id, title) {
   namePane();
 }
 function mapGone(id) {
+  away.delete(id); gone.add(id);
   const option = mapOption(id);
-  if (!option) return;
-  const open = $("maps").value === id;
-  option.remove();
+  if (!option && mapId !== id) return;
+  const open = $("maps").value === id || mapId === id;
+  option?.remove();
   if (mapSettings.open && editingMap === id) mapSettings.close();
   if (!open) return;
   stream?.close();
@@ -2181,7 +2190,7 @@ const MOVES = { arrowup: "up", k: "up", arrowdown: "down", j: "down", arrowleft:
 // In a window with panes, some keys are for the window: see key() and run() in panes.js.
 const forWindow = e => pane ? pane.key(e) : null;
 const moveHint = () => pane?.many() ? "⇧↑↓←→ move" : "↑↓←→ move";
-const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "r name", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal", ...(pane.browses() ? ["w browser"] : []), "S sessions"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
+const hint = () => ["Ctrl+A", "s boxes", "g guide", "c context", "n note", "t to-do", "r name", "b buttons", moveHint(), ...(pane ? ["| - split", "\\ _ terminal", ...(pane.browses() ? ["w browser"] : []), "m maps", "S sessions"] : []), ...(pane?.many() ? ["↑↓←→ go to pane", "⌥↑↓←→ resize", "o next", "z zoom", "x close"] : [])];
 const AGAIN = 700;
 let prefixed = false, moving = 0, inWindow = false;        // moving = the timer that ends a series of moves, which are between panes if inWindow
 let typedIn = null;                                        // the field with the cursor, once something was typed in it
@@ -2469,8 +2478,11 @@ if (pane) {
   const read = k => { try { return JSON.parse(store.get(k)) || []; } catch { return []; } };
   pane.join({
     notice, fillMaps,
+    open(id, stay) { lookingOn = stay; if (id === mapId && $("maps").value === id) return; if (mapOption(id)) openMap(id); else listMaps(id).catch(e => notice(unreachable(e))); },
+    search(text) { searchDialog.showModal(); searchQuery.value = text; $("search-form").requestSubmit(); },
     // The keyboard is here now. It goes to what had it before, or else on the full page to the prompt box.
     enter() {
+      lookingOn = false;
       const back = hadFocus?.isConnected ? hadFocus : view === "read" && live && matchMedia("(hover:hover)").matches ? $("dock").querySelector("textarea") : null; hadFocus = null;
       if (document.activeElement === document.body) back?.focus({ preventScroll: true });
       look();
@@ -2478,7 +2490,7 @@ if (pane) {
     leave() { hadFocus = document.activeElement === document.body ? null : document.activeElement; },
     prefix: () => setPrefix(true), again() { keepMoving("↑↓←→ go to pane  ⌥↑↓←→ resize"); inWindow = true; },
     at() { const n = view === "map" && picked || focus; return { map: mapId, focus: n?.id, turn: last(n)?.id }; },
-    unsent: () => unsaved.size > 0 || nodes.some(n => n.text?.trim() || n.files?.length),
+    unsent: () => unsaved.size > 0 || away.size > 0 || nodes.some(n => n.text?.trim() || n.files?.length),
     // The status of all chats and the map's line about plan usage are shown once, in the bottom left corner of the window.
     placed({ many, corner, session }) {
       $("to-sessions").querySelector("b").textContent = session;
@@ -2496,6 +2508,7 @@ if (pane) {
       else if (key === "bare") showBare();
     },
   });
+  $("to-maps").hidden = false; $("to-maps").onclick = () => pane.run("maps");
   $("to-sessions").hidden = false; $("to-sessions").onclick = () => pane.run("sessions");
   $("to-split").hidden = false; $("splits").querySelector("[data-run=browser]").hidden = !pane.browses();
   $("splits").addEventListener("beforetoggle", e => { const r = $("to-split").getBoundingClientRect(); Object.assign($("splits").style, { left: Math.max(8, Math.min(r.left, innerWidth - 270)) + "px", top: r.bottom + 8 + "px" }); $("to-split").setAttribute("aria-expanded", e.newState === "open"); });

@@ -24,6 +24,7 @@ mod proc;
 mod project;
 mod run;
 mod sessions;
+mod shelf;
 mod shells;
 mod state;
 mod teleport;

@@ -83,8 +83,11 @@ pub struct State {
     pub guide: Guide,
     /// What the page remembers about how it looks. In a file, since a browser would tie it to one port.
     pub kept: serde_json::Map<String, Value>,
+    /// See shelf.rs.
+    pub folders: Vec<crate::shelf::Folder>,
     status_due: bool,
     status_sent: String,
+    maps_sent: String,
     count: u64,
 }
 impl State {
@@ -171,6 +174,8 @@ impl App {
         st.every = Every { text: std::fs::read_to_string(data.join("context.md")).unwrap_or_default(), files: std::fs::read_to_string(data.join("context-files.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect() };
         st.kept = std::fs::read(data.join("page/kept.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
 
+        st.folders = crate::shelf::read(&data);
+
         let files = Files::new(data.join("files"));
         for map in files.maps() {
             // A map that could not be read keeps its files.
@@ -256,6 +261,7 @@ impl App {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let st = &mut *app.state.lock();
             st.status_due = false;
+            app.tell_maps(st);
             let chats = status_list(st);
             let now = Value::from(chats.clone()).to_string();
             if now == st.status_sent { return }
@@ -263,6 +269,14 @@ impl App {
             app.tell_all(st, &json!({ "type": "chats", "chats": chats }));
             app.status.send_replace(chats);
         });
+    }
+    /// The list of maps goes once to each window, which shows it beside its panes.
+    fn tell_maps(&self, st: &mut State) {
+        if st.windows.is_empty() { return st.maps_sent.clear() }
+        let now = crate::shelf::list(st).to_string();
+        if now == st.maps_sent { return }
+        for (_, tx) in st.windows.values() { let _ = tx.send(format!("event: maps\ndata: {now}\n\n")); }
+        st.maps_sent = now;
     }
     pub fn see(self: &Arc<Self>, st: &mut State, map: &str, turns: &[String]) {
         let seen: Vec<String> = turns_mut(st.maps.get_mut(map)).filter(|t| t.unseen && turns.contains(&t.id)).map(|t| { t.unseen = false; t.id.clone() }).collect();

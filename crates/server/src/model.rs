@@ -12,6 +12,7 @@ fn off(b: &bool) -> bool { !*b }
 fn nul<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> { Ok(Option::deserialize(d)?.unwrap_or_default()) }
 fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> { Option::deserialize(d).map(Some) }
 
+/// star and group = where it is in the list of maps, see shelf.rs. `folder` is where its chats work.
 /// notes = post-its, see notes.rs. context and context_files = what its chats should know.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Map {
@@ -20,6 +21,8 @@ pub struct Map {
     #[serde(default, skip_serializing_if = "off")] pub named: bool,
     #[serde(default, deserialize_with = "nul")] pub updated: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub folder: Option<String>,
+    #[serde(default, deserialize_with = "nul", skip_serializing_if = "off")] pub star: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub group: Option<String>,
     pub nodes: Vec<Node>,
     #[serde(default, deserialize_with = "nul", skip_serializing_if = "Vec::is_empty")] pub boxes: Vec<Frame>,
     #[serde(default, deserialize_with = "nul", skip_serializing_if = "Vec::is_empty")] pub notes: Vec<Note>,

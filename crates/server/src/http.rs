@@ -3,7 +3,7 @@
 use crate::files::{MAX, SHELF};
 use crate::state::*;
 use crate::util::*;
-use crate::{actions, bring, claude, codex, commands, guide, keys, ollama, run, sessions, shells, teleport};
+use crate::{actions, bring, claude, codex, commands, guide, keys, ollama, run, sessions, shelf, shells, teleport};
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
@@ -207,6 +207,7 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
             else if !map.is_empty() { listen(&app, st, Listener { id: who, map, page: Some(page), tx, named: true })?; }
             return good(json!({ "ok": true }));
         }
+        ("folders", true) => { let b = body(req).await?; return good(aside(move || shelf::act(&app, &id, &action, &b)).await?) }
         ("maps", _) => {}
         _ => return Err(missing()),
     }
@@ -214,10 +215,8 @@ async fn route(app: Shared, req: Request<Body>) -> Reply {
     if id.is_empty() {
         if post { let b = body(req).await?; return good(actions::new_map(&app, yes(&b, "onlyIfEmpty"))?) }
         let st = app.state.lock();
-        let mut maps: Vec<_> = st.maps.values().collect();
-        maps.sort_by_key(|m| std::cmp::Reverse(m.updated));
-        let maps: Vec<Value> = maps.into_iter().map(|m| json!({ "id": m.id, "title": m.title })).collect();
-        return good(json!({ "folder": show(&app.config.folder), "modes": actions::modes(&app), "usage": st.usage, "maps": maps, "picks": !mobile && app.picker.get().is_some() }));
+        let list = shelf::list(&st);
+        return good(json!({ "folder": show(&app.config.folder), "modes": actions::modes(&app), "usage": st.usage, "maps": list["maps"], "folders": list["folders"], "picks": !mobile && app.picker.get().is_some() }));
     }
     if !(id == SHELF && action == "files") { actions::map(&app.state.lock(), &id)?; }
     match action.as_str() {

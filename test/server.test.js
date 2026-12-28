@@ -207,6 +207,31 @@ test("a prompt can be named, renamed and unnamed", { skip: !process.env.BLUETREE
   assert.equal((await name(one.id, "")).name, null); assert.deepEqual(names(), [undefined, "Follow-up"]);
   assert.equal((await name("nope", "x")).code, 404); assert.equal((await name(one.id)).code, 400);
 });
+test("maps can be starred and sorted into folders", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const { id } = await post("maps"), { id: other } = await post("maps"), was = saved(id).updated;
+  const list = async () => (await fetch(`${base}/api/maps`)).json(), find = async map => (await list()).maps.find(m => m.id === map);
+  const f = await post("folders", { name: "  Trips\n abroad " }); assert.equal(f.name, "Trips abroad"); const b = await post("folders", { name: "books" });
+  assert.deepEqual((await list()).folders.map(f => f.name), ["books", "Trips abroad"]);
+  assert.equal((await post("folders", { name: "TRIPS abroad" })).code, 409); assert.equal((await post("folders", { name: " " })).code, 400);
+  assert.equal((await post(`maps/${id}/star`, { on: true })).code, 200); assert.equal((await post(`maps/${id}/star`)).code, 400);
+  assert.equal((await post(`maps/${id}/group`, { group: f.id })).code, 200); assert.equal((await post(`maps/${id}/group`, { group: "nope" })).code, 404); await post(`maps/${other}/group`, { group: f.id });
+  assert.deepEqual((({ star, group, updated }) => [star, group, updated])(await find(id)), [true, f.id, was], "sorting does not move it up the list");
+  assert.equal(saved(id).star, true); assert.equal((await post(`folders/${f.id}`, { name: "Travel" })).name, "Travel"); assert.equal((await post("folders/nope", { name: "x" })).code, 404);
+  // Work on it and a new name leave it where it is.
+  await ask(id, "st", "hello"); await post(`maps/${id}/rename`, { title: "Rome" }); assert.deepEqual((({ star, group, title }) => [star, group, title])(await find(id)), [true, f.id, "Rome"]);
+  assert.equal((await post(`folders/${f.id}/delete`)).code, 200); assert.equal((await find(id)).group, null); assert.equal((await find(other)).group, null); assert.equal(saved(id).group, undefined); assert.equal((await find(id)).star, true);
+  await post(`maps/${id}/star`, { on: false }); assert.equal(saved(id).star, undefined);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "page/folders.json"))), [{ id: b.id, name: "books" }]);
+});
+test("a window hears about its list of maps, with what each one is doing", { skip: !process.env.BLUETREE_SERVER }, async () => {
+  const ctl = new AbortController(), heard = [], r = await fetch(`${base}/api/window/win9`, { signal: ctl.signal });
+  (async () => { let buf = ""; const dec = new TextDecoder(); try { for await (const c of r.body) { buf += dec.decode(c, { stream: true }); const parts = buf.split("\n\n"); buf = parts.pop(); for (const p of parts) { const m = /^event: maps\ndata: (.*)$/s.exec(p); if (m) heard.push(JSON.parse(m[1])); } } } catch {} })();
+  const until = async f => { for (let i = 0; i < 100; i++) { if (heard.length && f(heard.at(-1))) return; await new Promise(r => setTimeout(r, 30)); } throw Error("not told"); };
+  const { id } = await post("maps"); await until(l => l.maps.some(m => m.id === id && !m.state));
+  const f = await post("folders", { name: "Told" }); await until(l => l.folders.some(x => x.id === f.id)); await post(`maps/${id}/group`, { group: f.id }); await until(l => l.maps.find(m => m.id === id).group === f.id);
+  const { id: turn } = await ask(id, "wl", "hi"); await until(l => l.maps[0].id === id && l.maps[0].state === "done"); await post(`maps/${id}/seen`, { turns: [turn] }); await until(l => !l.maps[0].state);
+  await post(`maps/${id}/delete-map`); await until(l => !l.maps.some(m => m.id === id)); await post(`folders/${f.id}/delete`); ctl.abort();
+});
 test("cards can be colored and text highlighted, recolored and cleared", async () => {
   const { id } = await post("maps"), one = await ask(id, "a", "one two one");
   const node = () => saved(id).nodes[0], marks = () => node().turns[0].marks.map(h => [h.part, h.text, h.at, h.color]);
@@ -743,11 +768,13 @@ test("the page's settings are kept by the server", { skip: !process.env.BLUETREE
 test("maps are brought along from another data folder, once, with their files", { skip: !process.env.BLUETREE_SERVER && "only the Rust version does this" }, async () => {
   const old = path.join(tmp, "old/data"), id = "0ld-map"; fs.mkdirSync(path.join(old, "files", id, "f1"), { recursive: true }); fs.mkdirSync(path.join(old, "imports"));
   const turn = { id: "t1", prompt: "old one", reply: "yes", model: "haiku", status: "running", session: "s-old", tools: [], asks: [], files: [{ id: "f1", name: "a.txt", type: "", size: 2, view: false }] };
-  fs.writeFileSync(path.join(old, id + ".json"), JSON.stringify({ id, title: "Old", updated: 5, nodes: [{ id: "n", parent: null, from: null, turns: [turn] }] }));
+  fs.writeFileSync(path.join(old, id + ".json"), JSON.stringify({ id, title: "Old", updated: 5, star: true, group: "g1", nodes: [{ id: "n", parent: null, from: null, turns: [turn] }] }));
+  fs.mkdirSync(path.join(old, "page")); fs.writeFileSync(path.join(old, "page/folders.json"), JSON.stringify([{ id: "g1", name: "Old ones" }, { id: "g2", name: "Not used" }]));
   fs.writeFileSync(path.join(old, "empty.json"), JSON.stringify({ id: "empty", title: "New chat", updated: 9, nodes: [] }));
   fs.writeFileSync(path.join(old, "files", id, "f1/a.txt"), "hi"); fs.writeFileSync(path.join(old, "imports", id + ".jsonl"), "{}\n"); const was = fs.readFileSync(path.join(old, id + ".json"), "utf8");
   const r = await post("bring", { folder: path.dirname(old) }); assert.equal(r.brought, 1, r.error); assert.equal(r.latest, id);
-  assert.equal(saved(id).nodes[0].turns[0].status, "stopped"); assert.ok(fs.existsSync(path.join(data, "imports", id + ".jsonl")));
+  assert.equal(saved(id).nodes[0].turns[0].status, "stopped"); assert.equal(saved(id).group, "g1"); assert.equal(saved(id).star, true);
+  const { folders } = await (await fetch(`${base}/api/maps`)).json(); assert.ok(folders.some(f => f.name === "Old ones") && !folders.some(f => f.name === "Not used")); assert.ok(fs.existsSync(path.join(data, "imports", id + ".jsonl")));
   assert.equal(await (await fetch(`${base}/api/maps/${id}/files/f1`)).text(), "hi"); assert.equal(fs.readFileSync(path.join(old, id + ".json"), "utf8"), was);
   assert.deepEqual((({ brought, here }) => [brought, here])(await post("bring", { folder: old })), [0, 1]);
   assert.equal((await post("bring", { folder: sessions })).code, 400); assert.ok(!fs.existsSync(path.join(data, "empty.json")));

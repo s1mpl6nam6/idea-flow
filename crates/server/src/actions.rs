@@ -111,6 +111,8 @@ pub fn act(app: &Shared, id: &str, action: &str, b: &Value) -> Done {
         "highlight" => highlight(app, st, id, b),
         "delete" => delete(app, st, id, b),
         "rename" => rename(app, st, id, b),
+        "star" => crate::shelf::star(app, st, id, b),
+        "group" => crate::shelf::group(app, st, id, b),
         "delete-map" => delete_map(app, st, id),
         // The person has looked at these turns, so they no longer count as newly completed.
         "seen" => { need(b["turns"].is_array(), "Nothing was selected.")?; app.see(st, id, &strings(&b["turns"])); ok() }

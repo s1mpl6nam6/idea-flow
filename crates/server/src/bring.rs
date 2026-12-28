@@ -48,6 +48,7 @@ pub fn bring(app: &Shared, folder: &Path) -> Result<Value, Refused> {
     let st = &mut *app.state.lock();
     let latest = all.iter().max_by_key(|m| m.updated).map(|m| m.id.clone());
     for id in std::fs::read_to_string(from.join("sessions.txt")).unwrap_or_default().lines().filter(|l| !l.is_empty()) { app.own(st, id); }
+    crate::shelf::bring(app, st, &from, &mut all)?;
     for mut m in all {
         let id = m.id.clone();
         for t in turns_mut(Some(&mut m)).filter(|t| Turn::running(t)) { t.status = "stopped".into(); t.session = None; t.asks.clear(); }

@@ -117,6 +117,34 @@ Under "Options" you can add a key from Anthropic or OpenAI. Its models then appe
 
 A key is checked with the company, then kept in your Mac's keychain, where macOS stores passwords. The page only ever gets its last four characters. Claude Code passes its key on to the commands it runs, as it does in a terminal. Codex does not.
 
+## The list of maps
+
+All your maps are listed down the left side of the window. Click one to open it in the pane you are in, or press Cmd (Ctrl on other systems) with the click to open it in a new pane. If you are in a terminal or on a website, it opens in the map pane you used last. What you typed on a map and did not send is still there when you come back to it, until you close or reload the window.
+
+- **Order:** starred maps come first, then folders by name, then the other maps by when they last changed. A map in a folder is listed only there, and also under Starred if it has a star.
+- **Star:** point at a map and click the star, or drag the map onto Starred.
+- **Folders:** the plus beside Folders makes one. Drag maps onto it, or choose the folder in the menu of a map (the three dots, or a right-click). To take a map out, drag it onto the maps below the folders or choose None in its menu. Click a folder to fold it. Removing a folder keeps its maps. A folder here only sorts the list. It has nothing to do with the project folder a map works in.
+- **Find:** type part of the name of a map or folder and press Enter for the first one. The last line of the results [searches prompts and replies](#search-chats) for the same words.
+- **Marks:** a dot shows a map with a chat that waits for you (amber), failed (red) or finished and has not been viewed (green). The moving tree shows that a chat is running. A folded folder shows the mark of the maps in it.
+- **Menu:** open in a new pane, star, rename, move to a folder, delete.
+
+Hide the list with the button at its top, and show it with the first button in the top bar of a map. In a window too narrow for both, it opens over the panes and closes when you choose a map.
+
+Press Ctrl+A, then `m`, to go to the search field of the list. Press it again to hide the list.
+
+| In the list | What it does |
+| --- | --- |
+| ↑ ↓ | moves through the maps |
+| Enter, Cmd+Enter | opens the map, or opens it in a new pane |
+| Space | opens the map and stays in the list, to look through several |
+| `s` | stars the map |
+| `r` | renames the map or folder |
+| `m` | opens its menu |
+| ← → | folds and unfolds a folder |
+| Esc | clears the search, then goes back to the pane |
+
+Stars and folders are kept with your maps, in every window. The menu with the current map in the top bar groups maps the same way, also on a phone, which does not have the list. The Node server does not have stars or folders.
+
 ## Search chats
 
 Select **Search** (the magnifying glass) in the top bar and enter a word or phrase. Search finds literal matches, ignoring case, in saved prompts, their [names](#names) and replies across all maps, including archived chats. Each result shows an excerpt. Select one to open the matching turn. Search runs locally without a model.
@@ -344,7 +372,7 @@ Press Ctrl+A, let go, then press the key of a command, as in tmux (a terminal pr
 
 With several [panes](#panes), hold Shift with the arrow keys, since the arrows alone go to another pane. With one pane, both work.
 
-`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context). `r` [names](#names) the selected card, or the newest prompt on the full page. The keys for splitting the window are under [Panes](#panes).
+`g` opens and closes [the guide](#the-guide). `n` adds a [note](#notes-and-to-do-lists) and `t` a to-do list. `c` opens the [shared context](#shared-context). `r` [names](#names) the selected card, or the newest prompt on the full page. `m` goes to the [list of maps](#the-list-of-maps). The keys for splitting the window are under [Panes](#panes).
 
 `b` hides the buttons of the top bar and the map and the title bars of [panes](#panes), and shows them again. So does the button with the double arrow beside the name of the map. What stays is the list of maps, Back to chat, the status of all chats, how much of your plan is used, anything that waits for you, and the tools for cards you select. The keys of hidden buttons still work. The choice counts for every pane and is remembered.
 
@@ -503,6 +531,7 @@ Claude Code deletes old sessions after a while. When one is missing, the server 
 - `install-mac.sh`: builds the app and installs it
 - `public/app.js`: the reading page, cards, layout, camera, replay
 - `public/panes.html`, `public/panes.js`: the window with its sessions and panes. Each pane is a frame with `public/index.html`, and all of them share one connection for live updates
+- `public/shelf.js`: the list of maps beside the panes. `crates/server/src/shelf.rs` keeps the stars and folders. The names of the folders are in `data/page/folders.json`
 - `public/blank.html`, `public/blank.js`: a pane that shows nothing yet, with what it can become
 - `public/store.js`: what the page remembers, such as the open map
 - `public/text.js`: Markdown, formulas, quotes

@@ -500,7 +500,7 @@ a mark[data-h]{color:#fff}
 #prefix:empty{display:none}
 /* Bluetree activity mark, shown beside the live status text. */
 :root{--work-cycle:1.4s;--work-shimmer:linear-gradient(100deg,var(--link) 40%,#fff 50%,var(--link) 60%) 100% 0/250% 100%}
-.wait.on::before,.agents .on i,#status [data-state=working] i,.state[data-state=working]::before,.mini[data-state=working] i,.lid[data-state=working] i{
+.wait.on::before,.agents .on i,#status [data-state=working] i,.state[data-state=working]::before,.mini[data-state=working] i,.lid[data-state=working] i,#shelf [data-state=working] i{
   content:"";flex:none;width:20px;height:20px;border-radius:0;
   background:var(--work-shimmer);
   mask:url("bluetree-activity.svg") 73.333333% 0/1600% 100% no-repeat;
@@ -520,7 +520,7 @@ a mark[data-h]{color:#fff}
 .agents .on{border-color:var(--link)}
 .agents .on span{font-weight:600}
 .state[data-state=working]{height:32px;padding:0 13px 0 9px;font-size:14px;background:color-mix(in oklch,var(--link) 14%,var(--canvas))}
-@media(prefers-reduced-motion:reduce){.wait.on::before,.wait.on span,.agents .on :is(i,span),.state::before,.state span,.mini i,.lid i,#status i{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.wait.on::before,.wait.on span,.agents .on :is(i,span),.state::before,.state span,.mini i,.lid i,#status i,#shelf i{animation:none!important}}
 
 /* Pictures, drawings and pages in replies. On white, which is what most of them are made for. */
 .show{margin:14px 0;color:var(--quiet);font-size:14px;line-height:20px}
@@ -839,3 +839,5 @@ body[data-view=map]:is(.bare,:has(#timeline[hidden])){
 @media(max-width:350px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner{bottom:45px!important}}
 @media(max-width:350px){body[data-view=map]:not(.elsewhere) #corner{bottom:122px!important}}
 @media(max-width:700px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner.aside.aside{bottom:45px!important}}
+/* a narrow pane has no room for both, and the list of maps can rename and delete too */
+@media(max-width:560px){#to-maps:not([hidden])~#manage-maps{display:none}}

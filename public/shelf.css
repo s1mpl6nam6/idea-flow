@@ -1,0 +1,74 @@
+/* The list of maps, down the left side of the window. See shelf.js. */
+#shelf{position:fixed;z-index:4;inset:0 auto 0 0;width:272px;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--card);color:var(--text);font-size:15px;line-height:20px;user-select:none;-webkit-user-select:none}
+#shelf[hidden],#shelf-back[hidden],#shelf-ghost[hidden]{display:none}
+#shelf.over{box-shadow:0 0 30px #0009}
+#shelf-back{position:fixed;z-index:3;inset:0;background:#0c1112b8}
+#shelf>header{display:flex;align-items:center;gap:2px;padding:14px 10px 8px 18px}
+#shelf h2{flex:1;margin:0;font-size:17px;line-height:24px}
+#shelf input{width:100%;height:36px;padding:0 10px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);font:inherit;user-select:text;-webkit-user-select:text}
+#shelf>div:has(#shelf-find){padding:0 10px 8px}
+#shelf input:focus-visible{outline-offset:-1px}
+#shelf ::placeholder{color:var(--quiet)}
+#shelf-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 16px;scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
+#shelf ul{list-style:none;margin:0;padding:0}
+#shelf section{border-radius:var(--r)}
+#shelf section>header{display:flex;align-items:center;min-height:32px;margin-top:8px;padding-left:8px}
+#shelf h3{flex:1;margin:0;font-size:13px;line-height:18px;font-weight:600;color:var(--quiet)}
+#shelf li.map,#shelf .folder>div{position:relative;display:flex;align-items:center;border-radius:var(--r)}
+#shelf .to{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:34px;padding:0 8px;border-radius:var(--r);color:var(--text);text-align:left}
+#shelf .to:focus-visible,#shelf .act:focus-visible{outline-offset:-2px}
+#shelf .to span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shelf .to span{color:inherit;font-size:inherit}
+#shelf .to small{flex:none;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--quiet)}
+#shelf .folder small{font:12px/20px var(--mono)}
+#shelf svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+#shelf .to svg{color:var(--quiet)}
+#shelf .folder .to[aria-expanded=true] svg{fill:var(--rule)}
+#shelf .folder ul{margin-left:16px;padding-left:4px;border-left:1px solid var(--rule)}
+#shelf li.map:hover,#shelf li.map:focus-within,#shelf .folder>div:hover,#shelf .folder>div:focus-within,#shelf .deep:hover{background:var(--hover)}
+/* amber = the map in the pane in use, or the closed folder it is in */
+#shelf li.map.on::before,#shelf .has>div::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:2px;background:var(--lit)}
+#shelf li.map.on{background:var(--button)}
+#shelf li.map.on .to{font-weight:600}
+#shelf .none{padding:7px 8px;font-size:14px;color:var(--quiet)}
+#shelf .deep{width:100%;margin-top:10px;color:var(--link)}
+#shelf .deep span{white-space:normal;padding:7px 0}
+#shelf .deep svg{color:inherit}
+
+/* the state of its chats, as in the status list */
+#shelf .to i{flex:none;width:8px;height:8px;border-radius:50%}
+#shelf .to[data-state=""] i{display:none}
+#shelf .to[data-state=needs] i{background:var(--lit)}
+#shelf .to[data-state=done] i{background:var(--good)}
+#shelf .to[data-state=failed] i{background:var(--bad)}
+#shelf .to[data-state=working] i{width:16px;height:16px;border-radius:0}
+
+#shelf .act{flex:none;display:grid;border:0;background:none;min-height:0;place-items:center;width:32px;height:32px;padding:0;border-radius:var(--r);color:var(--quiet)}
+#shelf .act:hover{color:var(--text);background:var(--hover)}
+#shelf li .act{display:none;width:28px}
+#shelf li.map:is(:hover,:focus-within)>.act,#shelf .folder>div:is(:hover,:focus-within)>.act{display:grid}
+#shelf li:is(:hover,:focus-within)>div>.to>small{display:none}
+#shelf .starred svg{fill:currentColor}
+#shelf .more svg{stroke-width:2.5}
+@media(hover:none){#shelf li.map>.more,#shelf .folder>div>.more{display:grid}}
+#shelf-say{margin:0;padding:8px 18px;color:var(--bad);font-size:14px}
+#shelf-say:empty{display:none}
+
+#shelf-menu{position:fixed;inset:auto;width:220px;max-height:calc(100vh - 16px);overflow-y:auto;margin:0;padding:6px;border:1px solid var(--edge);border-radius:var(--r);background:var(--well);color:var(--text);box-shadow:0 6px 30px #0009;font-size:15px;line-height:20px;scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
+#shelf-menu button{display:flex;gap:8px;align-items:center;width:100%;min-height:32px;padding:0 10px;border-radius:var(--r);text-align:left}
+#shelf-menu button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shelf-menu button:is(:hover,:focus-visible){background:var(--hover);outline-offset:-2px}
+#shelf-menu [role=menuitemradio]::before{content:"";flex:none;width:12px}
+#shelf-menu [aria-checked=true]::before{content:"✓"}
+#shelf-menu h4{margin:6px 0 0;padding:6px 10px 4px;border-top:1px solid var(--rule);font-size:13px;line-height:18px;color:var(--quiet)}
+#shelf-menu hr{margin:6px 0;border:0;border-top:1px solid var(--rule)}
+#shelf-menu .bad{color:var(--bad)}
+
+/* while a map is dragged */
+#shelf .only-drag{display:none}
+.filing #shelf .only-drag{display:block}
+.filing #shelf .into{outline:1.5px dashed var(--lit);outline-offset:-1px;background:color-mix(in srgb,var(--lit) 14%,transparent)}
+.filing #shelf,.filing #shelf button{cursor:grabbing}
+#shelf-ghost{position:fixed;z-index:9;left:0;top:0;max-width:240px;padding:6px 10px;border:1px solid var(--lit);border-radius:var(--r);background:var(--card);color:var(--text);font-size:15px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.pane header [data-run=maps]{display:none}
+.mapless .pane header [data-run=maps]{display:grid}
