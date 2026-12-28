@@ -278,14 +278,15 @@ a mark[data-h]{color:#fff}
 #zoom,#timeline,#shape{position:fixed;display:flex;align-items:center;background:var(--button);border:1px solid var(--edge);border-radius:var(--r)}
 #zoom{right:20px;top:20px}
 /* what can be done with the selected cards: down the right side, in the middle. placeShape() in app.js moves it up when the
-   usage card needs the room */
-#shape{right:20px;top:76px;flex-direction:column}
+   usage card needs the room, and in a low pane sets the height of a button (--tool), the buttons in a column (--rows) and
+   how far the usage card moves aside (--aside) */
+#shape{right:20px;top:76px;display:grid;grid-auto-flow:column;grid-template-rows:repeat(var(--rows,8),auto)}
 #shape[hidden],#shape [hidden]{display:none}
 #shape .tip{left:auto;right:calc(100% + 9px);top:50%;transform:translateY(-50%)}
 /* the bottom right corner: a line about the selection, and under it what the selected cards used */
-#corner{position:fixed;right:20px;bottom:20px;width:300px;max-width:calc(100% - 40px);display:grid;gap:8px;pointer-events:none}
+#corner{position:fixed;right:20px;bottom:20px;margin-right:var(--aside,0px);width:300px;max-width:calc(100% - 40px - var(--aside,0px));display:grid;gap:8px;pointer-events:none}
 #shape-info{margin:0;padding:9px 14px;border:1px solid var(--edge);border-radius:var(--r);background:var(--button);color:var(--quiet);font-size:14px;line-height:20px}
-#shape .tool{width:42px;height:40px;border:0;background:none}
+#shape .tool{width:42px;height:var(--tool,40px);border:0;background:none}
 #shape .tool:hover{background:var(--hover)}
 #shape .tool:active{background:var(--rule)}
 #shape .solid{fill:var(--button)}
@@ -767,11 +768,6 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
   .guided #corner{bottom:122px}
   .guided #usage{max-width:calc(100% - 740px);overflow:hidden;white-space:nowrap}
 }
-@media(max-height:740px){
-  #shape{flex-direction:row}
-  #shape .tip{top:calc(100% + 6px);right:0;transform:none}
-  #shape .tool{width:38px}
-}
 @media(max-height:620px){
   #pad button{width:60px;height:46px;padding-bottom:2px}
   #pad button::before,#pad button::after{display:none}
@@ -781,7 +777,6 @@ mark[data-found]{background:var(--lit);color:var(--dark);border:0}
 }
 @media(max-height:460px){
   #pad{display:flex;gap:6px}
-  #shape .tool{width:36px}
   #usage{display:none}
   #shape-info{padding:4px 8px;line-height:17px}
   #score-top{padding-block:5px}
@@ -831,3 +826,4 @@ body[data-view=map]:is(.bare,:has(#timeline[hidden])){
 @media(max-width:560px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner:not(.compact:has(#score-top[aria-expanded=false]):has(.hint-only)){bottom:45px!important}}
 @media(max-width:350px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner{bottom:45px!important}}
 @media(max-width:350px){body[data-view=map]:not(.elsewhere) #corner{bottom:122px!important}}
+@media(max-width:700px){body[data-view=map]:not(.elsewhere):is(.bare,:has(#timeline[hidden])) #corner.aside.aside{bottom:45px!important}}
